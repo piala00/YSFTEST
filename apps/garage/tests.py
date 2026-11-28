@@ -202,6 +202,7 @@ class ImmobilisationsTests(TestCase):
                 objet.save(update_fields=["actif"])
             return objet
         cls.compte_485 = compte("485000", "Créances sur cessions d'immobilisations")
+        cls.compte_414 = compte("414000", "Créances sur cessions courantes d'immobilisations")
         cls.compte_tresorerie = compte("521000", "Banque")
         cls.compte_tva_cession = compte("443000", "TVA facturée")
         cls.compte_81 = compte("812000", "Valeurs comptables des cessions corporelles")
@@ -216,6 +217,10 @@ class ImmobilisationsTests(TestCase):
         cls.acquereur = Tiers.objects.create(
             code="ACHETEUR-IMM", nom="Acheteur de matériel", type_tiers=Tiers.CLIENT,
             compte_collectif=cls.compte_485,
+        )
+        cls.acquereur_courant = Tiers.objects.create(
+            code="ACHETEUR-COURANT", nom="Acheteur courant", type_tiers=Tiers.CLIENT,
+            compte_collectif=cls.compte_414,
         )
 
     def fiche(self, **modifications):
@@ -470,3 +475,20 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(reponse.status_code, 302)
         self.assertTrue(SortieImmobilisation.objects.filter(immobilisation=fiche).exists())
         self.assertEqual(self.client.get(url).status_code, 200)
+
+
+    def test_cession_courante_a_credit_utilise_414_et_tiers(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_sortie
+
+        fiche = self.fiche()
+        sortie = comptabiliser_sortie(
+            fiche, SortieImmobilisation.CESSION, datetime.date(2026, 1, 1),
+            self.journal, self.compte_654, mode_comptable=SortieImmobilisation.COURANTE,
+            prix_cession=Decimal("90000"), compte_produit_cession=self.compte_754,
+            compte_contrepartie=self.compte_414, tiers=self.acquereur_courant,
+            journal_vente=self.journal_vente, reference_document="FACT-CES-414",
+        )
+        ligne = LigneEcriture.objects.get(ecriture=sortie.ecriture_vente, compte=self.compte_414)
+        self.assertEqual(ligne.debit, Decimal("90000"))
+        self.assertEqual(ligne.tiers, self.acquereur_courant)
+        self.assertEqual(sortie.ecriture_vente.total_debit, sortie.ecriture_vente.total_credit)
