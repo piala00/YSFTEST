@@ -302,7 +302,9 @@ def immobilisation_sortie(request, pk):
 
         prix = _decimal(request.POST.get("prix_cession"))
         tva = _decimal(request.POST.get("montant_tva"))
-        mode = request.POST.get("mode_comptable") or SortieImmobilisation.HAO
+        mode = request.POST.get("mode_comptable", "").strip()
+        if mode not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
+            raise ValidationError("Choisissez explicitement le régime HAO ou cession courante (comptes 81/82 ou 654/754).")
 
         def compte_actif(prefixe, libelle):
             compte = Compte.objects.filter(
