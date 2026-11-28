@@ -96,7 +96,8 @@
 <form method="post" action="{% url 'garage:immobilisation_sortie' fiche.pk %}">
 {% csrf_token %}
 <div class="mb-2"><label class="form-label small">Type de sortie</label><select class="form-select form-select-sm" name="type_sortie" required><option value="CESSION">Cession / vente</option><option value="REBUT">Mise au rebut / destruction</option></select></div>
-<div class="mb-2"><label class="form-label small">Date de sortie</label><input class="form-control form-control-sm" type="date" name="date_sortie" required></div>
+<div class="mb-2"><label class="form-label small">Date de facture (cession uniquement)</label><input class="form-control form-control-sm" type="date" name="date_facture"><div class="form-text">Laissez vide pour une facture à la date de sortie. Une date antérieure enregistre la facture maintenant et diffère la pièce OD de sortie.</div></div>
+<div class="mb-2"><label class="form-label small">Date prévue de sortie du patrimoine</label><input class="form-control form-control-sm" type="date" name="date_sortie" required></div>
 <div class="mb-2"><label class="form-label small">Régime comptable de la sortie</label><select class="form-select form-select-sm" name="mode_comptable" required><option value="" selected disabled>— Choisir le régime —</option><option value="HAO">Non courante / HAO : comptes 81 / 82</option><option value="COURANTE">Courante et récurrente : comptes 654 / 754</option></select><div class="form-text">Pour un transporteur, les sorties fréquentes et récurrentes peuvent relever des comptes 654/754. Le choix doit être validé par la comptabilité ; il détermine aussi le compte de créance 414 ou 485.</div></div>
 <div class="mb-2"><label class="form-label small">Référence facture / acte de cession</label><input class="form-control form-control-sm" name="reference_document" maxlength="50"></div>
 <div class="row g-2">
