@@ -48,7 +48,7 @@
 <form method="post" action="{% url 'garage:immobilisation_dotation' fiche.pk %}">
 {% csrf_token %}
 <div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
-<div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" max="{{ sortie.date_sortie|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" max="{{ date_limite_sortie|date:'Y-m-d' }}" required></div>
 <button class="btn btn-sm btn-outline-primary">Comptabiliser la dotation</button>
 </form>
 </div>
