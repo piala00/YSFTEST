@@ -351,12 +351,12 @@ class Immobilisation(models.Model):
             erreurs["date_mise_en_service"] = "La mise en service ne peut précéder l'acquisition."
         if self.duree_mois is not None and self.duree_mois <= 0:
             erreurs["duree_mois"] = "La durée doit être strictement positive."
-        if self.compte_immobilisation_id and self.compte_immobilisation.classe != 2:
-            erreurs["compte_immobilisation"] = "Le compte d'immobilisation doit appartenir à la classe 2."
-        if self.compte_amortissement_id and not self.compte_amortissement.numero.startswith("28"):
-            erreurs["compte_amortissement"] = "Le compte d'amortissement cumulé doit commencer par 28."
-        if self.compte_dotation_id and not self.compte_dotation.numero.startswith("68"):
-            erreurs["compte_dotation"] = "Le compte de dotation doit commencer par 68."
+        if self.compte_immobilisation_id and (not self.compte_immobilisation.actif or self.compte_immobilisation.classe != 2):
+            erreurs["compte_immobilisation"] = "Le compte d'immobilisation doit être actif et appartenir à la classe 2."
+        if self.compte_amortissement_id and (not self.compte_amortissement.actif or not self.compte_amortissement.numero.startswith("28")):
+            erreurs["compte_amortissement"] = "Le compte d'amortissement cumulé doit être actif et commencer par 28."
+        if self.compte_dotation_id and (not self.compte_dotation.actif or not self.compte_dotation.numero.startswith("68")):
+            erreurs["compte_dotation"] = "Le compte de dotation doit être actif et commencer par 68."
         if self.journal_id and self.journal.type_journal != "OD":
             erreurs["journal"] = "Les dotations doivent être passées dans un journal d'opérations diverses."
         configuration = any((
@@ -617,8 +617,8 @@ class SortieImmobilisation(models.Model):
             elif self.compte_contrepartie.numero.startswith("485"):
                 if not self.tiers_id:
                     erreurs["tiers"] = "Rattachez la créance de cession à l'acquéreur."
-                elif self.tiers.type_tiers != "CLIENT":
-                    erreurs["tiers"] = "L'acquéreur doit être un tiers de type client."
+                elif self.tiers.type_tiers != "CLIENT" or not self.tiers.actif:
+                    erreurs["tiers"] = "L'acquéreur doit être un tiers client actif."
             elif self.compte_contrepartie.classe == 5:
                 if self.tiers_id:
                     erreurs["tiers"] = "Une contrepartie de trésorerie ne doit pas être rattachée à un tiers."
@@ -638,8 +638,8 @@ class SortieImmobilisation(models.Model):
                 erreurs["prix_cession"] = "Une mise au rebut ne comporte ni prix de cession ni TVA."
             if not self.motif.strip():
                 erreurs["motif"] = "Indiquez le motif ou le numéro du procès-verbal de mise au rebut."
-            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.numero.startswith("81"):
-                erreurs["compte_valeur_sortie"] = "Une mise au rebut utilise un compte 81."
+            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.actif or not self.compte_valeur_sortie.numero.startswith("81"):
+                erreurs["compte_valeur_sortie"] = "Une mise au rebut utilise un compte 81 actif."
             if any((self.compte_produit_cession_id, self.compte_contrepartie_id, self.compte_tva_id,
                     self.tiers_id, self.journal_vente_id, self.ecriture_vente_id)):
                 erreurs["type_sortie"] = "Une mise au rebut ne doit pas contenir de facture ou de contrepartie."
