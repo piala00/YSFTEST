@@ -25,7 +25,7 @@ class Migration(migrations.Migration):
                 ("mode_comptable", models.CharField(
                     choices=[("HAO", "Opération HAO — comptes 81/82"),
                              ("COURANTE", "Cession courante — comptes 654/754")],
-                    default="HAO", max_length=10,
+                    max_length=10,
                 )),
                 ("date_sortie", models.DateField()),
                 ("reference_document", models.CharField(blank=True, max_length=50)),
