@@ -410,7 +410,8 @@ class ImmobilisationsTests(TestCase):
         fiche = self.fiche()
         sortie = comptabiliser_sortie(
             fiche, SortieImmobilisation.REBUT, datetime.date(2026, 1, 1),
-            self.journal, self.compte_81, motif="PV-REBUT-001",
+            self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+            motif="PV-REBUT-001",
         )
         self.assertIsNone(sortie.ecriture_vente)
         self.assertEqual(sortie.ecriture_sortie.total_debit, Decimal("120000"))
