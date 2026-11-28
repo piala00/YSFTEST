@@ -494,3 +494,117 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(ligne.debit, Decimal("90000"))
         self.assertEqual(ligne.tiers, self.acquereur_courant)
         self.assertEqual(sortie.ecriture_vente.total_debit, sortie.ecriture_vente.total_credit)
+
+
+    def test_cession_differee_facture_puis_dotations_et_sortie_a_fin_exercice(self):
+        from .models_magasin import (
+            SortieImmobilisation, comptabiliser_decomptabilisation,
+            comptabiliser_dotation, enregistrer_cession,
+        )
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        sortie = enregistrer_cession(
+            fiche, date_facture=datetime.date(2026, 2, 1), date_sortie=datetime.date(2026, 4, 1),
+            journal_sortie=self.journal, compte_valeur_sortie=self.compte_81,
+            mode_comptable=SortieImmobilisation.HAO, prix_cession=Decimal("100000"),
+            compte_produit_cession=self.compte_82, compte_contrepartie=self.compte_485,
+            tiers=self.acquereur, journal_vente=self.journal_vente,
+            reference_document="FACT-CES-DIFFEREE",
+        )
+        self.assertEqual(sortie.ecriture_vente.date, datetime.date(2026, 2, 1))
+        self.assertIsNone(sortie.ecriture_sortie_id)
+
+        fevrier = comptabiliser_dotation(fiche, datetime.date(2026, 2, 1), datetime.date(2026, 2, 28))
+        mars = comptabiliser_dotation(fiche, datetime.date(2026, 3, 1), datetime.date(2026, 3, 31))
+        sortie = comptabiliser_decomptabilisation(sortie)
+        self.assertEqual(sortie.ecriture_sortie.date, datetime.date(2026, 4, 1))
+        self.assertEqual(
+            sortie.amortissements_cumules,
+            janvier.montant + fevrier.montant + mars.montant,
+        )
+        self.assertEqual(
+            sortie.valeur_nette_comptable,
+            fiche.valeur_origine - janvier.montant - fevrier.montant - mars.montant,
+        )
+        self.assertEqual(sortie.ecriture_sortie.total_debit, sortie.ecriture_sortie.total_credit)
+        with self.assertRaisesMessage(ValidationError, "ne peut plus recevoir de dotation"):
+            comptabiliser_dotation(fiche, datetime.date(2026, 4, 1), datetime.date(2026, 4, 30))
+
+    def test_cession_differee_bloque_une_dotation_qui_depasse_la_date_de_sortie(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_dotation, enregistrer_cession
+
+        fiche = self.fiche()
+        comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        sortie = enregistrer_cession(
+            fiche, date_facture=datetime.date(2026, 2, 1), date_sortie=datetime.date(2026, 3, 1),
+            journal_sortie=self.journal, compte_valeur_sortie=self.compte_81,
+            mode_comptable=SortieImmobilisation.HAO, prix_cession=Decimal("100000"),
+            compte_produit_cession=self.compte_82, compte_contrepartie=self.compte_485,
+            tiers=self.acquereur, journal_vente=self.journal_vente,
+            reference_document="FACT-CES-CUTOFF",
+        )
+        with self.assertRaisesMessage(ValidationError, "doit s'arrêter avant la sortie prévue"):
+            comptabiliser_dotation(fiche, datetime.date(2026, 2, 1), datetime.date(2026, 3, 1))
+        sortie.refresh_from_db()
+        self.assertIsNone(sortie.ecriture_sortie_id)
+        self.assertEqual(sortie.immobilisation.dotations.count(), 1)
+
+    def test_cession_differee_garde_la_facture_si_le_journal_od_est_ferme(self):
+        from .models_magasin import (
+            SortieImmobilisation, comptabiliser_decomptabilisation,
+            comptabiliser_dotation, enregistrer_cession,
+        )
+
+        fiche = self.fiche()
+        comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        sortie = enregistrer_cession(
+            fiche, date_facture=datetime.date(2026, 2, 1), date_sortie=datetime.date(2026, 4, 1),
+            journal_sortie=self.journal, compte_valeur_sortie=self.compte_81,
+            mode_comptable=SortieImmobilisation.HAO, prix_cession=Decimal("100000"),
+            compte_produit_cession=self.compte_82, compte_contrepartie=self.compte_485,
+            tiers=self.acquereur, journal_vente=self.journal_vente,
+            reference_document="FACT-CES-OD-FERME",
+        )
+        self.journal.cloture_au = datetime.date(2026, 4, 1)
+        self.journal.save(update_fields=["cloture_au"])
+        with self.assertRaises(ValidationError):
+            comptabiliser_decomptabilisation(sortie)
+        sortie.refresh_from_db()
+        self.assertIsNotNone(sortie.ecriture_vente_id)
+        self.assertIsNone(sortie.ecriture_sortie_id)
+        self.assertTrue(LigneEcriture.objects.filter(ecriture=sortie.ecriture_vente).exists())
+        self.assertFalse(LigneEcriture.objects.filter(ecriture__origine__startswith=f"SO:{fiche.uid.hex}").exists())
+
+    def test_ecran_cession_differee_affiche_la_facture_et_attend_la_sortie_od(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import SortieImmobilisation
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-cession-differee", "cession-differee@example.com", "x",
+        ))
+        fiche = self.fiche()
+        reponse = self.client.post(reverse("garage:immobilisation_sortie", args=[fiche.pk]), {
+            "type_sortie": SortieImmobilisation.CESSION,
+            "mode_comptable": SortieImmobilisation.HAO,
+            "date_facture": "2026-02-01",
+            "date_sortie": "2026-04-01",
+            "journal_sortie": self.journal.pk,
+            "compte_valeur_sortie": self.compte_81.pk,
+            "compte_produit_cession": self.compte_82.pk,
+            "compte_contrepartie": self.compte_485.pk,
+            "tiers": self.acquereur.pk,
+            "journal_vente": self.journal_vente.pk,
+            "reference_document": "FACT-CES-UI-DIFFEREE",
+            "prix_cession": "100000",
+            "montant_tva": "0",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        sortie = SortieImmobilisation.objects.get(immobilisation=fiche)
+        self.assertIsNotNone(sortie.ecriture_vente_id)
+        self.assertIsNone(sortie.ecriture_sortie_id)
+        detail = self.client.get(reverse("garage:immobilisation_detail", args=[fiche.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Cession facturée — sortie en attente")
+        self.assertContains(detail, "Comptabiliser la sortie OD")
