@@ -461,6 +461,7 @@ class Command(SimulationMetierMixin, BaseCommand):
     # ------------------------------------------------------------------ une journée
     def journee(self, jour):
         from apps.garage.models import LigneReparation, OrdreReparation, PleinCarburant
+        from apps.comptabilite.models import Compte
         from apps.garage.models_magasin import AchatMagasin, LigneAchatMagasin, sortir
         from apps.partenaires.models import ContratPartenaire, ReglementPartenaire
         from apps.transport.models import Billet, Colis, Depart, DepenseVehicule
@@ -494,8 +495,16 @@ class Command(SimulationMetierMixin, BaseCommand):
                 achat = AchatMagasin.objects.create(date=jour, fournisseur=self.fournisseur, facture="FICTIVE-01")
                 for code, _, _, qte, prix in ARTICLES:
                     LigneAchatMagasin.objects.create(achat=achat, article=self.articles[code], quantite=qte, prix_unitaire=prix)
-                LigneAchatMagasin.objects.create(achat=achat, destination=LigneAchatMagasin.IMMOBILISATION,
-                                                 designation="Imprimante de guichet", prix_unitaire=250000)
+                # Le scénario de démonstration choisit explicitement son compte de classe 2.
+                # Aucun compte d'immobilisation implicite n'est appliqué par le moteur des achats.
+                compte_immo_demo = Compte.objects.get_or_create(
+                    numero="244", defaults={"intitule": "Matériel et mobilier (simulation)"}
+                )[0]
+                LigneAchatMagasin.objects.create(
+                    achat=achat, destination=LigneAchatMagasin.IMMOBILISATION,
+                    designation="Imprimante de guichet", prix_unitaire=250000,
+                    compte=compte_immo_demo,
+                )
                 achat.valider(self.agent)
                 for c in self.cars:                              # assurance et papiers du mois, imputés au véhicule
                     DepenseVehicule(vehicule=c["vehicule"], nature=DepenseVehicule.ASSURANCE, montant=Decimal(35000),
