@@ -488,8 +488,14 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
         "compte_immobilisation", "compte_amortissement", "compte_dotation", "journal", "vehicule",
     ).get(pk=pk)
     fiche.full_clean()
-    if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
-        raise ValidationError("Une immobilisation sortie ne peut plus recevoir de dotation.")
+    sortie_en_cours = SortieImmobilisation.objects.filter(immobilisation=fiche).first()
+    if sortie_en_cours:
+        if sortie_en_cours.ecriture_sortie_id:
+            raise ValidationError("Une immobilisation sortie ne peut plus recevoir de dotation.")
+        if date_fin >= sortie_en_cours.date_sortie:
+            raise ValidationError(
+                f"La dotation doit s'arrêter avant la sortie prévue du {sortie_en_cours.date_sortie:%d/%m/%Y}."
+            )
     if not fiche.date_mise_en_service or not fiche.duree_mois:
         raise ValidationError("Configurez d'abord la mise en service et la durée.")
     if fiche.compte_amortissement_id is None or fiche.compte_dotation_id is None or fiche.journal_id is None:
@@ -541,7 +547,8 @@ class SortieImmobilisation(models.Model):
     )
     type_sortie = models.CharField(max_length=10, choices=TYPES)
     mode_comptable = models.CharField(max_length=10, choices=MODES)
-    date_sortie = models.DateField()
+    date_facture = models.DateField(null=True, blank=True)
+    date_sortie = models.DateField(help_text="Date prévue ou effective de sortie du patrimoine")
     reference_document = models.CharField(max_length=50, blank=True)
     motif = models.CharField(max_length=200, blank=True)
     prix_cession = models.DecimalField(max_digits=14, decimal_places=0, default=ZERO)
@@ -599,6 +606,12 @@ class SortieImmobilisation(models.Model):
         if self.journal_sortie_id and self.journal_sortie.type_journal != "OD":
             erreurs["journal_sortie"] = "La sortie du patrimoine doit être passée dans un journal OD."
         if self.type_sortie == self.CESSION:
+            if not self.date_facture:
+                erreurs["date_facture"] = "Indiquez la date de la facture de cession."
+            elif self.date_facture < self.immobilisation.date_acquisition:
+                erreurs["date_facture"] = "La facture de cession ne peut précéder l'acquisition."
+            elif self.date_facture > self.date_sortie:
+                erreurs["date_facture"] = "La facture ne peut être postérieure à la sortie prévue du patrimoine."
             prefixe_valeur, prefixe_produit = (
                 ("81", "82") if self.mode_comptable == self.HAO else ("654", "754")
             )
@@ -633,6 +646,8 @@ class SortieImmobilisation(models.Model):
             elif self.compte_tva_id:
                 erreurs["compte_tva"] = "Ne renseignez un compte de TVA que si un montant de TVA est saisi."
         elif self.type_sortie == self.REBUT:
+            if self.date_facture:
+                erreurs["date_facture"] = "Une mise au rebut ne comporte pas de facture de cession."
             prefixe_rebut = "81" if self.mode_comptable == self.HAO else "654"
             if self.mode_comptable not in (self.HAO, self.COURANTE):
                 erreurs["mode_comptable"] = "Choisissez le traitement HAO ou cession courante."
@@ -658,11 +673,146 @@ class SortieImmobilisation(models.Model):
 
 
 @transaction.atomic
+def enregistrer_cession(
+    immobilisation, date_facture, date_sortie, journal_sortie, compte_valeur_sortie,
+    utilisateur=None, mode_comptable=None, prix_cession=ZERO, montant_tva=ZERO,
+    compte_produit_cession=None, compte_contrepartie=None, compte_tva=None,
+    tiers=None, journal_vente=None, reference_document="", motif="",
+):
+    """Enregistre la facture à sa date sans sortir immédiatement le bien du bilan.
+
+    La sortie OD est différée à date_sortie. Les dotations restent possibles
+    jusqu'à la veille de cette date, puis comptabiliser_decomptabilisation()
+    solde le patrimoine dans le journal OD.
+    """
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(immobilisation, "pk", immobilisation)
+    fiche = Immobilisation.objects.select_for_update().select_related(
+        "compte_immobilisation", "compte_amortissement", "vehicule",
+    ).get(pk=pk)
+    if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
+        raise ValidationError("Une cession ou sortie est déjà enregistrée pour cette immobilisation.")
+    if date_facture < fiche.date_acquisition:
+        raise ValidationError("La facture de cession ne peut précéder l'acquisition.")
+    if date_sortie < date_facture:
+        raise ValidationError("La sortie du patrimoine ne peut précéder la facture.")
+    if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
+        raise ValidationError("La sortie ne peut précéder la mise en service.")
+    if mode_comptable not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
+        raise ValidationError("Le régime comptable HAO ou courant doit être choisi explicitement.")
+
+    prix_cession = Decimal(str(prix_cession or 0))
+    montant_tva = Decimal(str(montant_tva or 0))
+    amortissements = fiche.amortissements_cumules
+    if amortissements > fiche.valeur_origine:
+        raise ValidationError("Le cumul des amortissements dépasse la valeur d'origine.")
+    sortie = SortieImmobilisation(
+        immobilisation=fiche, type_sortie=SortieImmobilisation.CESSION,
+        mode_comptable=mode_comptable, date_facture=date_facture, date_sortie=date_sortie,
+        reference_document=(reference_document or "").strip(), motif=(motif or "").strip(),
+        prix_cession=prix_cession, montant_tva=montant_tva,
+        amortissements_cumules=amortissements,
+        valeur_nette_comptable=fiche.valeur_origine - amortissements,
+        compte_valeur_sortie=compte_valeur_sortie,
+        compte_produit_cession=compte_produit_cession,
+        compte_contrepartie=compte_contrepartie, compte_tva=compte_tva,
+        tiers=tiers, journal_vente=journal_vente, journal_sortie=journal_sortie,
+        cree_par=utilisateur,
+    )
+    sortie.full_clean(exclude=["ecriture_vente", "ecriture_sortie"])
+
+    axe = {}
+    if fiche.vehicule_id:
+        axe = {"vehicule": fiche.vehicule, "section": fiche.vehicule.section}
+    total_facture = prix_cession + montant_tva
+    lignes_vente = [
+        {"compte": compte_contrepartie, "debit": total_facture, **({"tiers": tiers} if tiers else {})},
+        {"compte": compte_produit_cession, "credit": prix_cession, **axe},
+    ]
+    if montant_tva:
+        lignes_vente.append({"compte": compte_tva, "credit": montant_tva})
+    ecriture_vente = creer_ecriture(
+        journal_vente, date_facture,
+        f"Cession immobilisation {fiche.numero} — {fiche.designation}",
+        lignes_vente, reference=reference_document,
+        origine=f"SC:{fiche.uid.hex}:{date_facture:%y%m%d}",
+    )
+    sortie.ecriture_vente = ecriture_vente
+    sortie.full_clean()
+    sortie.save()
+    return sortie
+
+
+@transaction.atomic
+def comptabiliser_decomptabilisation(sortie, utilisateur=None):
+    """Passe la pièce OD de sortie à la date prévue, après l'arrêt des dotations."""
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(sortie, "pk", sortie)
+    sortie = SortieImmobilisation.objects.select_for_update().select_related(
+        "journal_sortie", "compte_valeur_sortie", "ecriture_vente",
+    ).get(pk=pk)
+    if sortie.type_sortie != SortieImmobilisation.CESSION or not sortie.ecriture_vente_id:
+        raise ValidationError("Seule une cession déjà facturée peut être décomptabilisée séparément.")
+    if sortie.ecriture_sortie_id:
+        raise ValidationError("La sortie du patrimoine est déjà comptabilisée.")
+
+    fiche = Immobilisation.objects.select_for_update().select_related(
+        "compte_immobilisation", "compte_amortissement", "vehicule",
+    ).get(pk=sortie.immobilisation_id)
+    date_sortie = sortie.date_sortie
+    if date_sortie < sortie.date_facture:
+        raise ValidationError("La sortie du patrimoine ne peut précéder la facture.")
+    if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
+        raise ValidationError("La sortie ne peut précéder la mise en service.")
+
+    if fiche.date_mise_en_service and fiche.duree_mois and date_sortie > fiche.date_mise_en_service:
+        fin_exclusive = date_fin_amortissement(fiche)
+        date_attendue = min(date_sortie - timedelta(days=1), fin_exclusive - timedelta(days=1))
+        derniere = fiche.dotations.order_by("-date_fin", "-pk").first()
+        if not derniere or derniere.date_fin != date_attendue:
+            raise ValidationError(
+                f"Comptabilisez les dotations jusqu'au {date_attendue:%d/%m/%Y} avant la sortie du bien."
+            )
+
+    amortissements = fiche.amortissements_cumules
+    if amortissements > fiche.valeur_origine:
+        raise ValidationError("Le cumul des amortissements dépasse la valeur d'origine.")
+    if amortissements and not fiche.compte_amortissement_id:
+        raise ValidationError("Le compte 28 est requis pour solder les amortissements cumulés.")
+    valeur_nette = fiche.valeur_origine - amortissements
+
+    axe = {}
+    if fiche.vehicule_id:
+        axe = {"vehicule": fiche.vehicule, "section": fiche.vehicule.section}
+    lignes_sortie = []
+    if valeur_nette:
+        lignes_sortie.append({"compte": sortie.compte_valeur_sortie, "debit": valeur_nette, **axe})
+    if amortissements:
+        lignes_sortie.append({"compte": fiche.compte_amortissement, "debit": amortissements, **axe})
+    lignes_sortie.append({"compte": fiche.compte_immobilisation, "credit": fiche.valeur_origine, **axe})
+    ecriture_sortie = creer_ecriture(
+        sortie.journal_sortie, date_sortie,
+        f"Sortie immobilisation {fiche.numero} — {fiche.designation}",
+        lignes_sortie, reference=f"{fiche.numero}-{date_sortie:%Y%m%d}",
+        origine=f"SO:{fiche.uid.hex}:{date_sortie:%y%m%d}",
+    )
+    sortie.amortissements_cumules = amortissements
+    sortie.valeur_nette_comptable = valeur_nette
+    sortie.ecriture_sortie = ecriture_sortie
+    sortie.full_clean()
+    sortie.save(update_fields=["amortissements_cumules", "valeur_nette_comptable", "ecriture_sortie"])
+    return sortie
+
+
+@transaction.atomic
 def comptabiliser_sortie(
     immobilisation, type_sortie, date_sortie, journal_sortie, compte_valeur_sortie,
     utilisateur=None, mode_comptable=None, prix_cession=ZERO,
     montant_tva=ZERO, compte_produit_cession=None, compte_contrepartie=None,
     compte_tva=None, tiers=None, journal_vente=None, reference_document="", motif="",
+    date_facture=None,
 ):
     """Comptabilise la vente puis la décomptabilisation, ou la mise au rebut, dans une transaction unique.
 
@@ -682,6 +832,12 @@ def comptabiliser_sortie(
         raise ValidationError("Cette immobilisation a déjà été sortie du patrimoine.")
     if date_sortie < fiche.date_acquisition:
         raise ValidationError("La date de sortie ne peut précéder l'acquisition.")
+    if type_sortie == SortieImmobilisation.CESSION:
+        date_facture = date_facture or date_sortie
+        if date_facture < fiche.date_acquisition or date_facture > date_sortie:
+            raise ValidationError("La date de facture doit être comprise entre l'acquisition et la sortie.")
+    else:
+        date_facture = None
     if mode_comptable not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
         raise ValidationError("Le régime comptable HAO ou courant doit être choisi explicitement.")
     if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
@@ -709,7 +865,8 @@ def comptabiliser_sortie(
     montant_tva = Decimal(str(montant_tva or 0))
     sortie = SortieImmobilisation(
         immobilisation=fiche, type_sortie=type_sortie, mode_comptable=mode_comptable,
-        date_sortie=date_sortie, reference_document=(reference_document or "").strip(),
+        date_facture=date_facture, date_sortie=date_sortie,
+        reference_document=(reference_document or "").strip(),
         motif=(motif or "").strip(), prix_cession=prix_cession, montant_tva=montant_tva,
         amortissements_cumules=amortissements, valeur_nette_comptable=valeur_nette,
         compte_valeur_sortie=compte_valeur_sortie, compte_produit_cession=compte_produit_cession,
@@ -732,10 +889,10 @@ def comptabiliser_sortie(
         if montant_tva:
             lignes_vente.append({"compte": compte_tva, "credit": montant_tva})
         ecriture_vente = creer_ecriture(
-            journal_vente, date_sortie,
+            journal_vente, date_facture,
             f"Cession immobilisation {fiche.numero} — {fiche.designation}",
             lignes_vente, reference=reference_document,
-            origine=f"SC:{fiche.uid.hex}:{date_sortie:%y%m%d}",
+            origine=f"SC:{fiche.uid.hex}:{date_facture:%y%m%d}",
         )
 
     lignes_sortie = []
