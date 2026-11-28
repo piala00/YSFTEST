@@ -221,4 +221,4 @@ class LigneReparation(models.Model):
 
 
 from .models_magasin import (AchatMagasin, ArticleMagasin, DotationAmortissement, Immobilisation,
-                             LigneAchatMagasin, MouvementMagasin)  # noqa: E402,F401
+                             LigneAchatMagasin, MouvementMagasin, SortieImmobilisation)  # noqa: E402,F401
