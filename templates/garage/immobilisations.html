@@ -7,7 +7,7 @@
 </div>
 <div class="card"><div class="table-responsive">
 <table class="table table-sm mb-0">
-<thead><tr><th>N°</th><th>Désignation</th><th>Acquisition</th><th>Mise en service</th><th class="num">Valeur d'origine</th><th class="num">Amortissements</th><th class="num">Valeur nette</th></tr></thead>
+<thead><tr><th>N°</th><th>Désignation</th><th>Acquisition</th><th>Mise en service</th><th class="num">Valeur d'origine</th><th class="num">Amortissements</th><th class="num">Valeur nette</th><th>État</th></tr></thead>
 <tbody>
 {% for i in fiches %}
 <tr>
@@ -17,10 +17,10 @@
   <td>{{ i.date_mise_en_service|date:"d/m/Y"|default:"—" }}</td>
   <td class="num">{{ i.valeur_origine|montant }}</td>
   <td class="num">{{ i.amortissements_cumules|montant }}</td>
-  <td class="num fw-semibold">{{ i.valeur_nette_comptable|montant }}</td>
+  <td class="num fw-semibold">{{ i.valeur_nette_comptable|montant }}</td><td>{% if i.sortie %}<span class="badge bg-secondary">{{ i.sortie.get_type_sortie_display }} · {{ i.sortie.date_sortie|date:"d/m/Y" }}</span>{% else %}<span class="badge bg-success">En service</span>{% endif %}</td>
 </tr>
 {% empty %}
-<tr><td colspan="7" class="text-center text-muted p-4">Aucune immobilisation. Les achats affectés à « Matériel durable » apparaîtront ici après validation.</td></tr>
+<tr><td colspan="8" class="text-center text-muted p-4">Aucune immobilisation. Les achats affectés à « Matériel durable » apparaîtront ici après validation.</td></tr>
 {% endfor %}
 </tbody></table></div></div>
 {% endblock %}
