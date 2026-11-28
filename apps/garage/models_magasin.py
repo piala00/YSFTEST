@@ -612,9 +612,10 @@ class SortieImmobilisation(models.Model):
                 erreurs["compte_valeur_sortie"] = f"Choisissez un compte actif commençant par {prefixe_valeur}."
             if not self.compte_produit_cession_id or not self.compte_produit_cession.actif or not self.compte_produit_cession.numero.startswith(prefixe_produit):
                 erreurs["compte_produit_cession"] = f"Choisissez un compte actif commençant par {prefixe_produit}."
+            prefixe_creance = "485" if self.mode_comptable == self.HAO else "414"
             if not self.compte_contrepartie_id or not self.compte_contrepartie.actif:
-                erreurs["compte_contrepartie"] = "Choisissez un compte actif 485 de créance ou un compte de trésorerie classe 5."
-            elif self.compte_contrepartie.numero.startswith("485"):
+                erreurs["compte_contrepartie"] = "Choisissez un compte de créance actif (485 en HAO, 414 en courant) ou une trésorerie classe 5."
+            elif self.compte_contrepartie.numero.startswith(prefixe_creance):
                 if not self.tiers_id:
                     erreurs["tiers"] = "Rattachez la créance de cession à l'acquéreur."
                 elif self.tiers.type_tiers != "CLIENT" or not self.tiers.actif:
@@ -623,7 +624,7 @@ class SortieImmobilisation(models.Model):
                 if self.tiers_id:
                     erreurs["tiers"] = "Une contrepartie de trésorerie ne doit pas être rattachée à un tiers."
             else:
-                erreurs["compte_contrepartie"] = "La contrepartie doit être un compte 485 ou un compte de trésorerie classe 5."
+                erreurs["compte_contrepartie"] = f"La contrepartie doit être le compte {prefixe_creance} ou un compte de trésorerie classe 5."
             if not self.journal_vente_id or self.journal_vente.type_journal != "VENTE":
                 erreurs["journal_vente"] = "Choisissez un journal de ventes pour la facture de cession."
             if self.montant_tva > ZERO:
