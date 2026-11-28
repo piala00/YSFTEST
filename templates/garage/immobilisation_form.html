@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Nouvelle immobilisation{% endblock %}
+{% block content %}
+<div class="page-title"><h1>Nouvelle immobilisation</h1></div>
+<form method="post" class="card card-body">
+{% csrf_token %}
+<div class="row g-2">
+  <div class="col-md-6"><label class="form-label">Désignation</label><input class="form-control" name="designation" required maxlength="150"></div>
+  <div class="col-md-3"><label class="form-label">Référence / série</label><input class="form-control" name="reference_serie"></div>
+  <div class="col-md-3"><label class="form-label">Emplacement</label><input class="form-control" name="emplacement"></div>
+  <div class="col-md-3"><label class="form-label">Date d'acquisition</label><input class="form-control" type="date" name="date_acquisition" value="{{ aujourdhui|date:'Y-m-d' }}" required></div>
+  <div class="col-md-3"><label class="form-label">Mise en service</label><input class="form-control" type="date" name="date_mise_en_service"></div>
+  <div class="col-md-3"><label class="form-label">Valeur d'origine (FCFA)</label><input class="form-control" type="number" min="0" step="1" name="valeur_origine" required></div>
+  <div class="col-md-3"><label class="form-label">Valeur résiduelle</label><input class="form-control" type="number" min="0" step="1" name="valeur_residuelle" value="0"></div>
+  <div class="col-md-3"><label class="form-label">Durée (mois)</label><input class="form-control" type="number" min="1" step="1" name="duree_mois"></div>
+  <div class="col-md-3"><label class="form-label">Compte immobilisation (classe 2)</label><select class="form-select" name="compte_immobilisation" required><option value="">—</option>{% for c in comptes_2 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label">Compte amortissement (28)</label><select class="form-select" name="compte_amortissement"><option value="">—</option>{% for c in comptes_28 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label">Compte dotation (68)</label><select class="form-select" name="compte_dotation"><option value="">—</option>{% for c in comptes_68 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label">Journal OD</label><select class="form-select" name="journal"><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label">Véhicule (facultatif)</label><select class="form-select" name="vehicule"><option value="">—</option>{% for v in vehicules %}<option value="{{ v.pk }}">{{ v.immatriculation }}</option>{% endfor %}</select></div>
+</div>
+<p class="form-text mt-3">Pour activer l'amortissement, renseignez ensemble la mise en service, la durée, les comptes 28 et 68 et le journal OD. Les paramètres comptables et la méthode doivent être validés par l'expert-comptable.</p>
+<div class="d-flex gap-2"><button class="btn btn-sm btn-primary">Créer la fiche</button><a class="btn btn-sm btn-light" href="{% url 'garage:immobilisations' %}">Annuler</a></div>
+</form>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}{{ fiche.numero }} — Immobilisation{% endblock %}
+{% block content %}
+<div class="page-title"><h1>{{ fiche.numero }} — {{ fiche.designation }}</h1><a class="btn btn-sm btn-light" href="{% url 'garage:immobilisations' %}">Retour au fichier</a></div>
+<div class="row g-3">
+<div class="col-lg-6"><div class="card card-body">
+<h2 class="h6">Identification et valeur</h2>
+<dl class="row small mb-0">
+<dt class="col-6">Acquisition</dt><dd class="col-6">{{ fiche.date_acquisition|date:"d/m/Y" }}</dd>
+<dt class="col-6">Mise en service</dt><dd class="col-6">{{ fiche.date_mise_en_service|date:"d/m/Y"|default:"Non renseignée" }}</dd>
+<dt class="col-6">Valeur d'origine</dt><dd class="col-6">{{ fiche.valeur_origine|montant }}</dd>
+<dt class="col-6">Valeur résiduelle</dt><dd class="col-6">{{ fiche.valeur_residuelle|montant }}</dd>
+<dt class="col-6">Amortissements cumulés</dt><dd class="col-6">{{ fiche.amortissements_cumules|montant }}</dd>
+<dt class="col-6">Valeur nette comptable</dt><dd class="col-6 fw-semibold">{{ fiche.valeur_nette_comptable|montant }}</dd>
+<dt class="col-6">Durée</dt><dd class="col-6">{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}</dd>
+<dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{{ fin_exclusive|date:"d/m/Y"|default:"—" }}</dd>
+<dt class="col-6">Véhicule</dt><dd class="col-6">{{ fiche.vehicule|default:"—" }}</dd>
+<dt class="col-6">Emplacement</dt><dd class="col-6">{{ fiche.emplacement|default:"—" }}</dd>
+<dt class="col-6">Compte immobilisation</dt><dd class="col-6">{{ fiche.compte_immobilisation }}</dd>
+{% if fiche.ecriture_acquisition %}<dt class="col-6">Écriture d'acquisition</dt><dd class="col-6"><a href="{% url 'comptabilite:ecriture_detail' fiche.ecriture_acquisition.pk %}">{{ fiche.ecriture_acquisition.numero }}</a></dd>{% endif %}
+</dl></div></div>
+<div class="col-lg-6">
+<div class="card card-body">
+<h2 class="h6">Paramètres d'amortissement</h2>
+<form method="post" action="{% url 'garage:immobilisation_configurer' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Référence / série</label><input class="form-control form-control-sm" name="reference_serie" value="{{ fiche.reference_serie }}"></div>
+<div class="mb-2"><label class="form-label small">Emplacement</label><input class="form-control form-control-sm" name="emplacement" value="{{ fiche.emplacement }}"></div>
+<div class="mb-2"><label class="form-label small">Mise en service</label><input class="form-control form-control-sm" type="date" name="date_mise_en_service" value="{{ fiche.date_mise_en_service|date:'Y-m-d' }}"></div>
+<div class="mb-2"><label class="form-label small">Valeur résiduelle (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" name="valeur_residuelle" value="{{ fiche.valeur_residuelle }}"></div>
+<div class="mb-2"><label class="form-label small">Durée (mois)</label><input class="form-control form-control-sm" type="number" min="1" name="duree_mois" value="{{ fiche.duree_mois|default:'' }}"></div>
+<div class="mb-2"><label class="form-label small">Compte d'amortissement (28)</label><select class="form-select form-select-sm" name="compte_amortissement"><option value="">—</option>{% for c in comptes_28 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_amortissement_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Compte de dotation (68)</label><select class="form-select form-select-sm" name="compte_dotation"><option value="">—</option>{% for c in comptes_68 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_dotation_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal"><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}" {% if j.pk == fiche.journal_id %}selected{% endif %}>{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Véhicule</label><select class="form-select form-select-sm" name="vehicule"><option value="">—</option>{% for v in vehicules %}<option value="{{ v.pk }}" {% if v.pk == fiche.vehicule_id %}selected{% endif %}>{{ v.immatriculation }}</option>{% endfor %}</select></div>
+<button class="btn btn-sm btn-primary">Enregistrer les paramètres</button>
+</form>
+<p class="form-text mt-2 mb-0">Méthode initiale : linéaire au prorata des jours calendaires. Paramètres figés après la première dotation.</p>
+</div>
+<div class="card card-body mt-3">
+<h2 class="h6">Comptabiliser une dotation</h2>
+{% if prochaine_date %}
+<form method="post" action="{% url 'garage:immobilisation_dotation' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" required></div>
+<button class="btn btn-sm btn-primary">Calculer et comptabiliser</button>
+</form>
+{% else %}<p class="text-muted small mb-0">Configurez le bien ou toutes les périodes d'amortissement sont déjà comptabilisées.</p>{% endif %}
+</div>
+</div></div>
+<div class="card mt-3">
+<h2 class="h6 card-header">Historique des dotations</h2>
+<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Période</th><th>Écriture</th><th class="num">Montant</th></tr></thead><tbody>
+{% for d in dotations %}<tr><td>Du {{ d.date_debut|date:"d/m/Y" }} au {{ d.date_fin|date:"d/m/Y" }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.montant|montant }}</td></tr>
+{% empty %}<tr><td colspan="3" class="text-center text-muted p-3">Aucune dotation comptabilisée.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

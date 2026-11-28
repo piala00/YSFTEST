@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Immobilisations{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Fichier des immobilisations</h1>
+  <a class="btn btn-sm btn-primary" href="{% url 'garage:immobilisation_creer' %}"><i class="bi bi-plus-lg"></i> Nouvelle fiche</a>
+</div>
+<div class="card"><div class="table-responsive">
+<table class="table table-sm mb-0">
+<thead><tr><th>N°</th><th>Désignation</th><th>Acquisition</th><th>Mise en service</th><th class="num">Valeur d'origine</th><th class="num">Amortissements</th><th class="num">Valeur nette</th></tr></thead>
+<tbody>
+{% for i in fiches %}
+<tr>
+  <td><a href="{% url 'garage:immobilisation_detail' i.pk %}">{{ i.numero }}</a></td>
+  <td>{{ i.designation }}{% if i.vehicule %}<div class="text-muted small">{{ i.vehicule.immatriculation }}</div>{% endif %}</td>
+  <td>{{ i.date_acquisition|date:"d/m/Y" }}</td>
+  <td>{{ i.date_mise_en_service|date:"d/m/Y"|default:"—" }}</td>
+  <td class="num">{{ i.valeur_origine|montant }}</td>
+  <td class="num">{{ i.amortissements_cumules|montant }}</td>
+  <td class="num fw-semibold">{{ i.valeur_nette_comptable|montant }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="7" class="text-center text-muted p-4">Aucune immobilisation. Les achats affectés à « Matériel durable » apparaîtront ici après validation.</td></tr>
+{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

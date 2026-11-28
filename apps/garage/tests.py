@@ -155,3 +155,136 @@ class MagasinTests(TestCase):
         self.assertEqual(carton.quantite, 45)
         for nom in ("magasin_stock", "magasin_achats", "magasin_achat", "magasin_sorties"):
             self.assertEqual(self.client.get(reverse(f"garage:{nom}")).status_code, 200, nom)
+
+
+
+class ImmobilisationsTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("init_erp", "--activite", "transport", verbosity=0)
+        cls.compte_immo = __import__("apps.comptabilite.models", fromlist=["Compte"]).Compte.objects.get_or_create(
+            numero="244", defaults={"intitule": "Matériel et mobilier"})[0]
+        Compte = __import__("apps.comptabilite.models", fromlist=["Compte"]).Compte
+        cls.compte_amort = Compte.objects.get_or_create(numero="2844", defaults={"intitule": "Amortissement du matériel"})[0]
+        cls.compte_dotation = Compte.objects.get_or_create(numero="6813", defaults={"intitule": "Dotations aux amortissements"})[0]
+        cls.journal = Journal.objects.get(code="OD")
+        cls.fournisseur = Tiers.objects.create(
+            code="FOURN-IMM", nom="Fournisseur matériel fictif", type_tiers=Tiers.FOURNISSEUR,
+        )
+
+    def fiche(self, **modifications):
+        from .models_magasin import Immobilisation
+
+        valeurs = {
+            "designation": "Ordinateur de gestion",
+            "date_acquisition": datetime.date(2026, 1, 1),
+            "date_mise_en_service": datetime.date(2026, 1, 1),
+            "valeur_origine": Decimal("120000"),
+            "valeur_residuelle": Decimal("0"),
+            "duree_mois": 12,
+            "compte_immobilisation": self.compte_immo,
+            "compte_amortissement": self.compte_amort,
+            "compte_dotation": self.compte_dotation,
+            "journal": self.journal,
+        }
+        valeurs.update(modifications)
+        fiche = Immobilisation(**valeurs)
+        fiche.full_clean()
+        fiche.save()
+        return fiche
+
+    def test_lineaire_prorata_jours_rejoint_exactement_la_base(self):
+        from .models_magasin import calculer_dotation
+
+        fiche = self.fiche()
+        periodes = [
+            (datetime.date(2026, 1, 1), datetime.date(2026, 1, 31)),
+            (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28)),
+            (datetime.date(2026, 3, 1), datetime.date(2026, 3, 31)),
+            (datetime.date(2026, 4, 1), datetime.date(2026, 4, 30)),
+            (datetime.date(2026, 5, 1), datetime.date(2026, 5, 31)),
+            (datetime.date(2026, 6, 1), datetime.date(2026, 6, 30)),
+            (datetime.date(2026, 7, 1), datetime.date(2026, 7, 31)),
+            (datetime.date(2026, 8, 1), datetime.date(2026, 8, 31)),
+            (datetime.date(2026, 9, 1), datetime.date(2026, 9, 30)),
+            (datetime.date(2026, 10, 1), datetime.date(2026, 10, 31)),
+            (datetime.date(2026, 11, 1), datetime.date(2026, 11, 30)),
+            (datetime.date(2026, 12, 1), datetime.date(2026, 12, 31)),
+        ]
+        montants = [calculer_dotation(fiche, debut, fin) for debut, fin in periodes]
+        self.assertEqual(sum(montants, Decimal("0")), Decimal("120000"))
+        self.assertEqual(montants[0] + montants[-1], Decimal("20384"))
+
+    def test_dotations_contigues_creent_des_ecritures_equilibrees(self):
+        from .models_magasin import comptabiliser_dotation, calculer_dotation
+
+        fiche = self.fiche()
+        premiere = comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        self.assertEqual(premiere.montant, calculer_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31)))
+        lignes = list(LigneEcriture.objects.filter(ecriture=premiere.ecriture).select_related("compte"))
+        self.assertEqual(sum((l.debit for l in lignes), Decimal("0")), premiere.montant)
+        self.assertEqual(sum((l.credit for l in lignes), Decimal("0")), premiere.montant)
+        self.assertEqual(LigneEcriture.objects.get(ecriture=premiere.ecriture, compte=self.compte_dotation).debit, premiere.montant)
+        self.assertEqual(LigneEcriture.objects.get(ecriture=premiere.ecriture, compte=self.compte_amort).credit, premiere.montant)
+        with self.assertRaisesMessage(ValidationError, "commencer le 01/02/2026"):
+            comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        with self.assertRaisesMessage(ValidationError, "commencer le 01/02/2026"):
+            comptabiliser_dotation(fiche, datetime.date(2026, 2, 2), datetime.date(2026, 2, 28))
+        seconde = comptabiliser_dotation(fiche, datetime.date(2026, 2, 1), datetime.date(2026, 2, 28))
+        self.assertEqual(seconde.date_debut, datetime.date(2026, 2, 1))
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.valeur_nette_comptable, Decimal("120000") - premiere.montant - seconde.montant)
+
+    def test_achat_magasin_cree_une_fiche_liee_a_la_piece_et_a_lecriture(self):
+        from .models_magasin import AchatMagasin, Immobilisation, LigneAchatMagasin
+
+        achat = AchatMagasin.objects.create(
+            fournisseur=self.fournisseur, facture="IMM-FACT-001", paiement=AchatMagasin.COMPTE,
+        )
+        ligne = LigneAchatMagasin.objects.create(
+            achat=achat, destination=LigneAchatMagasin.IMMOBILISATION,
+            designation="Imprimante réseau", quantite=1, prix_unitaire=250000, compte=self.compte_immo,
+        )
+        achat.valider()
+        fiche = Immobilisation.objects.get(ligne_achat=ligne)
+        self.assertEqual(fiche.valeur_origine, Decimal("250000"))
+        self.assertEqual(fiche.compte_immobilisation, self.compte_immo)
+        self.assertEqual(fiche.ecriture_acquisition, achat.ecriture)
+        self.assertEqual(fiche.designation, "Imprimante réseau")
+
+    def test_refuse_periode_hors_duree_et_compte_incompatible(self):
+        from .models_magasin import calculer_dotation
+
+        fiche = self.fiche()
+        with self.assertRaises(ValidationError):
+            calculer_dotation(fiche, datetime.date(2025, 12, 1), datetime.date(2025, 12, 31))
+        with self.assertRaises(ValidationError):
+            calculer_dotation(fiche, datetime.date(2027, 1, 1), datetime.date(2027, 1, 31))
+        compte_charge = __import__("apps.comptabilite.models", fromlist=["Compte"]).Compte.objects.get_or_create(
+            numero="605", defaults={"intitule": "Charge fictive"})[0]
+        fiche.compte_amortissement = compte_charge
+        with self.assertRaises(ValidationError):
+            fiche.full_clean()
+
+    def test_echec_journal_ferme_ne_cree_aucune_dotation(self):
+        from .models_magasin import DotationAmortissement, comptabiliser_dotation
+
+        fiche = self.fiche()
+        self.journal.cloture_au = datetime.date(2026, 1, 31)
+        self.journal.save(update_fields=["cloture_au"])
+        with self.assertRaises(ValidationError):
+            comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        self.assertEqual(DotationAmortissement.objects.filter(immobilisation=fiche).count(), 0)
+        self.assertEqual(LigneEcriture.objects.filter(ecriture__origine__startswith=f"AMORT:{fiche.uid}").count(), 0)
+
+    def test_ecrans_du_fichier_et_du_detail(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import Immobilisation
+
+        utilisateur = get_user_model().objects.create_superuser("admin-immob", "immob@example.com", "x")
+        self.client.force_login(utilisateur)
+        fiche = self.fiche()
+        self.assertEqual(self.client.get(reverse("garage:immobilisations")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("garage:immobilisation_detail", args=[fiche.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("garage:immobilisation_creer")).status_code, 200)

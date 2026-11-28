@@ -11,7 +11,9 @@ from apps.commercial.models import Tiers
 from apps.comptabilite.models import Compte, Journal
 from apps.transport.models import Vehicule
 
-from .models_magasin import AchatMagasin, ArticleMagasin, LigneAchatMagasin, MouvementMagasin, sortir
+from .models_magasin import (AchatMagasin, ArticleMagasin, DotationAmortissement, Immobilisation,
+                             LigneAchatMagasin, MouvementMagasin, comptabiliser_dotation,
+                             date_fin_amortissement, sortir)
 
 LIGNES_ACHAT = 6
 
@@ -115,3 +117,150 @@ def sorties(request):
     return render(request, "garage/magasin_sorties.html", {
         "mouvements": MouvementMagasin.objects.select_related("article", "vehicule", "ordre", "ecriture")[:300],
         "articles": ArticleMagasin.objects.filter(actif=True, quantite__gt=0), "vehicules": Vehicule.objects.filter(actif=True)})
+
+
+
+def _selection(queryset, valeur, libelle, requis=False):
+    if not valeur:
+        if requis:
+            raise ValidationError(f"Choisissez {libelle}.")
+        return None
+    objet = queryset.filter(pk=valeur).first()
+    if objet is None:
+        raise ValidationError(f"{libelle.capitalize()} introuvable ou indisponible.")
+    return objet
+
+
+@login_required
+def immobilisations(request):
+    fiches = Immobilisation.objects.select_related(
+        "compte_immobilisation", "compte_amortissement", "vehicule",
+    ).prefetch_related("dotations")[:500]
+    return render(request, "garage/immobilisations.html", {"fiches": fiches})
+
+
+@login_required
+def immobilisation_creer(request):
+    if request.method == "POST":
+        try:
+            date_acquisition = datetime.date.fromisoformat(request.POST.get("date_acquisition", ""))
+            date_service = request.POST.get("date_mise_en_service", "").strip()
+            duree = request.POST.get("duree_mois", "").strip()
+            fiche = Immobilisation(
+                designation=request.POST.get("designation", "").strip(),
+                reference_serie=request.POST.get("reference_serie", "").strip(),
+                emplacement=request.POST.get("emplacement", "").strip(),
+                date_acquisition=date_acquisition,
+                date_mise_en_service=datetime.date.fromisoformat(date_service) if date_service else None,
+                valeur_origine=_decimal(request.POST.get("valeur_origine")),
+                valeur_residuelle=_decimal(request.POST.get("valeur_residuelle")),
+                duree_mois=int(duree) if duree else None,
+                compte_immobilisation=_selection(Compte.objects.filter(actif=True, numero__startswith="2"),
+                                                 request.POST.get("compte_immobilisation"), "le compte d'immobilisation", True),
+                compte_amortissement=_selection(Compte.objects.filter(actif=True, numero__startswith="28"),
+                                                request.POST.get("compte_amortissement"), "le compte 28"),
+                compte_dotation=_selection(Compte.objects.filter(actif=True, numero__startswith="68"),
+                                           request.POST.get("compte_dotation"), "le compte 68"),
+                journal=_selection(Journal.objects.filter(type_journal=Journal.TYPE_OD),
+                                   request.POST.get("journal"), "le journal OD"),
+                vehicule=_selection(Vehicule.objects.filter(actif=True), request.POST.get("vehicule"), "le véhicule"),
+                cree_par=request.user,
+            )
+            fiche.full_clean()
+            fiche.save()
+            messages.success(request, f"Immobilisation {fiche.numero} créée.")
+            return redirect("garage:immobilisation_detail", pk=fiche.pk)
+        except (ValidationError, ValueError) as exc:
+            _erreur(request, exc)
+    return render(request, "garage/immobilisation_form.html", {
+        "comptes_2": Compte.objects.filter(actif=True, numero__startswith="2"),
+        "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28"),
+        "comptes_68": Compte.objects.filter(actif=True, numero__startswith="68"),
+        "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
+        "vehicules": Vehicule.objects.filter(actif=True),
+        "aujourdhui": datetime.date.today(),
+    })
+
+
+@login_required
+def immobilisation_detail(request, pk):
+    fiche = get_object_or_404(
+        Immobilisation.objects.select_related(
+            "compte_immobilisation", "compte_amortissement", "compte_dotation",
+            "journal", "vehicule", "ligne_achat", "ecriture_acquisition",
+        ).prefetch_related("dotations__ecriture"),
+        pk=pk,
+    )
+    dotations = list(fiche.dotations.all())
+    derniere = dotations[-1] if dotations else None
+    prochaine_date = derniere.date_fin + datetime.timedelta(days=1) if derniere else fiche.date_mise_en_service
+    fin_exclusive = None
+    try:
+        fin_exclusive = date_fin_amortissement(fiche)
+    except ValidationError:
+        pass
+    if fin_exclusive and prochaine_date and prochaine_date >= fin_exclusive:
+        prochaine_date = None
+    return render(request, "garage/immobilisation_detail.html", {
+        "fiche": fiche, "dotations": dotations, "prochaine_date": prochaine_date,
+        "fin_exclusive": fin_exclusive,
+        "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28"),
+        "comptes_68": Compte.objects.filter(actif=True, numero__startswith="68"),
+        "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
+        "vehicules": Vehicule.objects.filter(actif=True),
+    })
+
+
+@login_required
+def immobilisation_configurer(request, pk):
+    fiche = get_object_or_404(Immobilisation, pk=pk)
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    try:
+        date_service = request.POST.get("date_mise_en_service", "").strip()
+        duree = request.POST.get("duree_mois", "").strip()
+        nouvelles = {
+            "date_mise_en_service": datetime.date.fromisoformat(date_service) if date_service else None,
+            "valeur_residuelle": _decimal(request.POST.get("valeur_residuelle")),
+            "duree_mois": int(duree) if duree else None,
+            "compte_amortissement": _selection(Compte.objects.filter(actif=True, numero__startswith="28"),
+                                               request.POST.get("compte_amortissement"), "le compte 28"),
+            "compte_dotation": _selection(Compte.objects.filter(actif=True, numero__startswith="68"),
+                                          request.POST.get("compte_dotation"), "le compte 68"),
+            "journal": _selection(Journal.objects.filter(type_journal=Journal.TYPE_OD),
+                                  request.POST.get("journal"), "le journal OD"),
+            "vehicule": _selection(Vehicule.objects.filter(actif=True), request.POST.get("vehicule"), "le véhicule"),
+            "reference_serie": request.POST.get("reference_serie", "").strip(),
+            "emplacement": request.POST.get("emplacement", "").strip(),
+        }
+        if fiche.dotations.exists():
+            champs_figes = ("date_mise_en_service", "valeur_residuelle", "duree_mois",
+                            "compte_amortissement", "compte_dotation", "journal", "vehicule")
+            if any(nouvelles[n] != getattr(fiche, n) for n in champs_figes):
+                raise ValidationError(
+                    "Les paramètres d'amortissement et l'affectation véhicule sont figés après la première dotation. "
+                    "Passez une demande de correction pour rectifier l'historique."
+                )
+        for nom, valeur in nouvelles.items():
+            setattr(fiche, nom, valeur)
+        fiche.full_clean()
+        fiche.save()
+        messages.success(request, "Paramètres de l'immobilisation enregistrés.")
+    except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
+
+
+@login_required
+def immobilisation_dotation(request, pk):
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    fiche = get_object_or_404(Immobilisation, pk=pk)
+    try:
+        debut = datetime.date.fromisoformat(request.POST.get("date_debut", ""))
+        fin = datetime.date.fromisoformat(request.POST.get("date_fin", ""))
+        resultat = comptabiliser_dotation(fiche, debut, fin, request.user)
+        messages.success(request, f"Dotation {resultat.montant:,.0f} FCFA comptabilisée : {resultat.ecriture.numero}.".replace(",", " "))
+    except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)

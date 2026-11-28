@@ -9,7 +9,9 @@
 Un achat n'est donc jamais une charge tant qu'il est en stock ; une sortie n'est jamais un second achat.
 Comptes proposés par catégorie, modifiables par article : à valider par l'expert-comptable.
 """
+import calendar
 import uuid
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.conf import settings
@@ -142,6 +144,7 @@ class AchatMagasin(models.Model):
                 raise ValidationError("Choisissez la caisse qui paie.")
             journal, contrepartie = self.caisse, {"compte": self.caisse.compte_tresorerie}
         debits = []
+        immobilisations = []
         for l in lignes:
             l.controler()
             if l.destination == LigneAchatMagasin.STOCK:
@@ -158,15 +161,21 @@ class AchatMagasin(models.Model):
                 compte = l.compte or (l.article.compte_charge if l.article_id else _charge_pieces())
                 debits.append({"compte": compte, "debit": l.montant, "vehicule": l.vehicule, "section": l.vehicule.section,
                                "libelle": f"{l.libelle()} pour {l.vehicule.immatriculation}"})
-            else:
-                debits.append({"compte": l.compte or _compte("244", "Matériel et mobilier"), "debit": l.montant,
+            elif l.destination == LigneAchatMagasin.IMMOBILISATION:
+                compte = l.compte or _compte("244", "Matériel et mobilier")
+                debits.append({"compte": compte, "debit": l.montant,
                                "libelle": f"Immobilisation {l.libelle()}"})
+                immobilisations.append((l, compte))
+            else:
+                raise ValidationError(f"Destination d'achat inconnue : {l.destination}.")
         total = sum((d["debit"] for d in debits), ZERO)
         self.ecriture = creer_ecriture(journal, self.date, f"Achat {self.numero} {self.fournisseur or ''} {self.facture}".strip()[:200],
                                        debits + [{**contrepartie, "credit": total}], reference=self.facture or self.numero,
                                        origine=self.numero)
         self.statut, self.cree_par = self.VALIDE, self.cree_par or utilisateur
         self.save(update_fields=["ecriture", "statut", "cree_par"])
+        for ligne, compte in immobilisations:
+            enregistrer_acquisition(ligne, self.date, ligne.montant, compte, self.ecriture, self.cree_par)
         return self
 
 
@@ -266,3 +275,245 @@ def sortir(article, quantite, vehicule=None, motif="", date=None, ordre=None, ut
     a.quantite -= quantite
     a.save(update_fields=["quantite"])
     return m
+
+
+
+class Immobilisation(models.Model):
+    """Fiche d'un bien durable, liée à son achat lorsque celui-ci vient du magasin."""
+
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    site_origine = models.CharField(max_length=10, blank=True, editable=False)
+    numero = models.CharField(max_length=30, unique=True, blank=True)
+    designation = models.CharField("Désignation", max_length=150)
+    reference_serie = models.CharField("Référence / numéro de série", max_length=100, blank=True)
+    emplacement = models.CharField(max_length=100, blank=True)
+    date_acquisition = models.DateField()
+    date_mise_en_service = models.DateField(null=True, blank=True)
+    valeur_origine = models.DecimalField("Valeur d'origine (FCFA)", max_digits=14, decimal_places=0)
+    valeur_residuelle = models.DecimalField("Valeur résiduelle (FCFA)", max_digits=14, decimal_places=0, default=ZERO)
+    duree_mois = models.PositiveIntegerField("Durée d'utilisation (mois)", null=True, blank=True)
+    compte_immobilisation = models.ForeignKey(
+        "comptabilite.Compte", on_delete=models.PROTECT, related_name="+",
+        verbose_name="Compte d'immobilisation (classe 2)",
+    )
+    compte_amortissement = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        verbose_name="Compte d'amortissement cumulé (classe 28)",
+    )
+    compte_dotation = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        verbose_name="Compte de dotation (classe 68)",
+    )
+    journal = models.ForeignKey(
+        "comptabilite.Journal", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+        limit_choices_to={"type_journal": "OD"}, verbose_name="Journal de dotation",
+    )
+    vehicule = models.ForeignKey(
+        "transport.Vehicule", null=True, blank=True, on_delete=models.PROTECT, related_name="immobilisations",
+    )
+    ligne_achat = models.OneToOneField(
+        "garage.LigneAchatMagasin", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="fiche_immobilisation",
+    )
+    ecriture_acquisition = models.ForeignKey(
+        "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    cree_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+    modifie_le = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-date_acquisition", "numero"]
+        verbose_name = "Immobilisation"
+        verbose_name_plural = "Fichier des immobilisations"
+
+    def __str__(self):
+        return f"{self.numero} — {self.designation}"
+
+    def save(self, *args, **kwargs):
+        if not self.numero:
+            self.numero = Sequence.piece("IMM", self.date_acquisition.year)
+        super().save(*args, **kwargs)
+
+    def clean(self):
+        erreurs = {}
+        if self.valeur_origine is not None and self.valeur_origine < ZERO:
+            erreurs["valeur_origine"] = "La valeur d'origine ne peut pas être négative."
+        if self.valeur_residuelle is not None and self.valeur_residuelle < ZERO:
+            erreurs["valeur_residuelle"] = "La valeur résiduelle ne peut pas être négative."
+        if (self.valeur_origine is not None and self.valeur_residuelle is not None
+                and self.valeur_residuelle > self.valeur_origine):
+            erreurs["valeur_residuelle"] = "La valeur résiduelle ne peut dépasser la valeur d'origine."
+        if self.date_mise_en_service and self.date_mise_en_service < self.date_acquisition:
+            erreurs["date_mise_en_service"] = "La mise en service ne peut précéder l'acquisition."
+        if self.duree_mois is not None and self.duree_mois <= 0:
+            erreurs["duree_mois"] = "La durée doit être strictement positive."
+        if self.compte_immobilisation_id and self.compte_immobilisation.classe != 2:
+            erreurs["compte_immobilisation"] = "Le compte d'immobilisation doit appartenir à la classe 2."
+        if self.compte_amortissement_id and not self.compte_amortissement.numero.startswith("28"):
+            erreurs["compte_amortissement"] = "Le compte d'amortissement cumulé doit commencer par 28."
+        if self.compte_dotation_id and not self.compte_dotation.numero.startswith("68"):
+            erreurs["compte_dotation"] = "Le compte de dotation doit commencer par 68."
+        if self.journal_id and self.journal.type_journal != "OD":
+            erreurs["journal"] = "Les dotations doivent être passées dans un journal d'opérations diverses."
+        configuration = any((
+            self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
+            self.compte_dotation_id, self.journal_id,
+        ))
+        if configuration and not all((
+            self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
+            self.compte_dotation_id, self.journal_id,
+        )):
+            erreurs["duree_mois"] = (
+                "Pour amortir le bien, renseignez ensemble la mise en service, la durée, "
+                "les comptes 28 et 68 et le journal OD."
+            )
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    @property
+    def amortissements_cumules(self):
+        return sum((d.montant for d in self.dotations.all()), ZERO)
+
+    @property
+    def valeur_nette_comptable(self):
+        return max(ZERO, self.valeur_origine - self.amortissements_cumules)
+
+
+class DotationAmortissement(models.Model):
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name="dotations")
+    date_debut = models.DateField()
+    date_fin = models.DateField("Fin de période (incluse)")
+    montant = models.DecimalField(max_digits=14, decimal_places=0)
+    ecriture = models.OneToOneField("comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+")
+    cree_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date_debut", "pk"]
+        verbose_name = "Dotation d'amortissement"
+        verbose_name_plural = "Dotations d'amortissement"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["immobilisation", "date_debut", "date_fin"],
+                name="garage_immob_dotation_periode_unique",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.immobilisation.numero} — {self.date_debut:%d/%m/%Y} au {self.date_fin:%d/%m/%Y}"
+
+    def clean(self):
+        if self.date_fin < self.date_debut:
+            raise ValidationError({"date_fin": "La fin de période précède son début."})
+        if self.montant <= ZERO:
+            raise ValidationError({"montant": "Une dotation comptabilisée doit être positive."})
+
+
+def ajouter_mois(jour, nombre):
+    """Ajoute des mois calendaires en conservant le jour si le mois le permet."""
+    index = jour.year * 12 + jour.month - 1 + nombre
+    annee, mois_zero = divmod(index, 12)
+    mois = mois_zero + 1
+    return date(annee, mois, min(jour.day, calendar.monthrange(annee, mois)[1]))
+
+
+def date_fin_amortissement(immobilisation):
+    """Date de fin exclusive de la période d'utilisation."""
+    if not immobilisation.date_mise_en_service or not immobilisation.duree_mois:
+        raise ValidationError("Configurez la mise en service et la durée d'utilisation.")
+    return ajouter_mois(immobilisation.date_mise_en_service, immobilisation.duree_mois)
+
+
+def _arrondir_fcfa(montant):
+    return Decimal(montant).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def _cumul_theorique(immobilisation, date_exclusive):
+    debut = immobilisation.date_mise_en_service
+    fin = date_fin_amortissement(immobilisation)
+    jours_total = (fin - debut).days
+    if jours_total <= 0:
+        raise ValidationError("La période d'amortissement doit contenir au moins un jour.")
+    jours = max(0, min((date_exclusive - debut).days, jours_total))
+    base = immobilisation.valeur_origine - immobilisation.valeur_residuelle
+    return _arrondir_fcfa(base * Decimal(jours) / Decimal(jours_total))
+
+
+def calculer_dotation(immobilisation, date_debut, date_fin):
+    """Calcule le linéaire au prorata des jours calendaires, sans créer d'écriture."""
+    if not date_debut or not date_fin or date_fin < date_debut:
+        raise ValidationError("Indiquez une période valide.")
+    if not immobilisation.date_mise_en_service or not immobilisation.duree_mois:
+        raise ValidationError("Configurez d'abord la mise en service et la durée.")
+    fin_exclusive = date_fin_amortissement(immobilisation)
+    if date_debut < immobilisation.date_mise_en_service:
+        raise ValidationError("La période précède la mise en service.")
+    if date_fin >= fin_exclusive:
+        raise ValidationError("La période dépasse la fin d'amortissement.")
+    cumul_avant = _cumul_theorique(immobilisation, date_debut)
+    cumul_apres = _cumul_theorique(immobilisation, date_fin + timedelta(days=1))
+    return max(ZERO, cumul_apres - cumul_avant)
+
+
+@transaction.atomic
+def enregistrer_acquisition(ligne, date_acquisition, montant, compte, ecriture, utilisateur=None):
+    """Crée la fiche liée à la ligne d'achat immobilisée dans la transaction d'acquisition."""
+    existante = Immobilisation.objects.filter(ligne_achat=ligne).first()
+    if existante:
+        if existante.valeur_origine != montant or existante.ecriture_acquisition_id != ecriture.pk:
+            raise ValidationError("La fiche d'immobilisation liée à cet achat ne correspond plus à l'acquisition.")
+        return existante
+    fiche = Immobilisation(
+        ligne_achat=ligne, designation=ligne.libelle()[:150],
+        date_acquisition=date_acquisition, valeur_origine=montant,
+        compte_immobilisation=compte, ecriture_acquisition=ecriture, cree_par=utilisateur,
+    )
+    fiche.full_clean()
+    fiche.save()
+    return fiche
+
+
+@transaction.atomic
+def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=None):
+    """Passe une dotation unique, consécutive et équilibrée dans le journal OD choisi."""
+    from apps.comptabilite.models import Journal
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(immobilisation, "pk", immobilisation)
+    fiche = Immobilisation.objects.select_for_update().select_related(
+        "compte_immobilisation", "compte_amortissement", "compte_dotation", "journal", "vehicule",
+    ).get(pk=pk)
+    fiche.full_clean()
+    if not fiche.date_mise_en_service or not fiche.duree_mois:
+        raise ValidationError("Configurez d'abord la mise en service et la durée.")
+    if fiche.compte_amortissement_id is None or fiche.compte_dotation_id is None or fiche.journal_id is None:
+        raise ValidationError("Renseignez les comptes 28 et 68 et le journal OD.")
+    if fiche.journal.type_journal != Journal.TYPE_OD:
+        raise ValidationError("Le journal choisi n'est pas un journal d'opérations diverses.")
+    derniere = fiche.dotations.order_by("-date_fin", "-pk").first()
+    attendu = derniere.date_fin + timedelta(days=1) if derniere else fiche.date_mise_en_service
+    if date_debut != attendu:
+        raise ValidationError(f"La prochaine période doit commencer le {attendu:%d/%m/%Y}.")
+    if fiche.dotations.filter(date_debut__lte=date_fin, date_fin__gte=date_debut).exists():
+        raise ValidationError("Une dotation existe déjà sur cette période.")
+    montant = calculer_dotation(fiche, date_debut, date_fin)
+    if montant <= ZERO:
+        raise ValidationError("La dotation calculée est nulle ; aucune écriture n'a été créée.")
+    ligne_charge = {"compte": fiche.compte_dotation, "debit": montant}
+    if fiche.vehicule_id:
+        ligne_charge.update(vehicule=fiche.vehicule, section=fiche.vehicule.section)
+    ecriture = creer_ecriture(
+        fiche.journal, date_fin,
+        f"Dotation amortissement {fiche.numero} — {fiche.designation}",
+        [ligne_charge, {"compte": fiche.compte_amortissement, "credit": montant}],
+        reference=f"{fiche.numero}-{date_fin:%Y%m%d}",
+        origine=f"AMORT:{fiche.uid}:{date_debut:%Y%m%d}:{date_fin:%Y%m%d}",
+    )
+    dotation = DotationAmortissement(
+        immobilisation=fiche, date_debut=date_debut, date_fin=date_fin,
+        montant=montant, ecriture=ecriture, cree_par=utilisateur,
+    )
+    dotation.full_clean()
+    dotation.save()
+    return dotation

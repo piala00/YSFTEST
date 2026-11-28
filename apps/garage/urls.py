@@ -19,4 +19,9 @@ urlpatterns = [
     path("magasin/achats/", views_magasin.achats, name="magasin_achats"),
     path("magasin/achats/nouveau/", views_magasin.achat_nouveau, name="magasin_achat"),
     path("magasin/sorties/", views_magasin.sorties, name="magasin_sorties"),
+    path("immobilisations/", views_magasin.immobilisations, name="immobilisations"),
+    path("immobilisations/nouvelle/", views_magasin.immobilisation_creer, name="immobilisation_creer"),
+    path("immobilisations/<int:pk>/", views_magasin.immobilisation_detail, name="immobilisation_detail"),
+    path("immobilisations/<int:pk>/configurer/", views_magasin.immobilisation_configurer, name="immobilisation_configurer"),
+    path("immobilisations/<int:pk>/dotation/", views_magasin.immobilisation_dotation, name="immobilisation_dotation"),
 ]
