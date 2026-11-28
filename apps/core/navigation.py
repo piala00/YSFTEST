@@ -977,7 +977,7 @@ GARAGE = _module_service(
     "bi-wrench-adjustable", "#455a64", "/transport/garage/",
     structure=[E("garage.vehicules", "Véhicules", "transport:vehicules", icone="bi-bus-front"),
                E("garage.chauffeurs", "Chauffeurs", "transport:fiches", "chauffeurs", icone="bi-person-badge"),
-               E("garage.immobilisations", "Fichier des immobilisations", "garage:immobilisations", icone="bi-building-gear")],
+               E("garage.immobilisations", "Immobilisations et amortissements", "garage:immobilisations", icone="bi-building-gear")],
     traitement=[
         E("garage.plein", "Saisir un plein de carburant", "garage:plein_create", icone="bi-fuel-pump"),
         E("garage.pleins", "Pleins de carburant", "garage:pleins", icone="bi-list-ul"),
@@ -987,7 +987,6 @@ GARAGE = _module_service(
         SEP(),
         E("garage.magasin_achat", "Achat de pièces, fournitures, matériel", "garage:magasin_achat", icone="bi-cart-plus"),
         E("garage.magasin_achats", "Achats du magasin", "garage:magasin_achats", icone="bi-receipt-cutoff"),
-        E("garage.dotations", "Dotations d’amortissement", "garage:immobilisations", icone="bi-calendar2-check"),
         E("garage.magasin_sorties", "Sorties du magasin (utilisation)", "garage:magasin_sorties", icone="bi-box-arrow-right"),
         E("garage.magasin_stock", "Stock du magasin", "garage:magasin_stock", icone="bi-boxes"),
         E("garage.depense", "Autre dépense de véhicule", "transport:depense_create", icone="bi-receipt"),
