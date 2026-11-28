@@ -229,6 +229,9 @@ class SimulationMetierIntegreeTests(TestCase):
         reparation=next(x for x in c.scenarios if x['cas'].startswith('Réparation :'))
         self.assertEqual(sum(Decimal(x['debit']) for x in reparation['ecritures'] if x['compte'].startswith('6')),5000)
         self.assertFalse(any(x['compte'].startswith('57') for x in reparation['ecritures']))
+        materiel=next(x for x in c.scenarios if x['cas'].startswith('Matériel durable'))
+        self.assertTrue(any(x['compte'].startswith('2') for x in materiel['ecritures']))
+        self.assertFalse(any(x['compte'].startswith('6') for x in materiel['ecritures']))
         for evenement in c.scenarios:
             self.assertEqual(Decimal(evenement['debit']),Decimal(evenement['credit']))
             for l in evenement['ecritures']:

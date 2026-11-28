@@ -23,6 +23,20 @@ class SimulationMetierMixin:
                                   4 if self.profil_complet else 1)
         self.scenarios, self.mesures, self.hypotheses = [], [], []
 
+    def compte_immobilisation_simulation(self):
+        """Compte de classe 2 choisi explicitement pour les achats fictifs de matériel."""
+        compte = getattr(self, "_compte_immobilisation_simulation", None)
+        if compte is None:
+            from apps.comptabilite.models import Compte
+
+            compte = Compte.objects.get_or_create(
+                numero="244", defaults={"intitule": "Matériel et mobilier (simulation)"}
+            )[0]
+            if not compte.actif or compte.classe != 2:
+                raise CommandError("Le compte fictif 244 doit être actif et appartenir à la classe 2.")
+            self._compte_immobilisation_simulation = compte
+        return compte
+
     def initialiser_metier(self):
         if not self.profil_complet:
             return
@@ -209,8 +223,11 @@ class SimulationMetierMixin:
         self.tracer_scenario('Garage','Réparation : stock vers charge véhicule ; main-d’œuvre interne sans double charge',reparation)
         def materiel():
             a=AchatMagasin.objects.create(date=jour,paiement=AchatMagasin.ESPECES,caisse=self.caisse_pour(20000,jour),facture='SIM-OUTIL')
-            LigneAchatMagasin.objects.create(achat=a,destination=LigneAchatMagasin.IMMOBILISATION,
-                designation='Outillage durable fictif',prix_unitaire=20000)
+            LigneAchatMagasin.objects.create(
+                achat=a, destination=LigneAchatMagasin.IMMOBILISATION,
+                designation='Outillage durable fictif', prix_unitaire=20000,
+                compte=self.compte_immobilisation_simulation(),
+            )
             return a.valider(self.agent)
         self.tracer_scenario('Garage','Matériel durable du garage : immobilisation, pas charge immédiate véhicule',materiel)
 
