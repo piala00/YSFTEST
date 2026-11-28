@@ -195,6 +195,28 @@ class ImmobilisationsTests(TestCase):
         cls.fournisseur = Tiers.objects.create(
             code="FOURN-IMM", nom="Fournisseur matériel fictif", type_tiers=Tiers.FOURNISSEUR,
         )
+        def compte(numero, intitule):
+            objet, _ = Compte.objects.get_or_create(numero=numero, defaults={"intitule": intitule})
+            if not objet.actif:
+                objet.actif = True
+                objet.save(update_fields=["actif"])
+            return objet
+        cls.compte_485 = compte("485000", "Créances sur cessions d'immobilisations")
+        cls.compte_tresorerie = compte("521000", "Banque")
+        cls.compte_tva_cession = compte("443000", "TVA facturée")
+        cls.compte_81 = compte("812000", "Valeurs comptables des cessions corporelles")
+        cls.compte_82 = compte("822000", "Produits des cessions corporelles")
+        cls.compte_654 = compte("654000", "Valeurs comptables des cessions courantes")
+        cls.compte_754 = compte("754000", "Produits des cessions courantes")
+        cls.journal_vente = Journal.objects.filter(type_journal=Journal.TYPE_VENTE).first()
+        if cls.journal_vente is None:
+            cls.journal_vente = Journal.objects.create(
+                code="VT-IMM", intitule="Ventes immobilisations", type_journal=Journal.TYPE_VENTE,
+            )
+        cls.acquereur = Tiers.objects.create(
+            code="ACHETEUR-IMM", nom="Acheteur de matériel", type_tiers=Tiers.CLIENT,
+            compte_collectif=cls.compte_485,
+        )
 
     def fiche(self, **modifications):
         from .models_magasin import Immobilisation
@@ -322,3 +344,129 @@ class ImmobilisationsTests(TestCase):
         )
         with self.assertRaises(ValidationError):
             fiche.full_clean()
+
+
+    def test_cession_hao_cree_facture_et_sortie_equilibrees_avec_tva_explicite(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_dotation, comptabiliser_sortie
+
+        fiche = self.fiche()
+        comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        sortie = comptabiliser_sortie(
+            fiche, SortieImmobilisation.CESSION, datetime.date(2026, 2, 1),
+            self.journal, self.compte_81, utilisateur=None,
+            mode_comptable=SortieImmobilisation.HAO, prix_cession=Decimal("120000"),
+            montant_tva=Decimal("19200"), compte_produit_cession=self.compte_82,
+            compte_contrepartie=self.compte_485, compte_tva=self.compte_tva_cession,
+            tiers=self.acquereur, journal_vente=self.journal_vente,
+            reference_document="FACT-CES-001",
+        )
+        self.assertEqual(sortie.amortissements_cumules, Decimal("10192"))
+        self.assertEqual(sortie.valeur_nette_comptable, Decimal("109808"))
+        self.assertEqual(sortie.resultat_cession, Decimal("10192"))
+        vente = list(LigneEcriture.objects.filter(ecriture=sortie.ecriture_vente))
+        self.assertEqual(sum((l.debit for l in vente), Decimal("0")), Decimal("139200"))
+        self.assertEqual(sum((l.credit for l in vente), Decimal("0")), Decimal("139200"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_vente, compte=self.compte_485).tiers,
+                         self.acquereur)
+        sortie_lignes = list(LigneEcriture.objects.filter(ecriture=sortie.ecriture_sortie))
+        self.assertEqual(sum((l.debit for l in sortie_lignes), Decimal("0")), Decimal("120000"))
+        self.assertEqual(sum((l.credit for l in sortie_lignes), Decimal("0")), Decimal("120000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_sortie, compte=self.compte_81).debit,
+                         Decimal("109808"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_sortie, compte=self.compte_amort).debit,
+                         Decimal("10192"))
+        self.assertTrue(hasattr(fiche, "sortie"))
+        with self.assertRaisesMessage(ValidationError, "ne peut plus recevoir de dotation"):
+            comptabiliser_dotation(fiche, datetime.date(2026, 2, 1), datetime.date(2026, 2, 28))
+
+    def test_cession_courante_utilise_654_754_et_tresorerie(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_sortie
+
+        fiche = self.fiche()
+        sortie = comptabiliser_sortie(
+            fiche, SortieImmobilisation.CESSION, datetime.date(2026, 1, 1),
+            self.journal, self.compte_654, mode_comptable=SortieImmobilisation.COURANTE,
+            prix_cession=Decimal("90000"), compte_produit_cession=self.compte_754,
+            compte_contrepartie=self.compte_tresorerie, journal_vente=self.journal_vente,
+            reference_document="FACT-CES-COURANTE",
+        )
+        self.assertEqual(sortie.ecriture_vente.journal.type_journal, Journal.TYPE_VENTE)
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_vente, compte=self.compte_tresorerie).debit,
+                         Decimal("90000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_vente, compte=self.compte_754).credit,
+                         Decimal("90000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_sortie, compte=self.compte_654).debit,
+                         Decimal("120000"))
+        self.assertEqual(sortie.ecriture_sortie.total_debit, sortie.ecriture_sortie.total_credit)
+
+    def test_mise_au_rebut_sans_contrepartie_solde_le_bien(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_sortie
+
+        fiche = self.fiche()
+        sortie = comptabiliser_sortie(
+            fiche, SortieImmobilisation.REBUT, datetime.date(2026, 1, 1),
+            self.journal, self.compte_81, motif="PV-REBUT-001",
+        )
+        self.assertIsNone(sortie.ecriture_vente)
+        self.assertEqual(sortie.ecriture_sortie.total_debit, Decimal("120000"))
+        self.assertEqual(sortie.ecriture_sortie.total_credit, Decimal("120000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_sortie, compte=self.compte_81).debit,
+                         Decimal("120000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_sortie, compte=self.compte_immo).credit,
+                         Decimal("120000"))
+
+    def test_sortie_refusee_si_amortissement_non_arrete_a_la_veille(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_sortie
+
+        fiche = self.fiche()
+        with self.assertRaisesMessage(ValidationError, "jusqu'au 31/01/2026"):
+            comptabiliser_sortie(
+                fiche, SortieImmobilisation.CESSION, datetime.date(2026, 2, 1),
+                self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+                prix_cession=Decimal("100000"), compte_produit_cession=self.compte_82,
+                compte_contrepartie=self.compte_485, tiers=self.acquereur,
+                journal_vente=self.journal_vente, reference_document="FACT-CES-002",
+            )
+        self.assertFalse(SortieImmobilisation.objects.filter(immobilisation=fiche).exists())
+        self.assertFalse(LigneEcriture.objects.filter(ecriture__origine__startswith=f"SC:{fiche.uid.hex}").exists())
+
+    def test_sortie_atomique_annule_la_facture_si_le_journal_od_est_cloture(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_sortie
+
+        fiche = self.fiche()
+        self.journal.cloture_au = datetime.date(2026, 1, 1)
+        self.journal.save(update_fields=["cloture_au"])
+        with self.assertRaises(ValidationError):
+            comptabiliser_sortie(
+                fiche, SortieImmobilisation.CESSION, datetime.date(2026, 1, 1),
+                self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+                prix_cession=Decimal("100000"), compte_produit_cession=self.compte_82,
+                compte_contrepartie=self.compte_485, tiers=self.acquereur,
+                journal_vente=self.journal_vente, reference_document="FACT-CES-ROLLBACK",
+            )
+        self.assertFalse(SortieImmobilisation.objects.filter(immobilisation=fiche).exists())
+        self.assertFalse(LigneEcriture.objects.filter(ecriture__origine__startswith=f"SC:{fiche.uid.hex}").exists())
+        self.assertFalse(LigneEcriture.objects.filter(ecriture__origine__startswith=f"SO:{fiche.uid.hex}").exists())
+
+    def test_ecran_sortie_propose_les_comptes_et_enregistre_un_rebut(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import SortieImmobilisation
+
+        self.client.force_login(get_user_model().objects.create_superuser("admin-sortie", "sortie@example.com", "x"))
+        fiche = self.fiche()
+        url = reverse("garage:immobilisation_detail", args=[fiche.pk])
+        reponse = self.client.get(url)
+        self.assertEqual(reponse.status_code, 200)
+        self.assertContains(reponse, "Cession ou mise au rebut")
+        self.assertContains(reponse, "654")
+        reponse = self.client.post(reverse("garage:immobilisation_sortie", args=[fiche.pk]), {
+            "type_sortie": SortieImmobilisation.REBUT,
+            "date_sortie": "2026-01-01",
+            "journal_sortie": self.journal.pk,
+            "compte_valeur_sortie": self.compte_81.pk,
+            "motif": "PV-REBUT-UI",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        self.assertTrue(SortieImmobilisation.objects.filter(immobilisation=fiche).exists())
+        self.assertEqual(self.client.get(url).status_code, 200)
