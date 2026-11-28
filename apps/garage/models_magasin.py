@@ -666,9 +666,9 @@ def comptabiliser_sortie(
 ):
     """Comptabilise la vente puis la décomptabilisation, ou la mise au rebut, dans une transaction unique.
 
-    Les cessions HAO utilisent 81/82. Les cessions courantes (notamment récurrentes
-    chez un transporteur) utilisent 654/754. Une vente à crédit passe par 485 ;
-    une vente au comptant par un compte de trésorerie classe 5. La TVA est un
+    Les cessions HAO utilisent 81/82 et la créance 485 ; les cessions courantes
+    (notamment récurrentes chez un transporteur) utilisent 654/754 et la créance 414.
+    Une vente au comptant passe par un compte de trésorerie classe 5. La TVA est un
     montant explicite saisi depuis la facture : aucun taux fiscal n'est présumé.
     """
     from apps.comptabilite.models import Journal
