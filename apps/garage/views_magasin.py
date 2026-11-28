@@ -206,16 +206,16 @@ def immobilisation_detail(request, pk):
     except ValidationError:
         pass
     sortie_en_attente = bool(sortie and not sortie.ecriture_sortie_id)
+    date_limite_sortie = sortie.date_sortie - datetime.timedelta(days=1) if sortie_en_attente else None
     if sortie_en_attente and prochaine_date:
-        derniere_date_dotation = sortie.date_sortie - datetime.timedelta(days=1)
-        if prochaine_date > derniere_date_dotation:
+        if prochaine_date > date_limite_sortie:
             prochaine_date = None
     if fin_exclusive and prochaine_date and prochaine_date >= fin_exclusive:
         prochaine_date = None
     return render(request, "garage/immobilisation_detail.html", {
         "fiche": fiche, "dotations": dotations, "prochaine_date": prochaine_date,
         "fin_exclusive": fin_exclusive, "sortie": sortie,
-        "sortie_en_attente": sortie_en_attente,
+        "sortie_en_attente": sortie_en_attente, "date_limite_sortie": date_limite_sortie,
         "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28"),
         "comptes_68": Compte.objects.filter(actif=True, numero__startswith="68"),
         "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
