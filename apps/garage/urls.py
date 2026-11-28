@@ -24,4 +24,5 @@ urlpatterns = [
     path("immobilisations/<int:pk>/", views_magasin.immobilisation_detail, name="immobilisation_detail"),
     path("immobilisations/<int:pk>/configurer/", views_magasin.immobilisation_configurer, name="immobilisation_configurer"),
     path("immobilisations/<int:pk>/dotation/", views_magasin.immobilisation_dotation, name="immobilisation_dotation"),
+    path("immobilisations/<int:pk>/sortie/", views_magasin.immobilisation_sortie, name="immobilisation_sortie"),
 ]
