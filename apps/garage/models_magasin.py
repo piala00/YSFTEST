@@ -710,7 +710,7 @@ def comptabiliser_sortie(
         compte_contrepartie=compte_contrepartie, compte_tva=compte_tva, tiers=tiers,
         journal_vente=journal_vente, journal_sortie=journal_sortie, cree_par=utilisateur,
     )
-    sortie.clean()
+    sortie.full_clean(exclude=["ecriture_vente", "ecriture_sortie"])
 
     axe = {}
     if fiche.vehicule_id:
