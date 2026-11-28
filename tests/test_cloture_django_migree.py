@@ -35,11 +35,10 @@ def connexion_sqlite(chemin):
 RACINE = Path(__file__).resolve().parents[1]
 SEED = """
 from datetime import date
-from datetime import date
 from decimal import Decimal
 from django.contrib.auth.models import User, Group, Permission
 from apps.core.models import Societe, Exercice, Agence
-from apps.comptabilite.models import Compte, Journal, Ecriture, LigneEcriture, Taxe, Banque, Taxe, Banque
+from apps.comptabilite.models import Compte, Journal, Ecriture, LigneEcriture, Taxe, Banque
 from apps.transport.models import Gare, Ligne, ArretLigne, Vehicule, Chauffeur, ChangementGamme
 from apps.commercial.models import Tiers
 from apps.personnel.models import Employe, RubriquePaie
@@ -245,7 +244,7 @@ class ClotureDjangoMigreeTests(unittest.TestCase):
                 ).fetchone()[0], 0)
                 self.assertEqual(db.execute(
                     "SELECT code FROM comptabilite_journal ORDER BY code"
-                ).fetchall(), [('AN',), ('OD',)])
+                ).fetchall(), [('AN',), ('CA',), ('OD',)])
                 self.assertEqual(db.execute(
                     "SELECT numero FROM comptabilite_compte ORDER BY numero"
                 ).fetchall(), [('101000',), ('411000',)])
@@ -311,12 +310,13 @@ class ClotureDjangoMigreeTests(unittest.TestCase):
                        MIROIR_DB_ENGINE='', ERP_ASSISTANT='0',
                        ERP_LICENCE='0', RELAIS_ACTIF='0')
             script = """
+from datetime import date
 from decimal import Decimal
 from django.contrib.auth.models import User
 from apps.core.models import Exercice, Agence
 from apps.personnel.models import Employe, RubriquePaie
 from apps.transport.models import Gare, Ligne, ArretLigne, Vehicule, ChangementGamme
-from apps.comptabilite.models import Compte, Journal, Ecriture, LigneEcriture
+from apps.comptabilite.models import Compte, Journal, Ecriture, LigneEcriture, Banque
 exercice = Exercice.objects.get(code='2027')
 utilisateur = User.objects.get(username='controle')
 assert utilisateur.groups.filter(name='Guichet').exists()
