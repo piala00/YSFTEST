@@ -632,14 +632,15 @@ class SortieImmobilisation(models.Model):
             elif self.compte_tva_id:
                 erreurs["compte_tva"] = "Ne renseignez un compte de TVA que si un montant de TVA est saisi."
         elif self.type_sortie == self.REBUT:
-            if self.mode_comptable != self.HAO:
-                erreurs["mode_comptable"] = "Une mise au rebut utilise le traitement HAO."
+            prefixe_rebut = "81" if self.mode_comptable == self.HAO else "654"
+            if self.mode_comptable not in (self.HAO, self.COURANTE):
+                erreurs["mode_comptable"] = "Choisissez le traitement HAO ou cession courante."
             if self.prix_cession or self.montant_tva:
                 erreurs["prix_cession"] = "Une mise au rebut ne comporte ni prix de cession ni TVA."
             if not self.motif.strip():
                 erreurs["motif"] = "Indiquez le motif ou le numéro du procès-verbal de mise au rebut."
-            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.actif or not self.compte_valeur_sortie.numero.startswith("81"):
-                erreurs["compte_valeur_sortie"] = "Une mise au rebut utilise un compte 81 actif."
+            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.actif or not self.compte_valeur_sortie.numero.startswith(prefixe_rebut):
+                erreurs["compte_valeur_sortie"] = f"Une mise au rebut utilise un compte {prefixe_rebut} actif."
             if any((self.compte_produit_cession_id, self.compte_contrepartie_id, self.compte_tva_id,
                     self.tiers_id, self.journal_vente_id, self.ecriture_vente_id)):
                 erreurs["type_sortie"] = "Une mise au rebut ne doit pas contenir de facture ou de contrepartie."
