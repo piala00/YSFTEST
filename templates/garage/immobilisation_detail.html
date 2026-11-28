@@ -20,6 +20,21 @@
 {% if fiche.ecriture_acquisition %}<dt class="col-6">Écriture d'acquisition</dt><dd class="col-6"><a href="{% url 'comptabilite:ecriture_detail' fiche.ecriture_acquisition.pk %}">{{ fiche.ecriture_acquisition.numero }}</a></dd>{% endif %}
 </dl></div></div>
 <div class="col-lg-6">
+{% if sortie %}
+<div class="card card-body border-success">
+<h2 class="h6">Sortie du patrimoine enregistrée</h2>
+<p class="mb-1"><strong>{{ sortie.get_type_sortie_display }}</strong> le {{ sortie.date_sortie|date:"d/m/Y" }}</p>
+{% if sortie.reference_document %}<p class="small mb-1">Document : {{ sortie.reference_document }}</p>{% endif %}
+{% if sortie.motif %}<p class="small mb-1">Motif : {{ sortie.motif }}</p>{% endif %}
+<p class="small mb-1">Amortissements arrêtés : {{ sortie.amortissements_cumules|montant }} FCFA</p>
+<p class="small mb-1">Valeur nette à la sortie : {{ sortie.valeur_nette_comptable|montant }} FCFA</p>
+{% if sortie.type_sortie == "CESSION" %}
+<p class="small mb-1">Prix HT : {{ sortie.prix_cession|montant }} FCFA · TVA : {{ sortie.montant_tva|montant }} FCFA</p>
+{% endif %}
+{% if sortie.ecriture_vente %}<p class="small mb-1">Facture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_vente.pk %}">{{ sortie.ecriture_vente.numero }}</a></p>{% endif %}
+<p class="small mb-0">Sortie comptable : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_sortie.pk %}">{{ sortie.ecriture_sortie.numero }}</a></p>
+</div>
+{% else %}
 <div class="card card-body">
 <h2 class="h6">Paramètres d'amortissement</h2>
 <form method="post" action="{% url 'garage:immobilisation_configurer' fiche.pk %}">
@@ -48,6 +63,31 @@
 </form>
 {% else %}<p class="text-muted small mb-0">Configurez le bien ou toutes les périodes d'amortissement sont déjà comptabilisées.</p>{% endif %}
 </div>
+<div class="card card-body mt-3">
+<h2 class="h6">Cession ou mise au rebut</h2>
+<form method="post" action="{% url 'garage:immobilisation_sortie' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Type de sortie</label><select class="form-select form-select-sm" name="type_sortie" required><option value="CESSION">Cession / vente</option><option value="REBUT">Mise au rebut / destruction</option></select></div>
+<div class="mb-2"><label class="form-label small">Date de sortie</label><input class="form-control form-control-sm" type="date" name="date_sortie" required></div>
+<div class="mb-2"><label class="form-label small">Traitement d'une cession</label><select class="form-select form-select-sm" name="mode_comptable"><option value="HAO">Non courante : comptes 81 / 82</option><option value="COURANTE">Courante et récurrente : comptes 654 / 754</option></select><div class="form-text">Pour un transporteur, une vente fréquente de véhicules peut relever des comptes 654/754. Le choix doit être validé selon le caractère courant ou non de l'opération.</div></div>
+<div class="mb-2"><label class="form-label small">Référence facture / acte de cession</label><input class="form-control form-control-sm" name="reference_document" maxlength="50"></div>
+<div class="row g-2">
+<div class="col-md-6"><label class="form-label small">Prix de cession HT (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="prix_cession" value="0"></div>
+<div class="col-md-6"><label class="form-label small">TVA facturée (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="montant_tva" value="0"></div>
+</div>
+<div class="mb-2 mt-2"><label class="form-label small">Compte de valeur sortie (81 ou 654)</label><select class="form-select form-select-sm" name="compte_valeur_sortie" required><option value="">—</option><optgroup label="HAO / mise au rebut — 81">{% for c in comptes_81 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Cessions courantes — 654">{% for c in comptes_654 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Compte de produit de cession (82 ou 754)</label><select class="form-select form-select-sm" name="compte_produit_cession"><option value="">—</option><optgroup label="HAO — 82">{% for c in comptes_82 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Cessions courantes — 754">{% for c in comptes_754 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Compte de contrepartie (485 à crédit ou trésorerie classe 5)</label><select class="form-select form-select-sm" name="compte_contrepartie"><option value="">—</option><optgroup label="Créances sur cessions — 485">{% for c in comptes_485 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Trésorerie — classe 5">{% for c in comptes_5 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Acquéreur (obligatoire avec le compte 485)</label><select class="form-select form-select-sm" name="tiers"><option value="">—</option>{% for t in tiers_clients %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.nom }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Compte de TVA collectée (443), si applicable</label><select class="form-select form-select-sm" name="compte_tva"><option value="">—</option>{% for c in comptes_443 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal de vente</label><select class="form-select form-select-sm" name="journal_vente"><option value="">—</option>{% for j in journaux_vente %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal de sortie (OD)</label><select class="form-select form-select-sm" name="journal_sortie" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Motif / procès-verbal (obligatoire pour un rebut)</label><textarea class="form-control form-control-sm" name="motif" rows="2"></textarea></div>
+<button class="btn btn-sm btn-primary">Valider la sortie comptable</button>
+</form>
+<p class="form-text mt-2 mb-0">La vente crée une pièce dans le journal de ventes puis une pièce OD de sortie du bien, dans une seule transaction. La mise au rebut ne crée que la pièce OD. Le montant de TVA est saisi manuellement ; aucun taux n'est présumé. Avant la sortie, les dotations doivent être comptabilisées jusqu'à la veille de la date de sortie (dans la limite de la durée prévue).</p>
+</div>
+{% endif %}
 </div></div>
 <div class="card mt-3">
 <h2 class="h6 card-header">Historique des dotations</h2>
