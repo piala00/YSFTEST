@@ -608,12 +608,12 @@ class SortieImmobilisation(models.Model):
                 erreurs["prix_cession"] = "Le prix de cession hors taxes doit être positif."
             if not self.reference_document.strip():
                 erreurs["reference_document"] = "Indiquez la référence de la facture ou de l'acte de cession."
-            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.numero.startswith(prefixe_valeur):
-                erreurs["compte_valeur_sortie"] = f"Le compte de valeur de sortie doit commencer par {prefixe_valeur}."
-            if not self.compte_produit_cession_id or not self.compte_produit_cession.numero.startswith(prefixe_produit):
-                erreurs["compte_produit_cession"] = f"Le compte de produit doit commencer par {prefixe_produit}."
-            if not self.compte_contrepartie_id:
-                erreurs["compte_contrepartie"] = "Choisissez le compte 485 de créance ou un compte de trésorerie classe 5."
+            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.actif or not self.compte_valeur_sortie.numero.startswith(prefixe_valeur):
+                erreurs["compte_valeur_sortie"] = f"Choisissez un compte actif commençant par {prefixe_valeur}."
+            if not self.compte_produit_cession_id or not self.compte_produit_cession.actif or not self.compte_produit_cession.numero.startswith(prefixe_produit):
+                erreurs["compte_produit_cession"] = f"Choisissez un compte actif commençant par {prefixe_produit}."
+            if not self.compte_contrepartie_id or not self.compte_contrepartie.actif:
+                erreurs["compte_contrepartie"] = "Choisissez un compte actif 485 de créance ou un compte de trésorerie classe 5."
             elif self.compte_contrepartie.numero.startswith("485"):
                 if not self.tiers_id:
                     erreurs["tiers"] = "Rattachez la créance de cession à l'acquéreur."
@@ -624,11 +624,11 @@ class SortieImmobilisation(models.Model):
                     erreurs["tiers"] = "Une contrepartie de trésorerie ne doit pas être rattachée à un tiers."
             else:
                 erreurs["compte_contrepartie"] = "La contrepartie doit être un compte 485 ou un compte de trésorerie classe 5."
-            if self.journal_vente_id and self.journal_vente.type_journal != "VENTE":
-                erreurs["journal_vente"] = "La facture de cession doit être passée dans un journal de ventes."
+            if not self.journal_vente_id or self.journal_vente.type_journal != "VENTE":
+                erreurs["journal_vente"] = "Choisissez un journal de ventes pour la facture de cession."
             if self.montant_tva > ZERO:
-                if not self.compte_tva_id or not self.compte_tva.numero.startswith("443"):
-                    erreurs["compte_tva"] = "Choisissez un compte de TVA collectée commençant par 443."
+                if not self.compte_tva_id or not self.compte_tva.actif or not self.compte_tva.numero.startswith("443"):
+                    erreurs["compte_tva"] = "Choisissez un compte actif de TVA collectée commençant par 443."
             elif self.compte_tva_id:
                 erreurs["compte_tva"] = "Ne renseignez un compte de TVA que si un montant de TVA est saisi."
         elif self.type_sortie == self.REBUT:
@@ -710,7 +710,7 @@ def comptabiliser_sortie(
         compte_contrepartie=compte_contrepartie, compte_tva=compte_tva, tiers=tiers,
         journal_vente=journal_vente, journal_sortie=journal_sortie, cree_par=utilisateur,
     )
-    sortie.full_clean()
+    sortie.clean()
 
     axe = {}
     if fiche.vehicule_id:
