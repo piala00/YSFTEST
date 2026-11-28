@@ -312,8 +312,13 @@ def immobilisation_sortie(request, pk):
             return compte
 
         if type_sortie == SortieImmobilisation.REBUT:
-            mode = SortieImmobilisation.HAO
-            compte_valeur = compte_actif("81", "compte_valeur_sortie")
+            if mode == SortieImmobilisation.HAO:
+                prefixe_rebut = "81"
+            elif mode == SortieImmobilisation.COURANTE:
+                prefixe_rebut = "654"
+            else:
+                raise ValidationError("Choisissez le traitement HAO (81) ou courant (654) pour la mise au rebut.")
+            compte_valeur = compte_actif(prefixe_rebut, "compte_valeur_sortie")
             resultat = comptabiliser_sortie(
                 fiche, type_sortie, date_sortie, journal_sortie, compte_valeur,
                 utilisateur=request.user, mode_comptable=mode, motif=request.POST.get("motif", "").strip(),
