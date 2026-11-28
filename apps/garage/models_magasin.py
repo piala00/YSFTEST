@@ -488,6 +488,8 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
         "compte_immobilisation", "compte_amortissement", "compte_dotation", "journal", "vehicule",
     ).get(pk=pk)
     fiche.full_clean()
+    if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
+        raise ValidationError("Une immobilisation sortie ne peut plus recevoir de dotation.")
     if not fiche.date_mise_en_service or not fiche.duree_mois:
         raise ValidationError("Configurez d'abord la mise en service et la durée.")
     if fiche.compte_amortissement_id is None or fiche.compte_dotation_id is None or fiche.journal_id is None:
@@ -520,3 +522,231 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
     dotation.full_clean()
     dotation.save()
     return dotation
+
+
+
+class SortieImmobilisation(models.Model):
+    """Sortie auditée d'un bien : vente (HAO/courante) ou mise au rebut."""
+
+    CESSION, REBUT = "CESSION", "REBUT"
+    TYPES = [(CESSION, "Cession / vente"), (REBUT, "Mise au rebut / destruction")]
+    HAO, COURANTE = "HAO", "COURANTE"
+    MODES = [
+        (HAO, "Opération HAO — comptes 81/82"),
+        (COURANTE, "Cession courante — comptes 654/754"),
+    ]
+
+    immobilisation = models.OneToOneField(
+        Immobilisation, on_delete=models.PROTECT, related_name="sortie",
+    )
+    type_sortie = models.CharField(max_length=10, choices=TYPES)
+    mode_comptable = models.CharField(max_length=10, choices=MODES, default=HAO)
+    date_sortie = models.DateField()
+    reference_document = models.CharField(max_length=50, blank=True)
+    motif = models.CharField(max_length=200, blank=True)
+    prix_cession = models.DecimalField(max_digits=14, decimal_places=0, default=ZERO)
+    montant_tva = models.DecimalField(max_digits=14, decimal_places=0, default=ZERO)
+    amortissements_cumules = models.DecimalField(max_digits=14, decimal_places=0)
+    valeur_nette_comptable = models.DecimalField(max_digits=14, decimal_places=0)
+    compte_valeur_sortie = models.ForeignKey(
+        "comptabilite.Compte", on_delete=models.PROTECT, related_name="+",
+    )
+    compte_produit_cession = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    compte_contrepartie = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    compte_tva = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    tiers = models.ForeignKey(
+        "commercial.Tiers", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    journal_vente = models.ForeignKey(
+        "comptabilite.Journal", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    journal_sortie = models.ForeignKey(
+        "comptabilite.Journal", on_delete=models.PROTECT, related_name="+",
+    )
+    ecriture_vente = models.OneToOneField(
+        "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    ecriture_sortie = models.OneToOneField(
+        "comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+",
+    )
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date_sortie", "pk"]
+        verbose_name = "Sortie d'immobilisation"
+        verbose_name_plural = "Sorties d'immobilisations"
+
+    def __str__(self):
+        return f"{self.immobilisation.numero} — {self.get_type_sortie_display()} du {self.date_sortie:%d/%m/%Y}"
+
+    def clean(self):
+        erreurs = {}
+        if self.immobilisation_id and self.date_sortie < self.immobilisation.date_acquisition:
+            erreurs["date_sortie"] = "La sortie ne peut précéder l'acquisition."
+        if self.prix_cession < ZERO or self.montant_tva < ZERO:
+            erreurs["prix_cession"] = "Le prix et la TVA ne peuvent pas être négatifs."
+        if self.amortissements_cumules < ZERO or self.valeur_nette_comptable < ZERO:
+            erreurs["valeur_nette_comptable"] = "Les valeurs de sortie ne peuvent pas être négatives."
+        if self.journal_sortie_id and self.journal_sortie.type_journal != "OD":
+            erreurs["journal_sortie"] = "La sortie du patrimoine doit être passée dans un journal OD."
+        if self.type_sortie == self.CESSION:
+            prefixe_valeur, prefixe_produit = (
+                ("81", "82") if self.mode_comptable == self.HAO else ("654", "754")
+            )
+            if self.mode_comptable not in (self.HAO, self.COURANTE):
+                erreurs["mode_comptable"] = "Choisissez le traitement HAO ou cession courante."
+            if self.prix_cession <= ZERO:
+                erreurs["prix_cession"] = "Le prix de cession hors taxes doit être positif."
+            if not self.reference_document.strip():
+                erreurs["reference_document"] = "Indiquez la référence de la facture ou de l'acte de cession."
+            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.numero.startswith(prefixe_valeur):
+                erreurs["compte_valeur_sortie"] = f"Le compte de valeur de sortie doit commencer par {prefixe_valeur}."
+            if not self.compte_produit_cession_id or not self.compte_produit_cession.numero.startswith(prefixe_produit):
+                erreurs["compte_produit_cession"] = f"Le compte de produit doit commencer par {prefixe_produit}."
+            if not self.compte_contrepartie_id:
+                erreurs["compte_contrepartie"] = "Choisissez le compte 485 de créance ou un compte de trésorerie classe 5."
+            elif self.compte_contrepartie.numero.startswith("485"):
+                if not self.tiers_id:
+                    erreurs["tiers"] = "Rattachez la créance de cession à l'acquéreur."
+                elif self.tiers.type_tiers != "CLIENT":
+                    erreurs["tiers"] = "L'acquéreur doit être un tiers de type client."
+            elif self.compte_contrepartie.classe == 5:
+                if self.tiers_id:
+                    erreurs["tiers"] = "Une contrepartie de trésorerie ne doit pas être rattachée à un tiers."
+            else:
+                erreurs["compte_contrepartie"] = "La contrepartie doit être un compte 485 ou un compte de trésorerie classe 5."
+            if self.journal_vente_id and self.journal_vente.type_journal != "VENTE":
+                erreurs["journal_vente"] = "La facture de cession doit être passée dans un journal de ventes."
+            if self.montant_tva > ZERO:
+                if not self.compte_tva_id or not self.compte_tva.numero.startswith("443"):
+                    erreurs["compte_tva"] = "Choisissez un compte de TVA collectée commençant par 443."
+            elif self.compte_tva_id:
+                erreurs["compte_tva"] = "Ne renseignez un compte de TVA que si un montant de TVA est saisi."
+        elif self.type_sortie == self.REBUT:
+            if self.mode_comptable != self.HAO:
+                erreurs["mode_comptable"] = "Une mise au rebut utilise le traitement HAO."
+            if self.prix_cession or self.montant_tva:
+                erreurs["prix_cession"] = "Une mise au rebut ne comporte ni prix de cession ni TVA."
+            if not self.motif.strip():
+                erreurs["motif"] = "Indiquez le motif ou le numéro du procès-verbal de mise au rebut."
+            if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.numero.startswith("81"):
+                erreurs["compte_valeur_sortie"] = "Une mise au rebut utilise un compte 81."
+            if any((self.compte_produit_cession_id, self.compte_contrepartie_id, self.compte_tva_id,
+                    self.tiers_id, self.journal_vente_id, self.ecriture_vente_id)):
+                erreurs["type_sortie"] = "Une mise au rebut ne doit pas contenir de facture ou de contrepartie."
+        else:
+            erreurs["type_sortie"] = "Type de sortie inconnu."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+    @property
+    def resultat_cession(self):
+        if self.type_sortie != self.CESSION:
+            return ZERO
+        return self.prix_cession - self.valeur_nette_comptable
+
+
+@transaction.atomic
+def comptabiliser_sortie(
+    immobilisation, type_sortie, date_sortie, journal_sortie, compte_valeur_sortie,
+    utilisateur=None, mode_comptable=SortieImmobilisation.HAO, prix_cession=ZERO,
+    montant_tva=ZERO, compte_produit_cession=None, compte_contrepartie=None,
+    compte_tva=None, tiers=None, journal_vente=None, reference_document="", motif="",
+):
+    """Comptabilise la vente puis la décomptabilisation, ou la mise au rebut, dans une transaction unique.
+
+    Les cessions HAO utilisent 81/82. Les cessions courantes (notamment récurrentes
+    chez un transporteur) utilisent 654/754. Une vente à crédit passe par 485 ;
+    une vente au comptant par un compte de trésorerie classe 5. La TVA est un
+    montant explicite saisi depuis la facture : aucun taux fiscal n'est présumé.
+    """
+    from apps.comptabilite.models import Journal
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(immobilisation, "pk", immobilisation)
+    fiche = Immobilisation.objects.select_for_update().select_related(
+        "compte_immobilisation", "compte_amortissement", "vehicule",
+    ).get(pk=pk)
+    if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
+        raise ValidationError("Cette immobilisation a déjà été sortie du patrimoine.")
+    if date_sortie < fiche.date_acquisition:
+        raise ValidationError("La date de sortie ne peut précéder l'acquisition.")
+
+    # L'amortissement doit être arrêté à la veille de la sortie (ou à la fin
+    # de la durée prévue si le bien est déjà totalement amorti).
+    if fiche.date_mise_en_service and fiche.duree_mois and date_sortie > fiche.date_mise_en_service:
+        fin_exclusive = date_fin_amortissement(fiche)
+        date_attendue = min(date_sortie - timedelta(days=1), fin_exclusive - timedelta(days=1))
+        derniere = fiche.dotations.order_by("-date_fin", "-pk").first()
+        if not derniere or derniere.date_fin != date_attendue:
+            raise ValidationError(
+                f"Comptabilisez les dotations jusqu'au {date_attendue:%d/%m/%Y} avant la sortie du bien."
+            )
+
+    amortissements = fiche.amortissements_cumules
+    if amortissements > fiche.valeur_origine:
+        raise ValidationError("Le cumul des amortissements dépasse la valeur d'origine.")
+    valeur_nette = fiche.valeur_origine - amortissements
+    if amortissements and not fiche.compte_amortissement_id:
+        raise ValidationError("Le compte 28 est requis pour solder les amortissements cumulés.")
+
+    prix_cession = Decimal(str(prix_cession or 0))
+    montant_tva = Decimal(str(montant_tva or 0))
+    sortie = SortieImmobilisation(
+        immobilisation=fiche, type_sortie=type_sortie, mode_comptable=mode_comptable,
+        date_sortie=date_sortie, reference_document=(reference_document or "").strip(),
+        motif=(motif or "").strip(), prix_cession=prix_cession, montant_tva=montant_tva,
+        amortissements_cumules=amortissements, valeur_nette_comptable=valeur_nette,
+        compte_valeur_sortie=compte_valeur_sortie, compte_produit_cession=compte_produit_cession,
+        compte_contrepartie=compte_contrepartie, compte_tva=compte_tva, tiers=tiers,
+        journal_vente=journal_vente, journal_sortie=journal_sortie, cree_par=utilisateur,
+    )
+    sortie.full_clean()
+
+    axe = {}
+    if fiche.vehicule_id:
+        axe = {"vehicule": fiche.vehicule, "section": fiche.vehicule.section}
+
+    ecriture_vente = None
+    if type_sortie == SortieImmobilisation.CESSION:
+        total_facture = prix_cession + montant_tva
+        lignes_vente = [
+            {"compte": compte_contrepartie, "debit": total_facture, **({"tiers": tiers} if tiers else {})},
+            {"compte": compte_produit_cession, "credit": prix_cession, **axe},
+        ]
+        if montant_tva:
+            lignes_vente.append({"compte": compte_tva, "credit": montant_tva})
+        ecriture_vente = creer_ecriture(
+            journal_vente, date_sortie,
+            f"Cession immobilisation {fiche.numero} — {fiche.designation}",
+            lignes_vente, reference=reference_document,
+            origine=f"SC:{fiche.uid.hex}:{date_sortie:%y%m%d}",
+        )
+
+    lignes_sortie = []
+    if valeur_nette:
+        lignes_sortie.append({"compte": compte_valeur_sortie, "debit": valeur_nette, **axe})
+    if amortissements:
+        lignes_sortie.append({"compte": fiche.compte_amortissement, "debit": amortissements, **axe})
+    lignes_sortie.append({"compte": fiche.compte_immobilisation, "credit": fiche.valeur_origine, **axe})
+    ecriture_sortie = creer_ecriture(
+        journal_sortie, date_sortie,
+        f"Sortie immobilisation {fiche.numero} — {fiche.designation}",
+        lignes_sortie, reference=f"{fiche.numero}-{date_sortie:%Y%m%d}",
+        origine=f"SO:{fiche.uid.hex}:{date_sortie:%y%m%d}",
+    )
+
+    sortie.ecriture_vente = ecriture_vente
+    sortie.ecriture_sortie = ecriture_sortie
+    sortie.full_clean()
+    sortie.save()
+    return sortie
