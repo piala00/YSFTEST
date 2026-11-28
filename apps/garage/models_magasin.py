@@ -680,6 +680,8 @@ def comptabiliser_sortie(
         raise ValidationError("Cette immobilisation a déjà été sortie du patrimoine.")
     if date_sortie < fiche.date_acquisition:
         raise ValidationError("La date de sortie ne peut précéder l'acquisition.")
+    if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
+        raise ValidationError("La sortie ne peut précéder la mise en service.")
 
     # L'amortissement doit être arrêté à la veille de la sortie (ou à la fin
     # de la durée prévue si le bien est déjà totalement amorti).
