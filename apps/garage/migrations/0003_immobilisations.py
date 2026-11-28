@@ -64,7 +64,7 @@ class Migration(migrations.Migration):
                 "verbose_name_plural": "Dotations d'amortissement",
                 "ordering": ["date_debut", "pk"],
                 "constraints": [
-                    models.UniqueConstraint(fields=("immobilisation", "date_debut", "date_fin"), name="garage_immob_dotation_periode_unique"),
+                    models.UniqueConstraint(fields=("immobilisation", "date_debut", "date_fin"), name="garage_immob_periode_uq"),
                 ],
             },
         ),

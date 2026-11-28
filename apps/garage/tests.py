@@ -275,7 +275,7 @@ class ImmobilisationsTests(TestCase):
         with self.assertRaises(ValidationError):
             comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
         self.assertEqual(DotationAmortissement.objects.filter(immobilisation=fiche).count(), 0)
-        self.assertEqual(LigneEcriture.objects.filter(ecriture__origine__startswith=f"AMORT:{fiche.uid}").count(), 0)
+        self.assertEqual(LigneEcriture.objects.filter(ecriture__origine__startswith=f"AM:{fiche.uid.hex}").count(), 0)
 
     def test_ecrans_du_fichier_et_du_detail(self):
         from django.contrib.auth import get_user_model
@@ -288,3 +288,13 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(self.client.get(reverse("garage:immobilisations")).status_code, 200)
         self.assertEqual(self.client.get(reverse("garage:immobilisation_detail", args=[fiche.pk])).status_code, 200)
         self.assertEqual(self.client.get(reverse("garage:immobilisation_creer")).status_code, 200)
+
+    def test_valeur_origine_nulle_refusee(self):
+        from .models_magasin import Immobilisation
+
+        fiche = Immobilisation(
+            designation="Bien sans valeur", date_acquisition=datetime.date(2026, 1, 1),
+            valeur_origine=Decimal("0"), compte_immobilisation=self.compte_immo,
+        )
+        with self.assertRaises(ValidationError):
+            fiche.full_clean()

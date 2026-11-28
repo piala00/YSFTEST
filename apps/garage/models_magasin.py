@@ -337,8 +337,8 @@ class Immobilisation(models.Model):
 
     def clean(self):
         erreurs = {}
-        if self.valeur_origine is not None and self.valeur_origine < ZERO:
-            erreurs["valeur_origine"] = "La valeur d'origine ne peut pas être négative."
+        if self.valeur_origine is not None and self.valeur_origine <= ZERO:
+            erreurs["valeur_origine"] = "La valeur d'origine doit être strictement positive."
         if self.valeur_residuelle is not None and self.valeur_residuelle < ZERO:
             erreurs["valeur_residuelle"] = "La valeur résiduelle ne peut pas être négative."
         if (self.valeur_origine is not None and self.valeur_residuelle is not None
@@ -396,7 +396,7 @@ class DotationAmortissement(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["immobilisation", "date_debut", "date_fin"],
-                name="garage_immob_dotation_periode_unique",
+                name="garage_immob_periode_uq",
             ),
         ]
 
@@ -508,7 +508,7 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
         f"Dotation amortissement {fiche.numero} — {fiche.designation}",
         [ligne_charge, {"compte": fiche.compte_amortissement, "credit": montant}],
         reference=f"{fiche.numero}-{date_fin:%Y%m%d}",
-        origine=f"AMORT:{fiche.uid}:{date_debut:%Y%m%d}:{date_fin:%Y%m%d}",
+        origine=f"AM:{fiche.uid.hex}:{date_debut:%y%m%d}:{date_fin:%y%m%d}",
     )
     dotation = DotationAmortissement(
         immobilisation=fiche, date_debut=date_debut, date_fin=date_fin,
