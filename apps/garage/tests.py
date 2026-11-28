@@ -566,6 +566,8 @@ class ImmobilisationsTests(TestCase):
             tiers=self.acquereur, journal_vente=self.journal_vente,
             reference_document="FACT-CES-OD-FERME",
         )
+        comptabiliser_dotation(fiche, datetime.date(2026, 2, 1), datetime.date(2026, 2, 28))
+        comptabiliser_dotation(fiche, datetime.date(2026, 3, 1), datetime.date(2026, 3, 31))
         self.journal.cloture_au = datetime.date(2026, 4, 1)
         self.journal.save(update_fields=["cloture_au"])
         with self.assertRaises(ValidationError):
