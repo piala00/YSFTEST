@@ -13,7 +13,9 @@ from apps.transport.models import Vehicule
 
 from .models_magasin import (AchatMagasin, ArticleMagasin, DotationAmortissement, Immobilisation,
                              LigneAchatMagasin, MouvementMagasin, SortieImmobilisation,
-                             comptabiliser_dotation, comptabiliser_sortie, date_fin_amortissement, sortir)
+                             comptabiliser_decomptabilisation, comptabiliser_dotation,
+                             comptabiliser_sortie, date_fin_amortissement,
+                             enregistrer_cession, sortir)
 
 LIGNES_ACHAT = 6
 
@@ -203,11 +205,17 @@ def immobilisation_detail(request, pk):
         fin_exclusive = date_fin_amortissement(fiche)
     except ValidationError:
         pass
+    sortie_en_attente = bool(sortie and not sortie.ecriture_sortie_id)
+    if sortie_en_attente and prochaine_date:
+        derniere_date_dotation = sortie.date_sortie - datetime.timedelta(days=1)
+        if prochaine_date > derniere_date_dotation:
+            prochaine_date = None
     if fin_exclusive and prochaine_date and prochaine_date >= fin_exclusive:
         prochaine_date = None
     return render(request, "garage/immobilisation_detail.html", {
         "fiche": fiche, "dotations": dotations, "prochaine_date": prochaine_date,
         "fin_exclusive": fin_exclusive, "sortie": sortie,
+        "sortie_en_attente": sortie_en_attente,
         "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28"),
         "comptes_68": Compte.objects.filter(actif=True, numero__startswith="68"),
         "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
@@ -294,6 +302,10 @@ def immobilisation_sortie(request, pk):
     try:
         type_sortie = request.POST.get("type_sortie", "").strip()
         date_sortie = datetime.date.fromisoformat(request.POST.get("date_sortie", ""))
+        date_facture = (
+            datetime.date.fromisoformat(request.POST.get("date_facture", "") or request.POST.get("date_sortie", ""))
+            if type_sortie == SortieImmobilisation.CESSION else None
+        )
         journal_sortie = Journal.objects.filter(
             pk=request.POST.get("journal_sortie") or None, type_journal=Journal.TYPE_OD,
         ).first()
@@ -349,8 +361,7 @@ def immobilisation_sortie(request, pk):
             ).first()
             if journal_vente is None:
                 raise ValidationError("Choisissez un journal de ventes ouvert.")
-            resultat = comptabiliser_sortie(
-                fiche, type_sortie, date_sortie, journal_sortie, compte_valeur,
+            arguments = dict(
                 utilisateur=request.user, mode_comptable=mode, prix_cession=prix,
                 montant_tva=tva, compte_produit_cession=compte_produit,
                 compte_contrepartie=compte_contrepartie, compte_tva=compte_tva,
@@ -358,17 +369,56 @@ def immobilisation_sortie(request, pk):
                 reference_document=request.POST.get("reference_document", "").strip(),
                 motif=request.POST.get("motif", "").strip(),
             )
+            if date_facture < date_sortie:
+                resultat = enregistrer_cession(
+                    fiche, date_facture, date_sortie, journal_sortie, compte_valeur,
+                    **arguments,
+                )
+            else:
+                resultat = comptabiliser_sortie(
+                    fiche, type_sortie, date_sortie, journal_sortie, compte_valeur,
+                    date_facture=date_facture, **arguments,
+                )
         else:
             raise ValidationError("Choisissez une cession ou une mise au rebut.")
 
-        if resultat.ecriture_vente_id:
+        if resultat.ecriture_vente_id and resultat.ecriture_sortie_id:
             messages.success(
                 request,
                 f"Cession enregistrée. Facture {resultat.ecriture_vente.numero} ; "
                 f"sortie du patrimoine {resultat.ecriture_sortie.numero}.",
             )
+        elif resultat.ecriture_vente_id:
+            messages.success(
+                request,
+                f"Facture {resultat.ecriture_vente.numero} enregistrée au {resultat.date_facture:%d/%m/%Y}. "
+                f"Comptabilisez les dotations jusqu'au {resultat.date_sortie - datetime.timedelta(days=1):%d/%m/%Y}, "
+                "puis validez la sortie OD.",
+            )
         else:
             messages.success(request, f"Mise au rebut enregistrée : {resultat.ecriture_sortie.numero}.")
     except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
+
+
+
+@login_required
+def immobilisation_decomptabiliser(request, pk):
+    """Finalise une cession facturée en passant la pièce OD à la date prévue."""
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    sortie = get_object_or_404(
+        SortieImmobilisation.objects.select_related("immobilisation"),
+        immobilisation_id=pk,
+    )
+    try:
+        resultat = comptabiliser_decomptabilisation(sortie, request.user)
+        messages.success(
+            request,
+            f"Sortie du patrimoine comptabilisée le {resultat.date_sortie:%d/%m/%Y} : "
+            f"pièce OD {resultat.ecriture_sortie.numero}.",
+        )
+    except ValidationError as exc:
         _erreur(request, exc)
     return redirect("garage:immobilisation_detail", pk=pk)
