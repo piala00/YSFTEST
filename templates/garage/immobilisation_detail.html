@@ -21,19 +21,47 @@
 </dl></div></div>
 <div class="col-lg-6">
 {% if sortie %}
+{% if sortie.ecriture_sortie %}
 <div class="card card-body border-success">
-<h2 class="h6">Sortie du patrimoine enregistrée</h2>
+<h2 class="h6">Sortie du patrimoine comptabilisée</h2>
 <p class="mb-1"><strong>{{ sortie.get_type_sortie_display }}</strong> le {{ sortie.date_sortie|date:"d/m/Y" }}</p>
 {% if sortie.reference_document %}<p class="small mb-1">Document : {{ sortie.reference_document }}</p>{% endif %}
 {% if sortie.motif %}<p class="small mb-1">Motif : {{ sortie.motif }}</p>{% endif %}
 <p class="small mb-1">Amortissements arrêtés : {{ sortie.amortissements_cumules|montant }} FCFA</p>
 <p class="small mb-1">Valeur nette à la sortie : {{ sortie.valeur_nette_comptable|montant }} FCFA</p>
 {% if sortie.type_sortie == "CESSION" %}
-<p class="small mb-1">Prix HT : {{ sortie.prix_cession|montant }} FCFA · TVA : {{ sortie.montant_tva|montant }} FCFA</p>
+<p class="small mb-1">Facture du {{ sortie.date_facture|date:"d/m/Y" }} · Prix HT : {{ sortie.prix_cession|montant }} FCFA · TVA : {{ sortie.montant_tva|montant }} FCFA</p>
 {% endif %}
 {% if sortie.ecriture_vente %}<p class="small mb-1">Facture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_vente.pk %}">{{ sortie.ecriture_vente.numero }}</a></p>{% endif %}
 <p class="small mb-0">Sortie comptable : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_sortie.pk %}">{{ sortie.ecriture_sortie.numero }}</a></p>
 </div>
+{% else %}
+<div class="card card-body border-warning">
+<h2 class="h6">Cession facturée — sortie en attente</h2>
+<p class="small mb-1">Facture comptabilisée le {{ sortie.date_facture|date:"d/m/Y" }}. Le bien reste au bilan jusqu'à la sortie OD prévue le {{ sortie.date_sortie|date:"d/m/Y" }}.</p>
+{% if sortie.reference_document %}<p class="small mb-1">Document : {{ sortie.reference_document }}</p>{% endif %}
+{% if sortie.ecriture_vente %}<p class="small mb-1">Facture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_vente.pk %}">{{ sortie.ecriture_vente.numero }}</a></p>{% endif %}
+<p class="small mb-1">Amortissements déjà comptabilisés : {{ fiche.amortissements_cumules|montant }} FCFA</p>
+{% if prochaine_date %}
+<div class="border-top pt-3 mt-2">
+<h3 class="h6">Dotations jusqu'à la veille de la sortie</h3>
+<form method="post" action="{% url 'garage:immobilisation_dotation' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" max="{{ sortie.date_sortie|date:'Y-m-d' }}" required></div>
+<button class="btn btn-sm btn-outline-primary">Comptabiliser la dotation</button>
+</form>
+</div>
+{% else %}
+<p class="small text-muted">Toutes les dotations exigibles avant la date de sortie sont enregistrées.</p>
+{% endif %}
+<form class="border-top pt-3 mt-3" method="post" action="{% url 'garage:immobilisation_decomptabiliser' fiche.pk %}">
+{% csrf_token %}
+<p class="small">Après contrôle des dotations jusqu'au {{ sortie.date_sortie|date:"d/m/Y" }}, passez la pièce OD de décomptabilisation.</p>
+<button class="btn btn-sm btn-primary">Comptabiliser la sortie OD</button>
+</form>
+</div>
+{% endif %}
 {% else %}
 <div class="card card-body">
 <h2 class="h6">Paramètres d'amortissement</h2>
