@@ -540,7 +540,7 @@ class SortieImmobilisation(models.Model):
         Immobilisation, on_delete=models.PROTECT, related_name="sortie",
     )
     type_sortie = models.CharField(max_length=10, choices=TYPES)
-    mode_comptable = models.CharField(max_length=10, choices=MODES, default=HAO)
+    mode_comptable = models.CharField(max_length=10, choices=MODES)
     date_sortie = models.DateField()
     reference_document = models.CharField(max_length=50, blank=True)
     motif = models.CharField(max_length=200, blank=True)
@@ -660,7 +660,7 @@ class SortieImmobilisation(models.Model):
 @transaction.atomic
 def comptabiliser_sortie(
     immobilisation, type_sortie, date_sortie, journal_sortie, compte_valeur_sortie,
-    utilisateur=None, mode_comptable=SortieImmobilisation.HAO, prix_cession=ZERO,
+    utilisateur=None, mode_comptable=None, prix_cession=ZERO,
     montant_tva=ZERO, compte_produit_cession=None, compte_contrepartie=None,
     compte_tva=None, tiers=None, journal_vente=None, reference_document="", motif="",
 ):
@@ -682,6 +682,8 @@ def comptabiliser_sortie(
         raise ValidationError("Cette immobilisation a déjà été sortie du patrimoine.")
     if date_sortie < fiche.date_acquisition:
         raise ValidationError("La date de sortie ne peut précéder l'acquisition.")
+    if mode_comptable not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
+        raise ValidationError("Le régime comptable HAO ou courant doit être choisi explicitement.")
     if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
         raise ValidationError("La sortie ne peut précéder la mise en service.")
 
