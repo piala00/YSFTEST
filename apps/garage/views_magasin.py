@@ -217,6 +217,7 @@ def immobilisation_detail(request, pk):
         "comptes_654": Compte.objects.filter(actif=True, numero__startswith="654"),
         "comptes_754": Compte.objects.filter(actif=True, numero__startswith="754"),
         "comptes_485": Compte.objects.filter(actif=True, numero__startswith="485"),
+        "comptes_414": Compte.objects.filter(actif=True, numero__startswith="414"),
         "comptes_5": Compte.objects.filter(actif=True, numero__startswith="5"),
         "comptes_443": Compte.objects.filter(actif=True, numero__startswith="443"),
         "journaux_vente": Journal.objects.filter(type_journal=Journal.TYPE_VENTE),
@@ -336,7 +337,7 @@ def immobilisation_sortie(request, pk):
                 pk=request.POST.get("compte_contrepartie") or None, actif=True,
             ).first()
             if compte_contrepartie is None:
-                raise ValidationError("Choisissez le compte 485 ou un compte de trésorerie classe 5.")
+                raise ValidationError("Choisissez le compte 485 (HAO), 414 (cession courante) ou une trésorerie classe 5.")
             tiers = Tiers.objects.filter(
                 pk=request.POST.get("tiers") or None, actif=True, type_tiers=Tiers.CLIENT,
             ).first()
