@@ -548,7 +548,7 @@ class SortieImmobilisation(models.Model):
     type_sortie = models.CharField(max_length=10, choices=TYPES)
     mode_comptable = models.CharField(max_length=10, choices=MODES)
     date_facture = models.DateField(null=True, blank=True)
-    date_sortie = models.DateField(help_text="Date prévue ou effective de sortie du patrimoine")
+    date_sortie = models.DateField()
     reference_document = models.CharField(max_length=50, blank=True)
     motif = models.CharField(max_length=200, blank=True)
     prix_cession = models.DecimalField(max_digits=14, decimal_places=0, default=ZERO)
@@ -580,7 +580,7 @@ class SortieImmobilisation(models.Model):
         "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
     )
     ecriture_sortie = models.OneToOneField(
-        "comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+",
+        "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
     )
     cree_par = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
