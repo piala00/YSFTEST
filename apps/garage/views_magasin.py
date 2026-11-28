@@ -96,7 +96,9 @@ def achat_nouveau(request):
             _erreur(request, exc)
     return render(request, "garage/magasin_achat.html", {
         "lignes": range(LIGNES_ACHAT), "articles": ArticleMagasin.objects.filter(actif=True),
-        "vehicules": Vehicule.objects.filter(actif=True), "destinations": LigneAchatMagasin.DESTINATIONS,
+        "vehicules": Vehicule.objects.filter(actif=True),
+        "comptes_2": Compte.objects.filter(actif=True, numero__startswith="2").order_by("numero"),
+        "destinations": LigneAchatMagasin.DESTINATIONS,
         "fournisseurs": Tiers.objects.filter(type_tiers=Tiers.FOURNISSEUR, actif=True).order_by("nom"),
         "caisses": Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False),
         "paiements": AchatMagasin.PAIEMENTS, "aujourdhui": datetime.date.today()})

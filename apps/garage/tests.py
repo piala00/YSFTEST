@@ -104,13 +104,34 @@ class MagasinTests(TestCase):
     def test_achat_direct_pour_un_vehicule_et_immobilisation(self):
         from apps.comptabilite.models import Compte
 
+        compte_immo = Compte.objects.get_or_create(
+            numero="244", defaults={"intitule": "Matériel et mobilier"})[0]
         self.achat({"destination": "VEHICULE", "designation": "Rétroviseur", "quantite": 1, "prix_unitaire": 15000, "vehicule": self.autre},
-                   {"destination": "IMMOBILISATION", "designation": "Imprimante", "quantite": 1, "prix_unitaire": 250000})
+                   {"destination": "IMMOBILISATION", "designation": "Imprimante", "quantite": 1,
+                    "prix_unitaire": 250000, "compte": compte_immo})
         self.assertEqual(LigneEcriture.objects.get(compte__numero="624").vehicule, self.autre)
         self.assertEqual(_solde("244"), 250000)                                  # actif, pas une charge
         with self.assertRaisesMessage(ValidationError, "classe 2"):
             self.achat({"destination": "IMMOBILISATION", "designation": "X", "quantite": 1, "prix_unitaire": 1,
                         "compte": Compte.objects.get_or_create(numero="605", defaults={"intitule": "x"})[0]})
+
+    def test_immobilisation_sans_compte_classe_2_est_refusee_sans_ecriture(self):
+        from .models_magasin import AchatMagasin, Immobilisation, LigneAchatMagasin
+
+        achat = AchatMagasin.objects.create(
+            fournisseur=self.fournisseur, facture="IMM-SANS-COMPTE", paiement=AchatMagasin.COMPTE,
+        )
+        ligne = LigneAchatMagasin.objects.create(
+            achat=achat, destination=LigneAchatMagasin.IMMOBILISATION,
+            designation="Équipement fictif", quantite=1, prix_unitaire=100000,
+        )
+        nombre_lignes_avant = LigneEcriture.objects.count()
+        with self.assertRaisesMessage(ValidationError, "classe 2"):
+            achat.valider()
+        achat.refresh_from_db()
+        self.assertEqual(achat.statut, AchatMagasin.BROUILLON)
+        self.assertEqual(LigneEcriture.objects.count(), nombre_lignes_avant)
+        self.assertFalse(Immobilisation.objects.filter(ligne_achat=ligne).exists())
 
     def test_emballages_pour_le_courrier_sans_vehicule(self):
         from .models_magasin import ArticleMagasin, sortir
@@ -155,6 +176,9 @@ class MagasinTests(TestCase):
         self.assertEqual(carton.quantite, 45)
         for nom in ("magasin_stock", "magasin_achats", "magasin_achat", "magasin_sorties"):
             self.assertEqual(self.client.get(reverse(f"garage:{nom}")).status_code, 200, nom)
+        reponse_achat = self.client.get(reverse("garage:magasin_achat"))
+        self.assertContains(reponse_achat, 'name="compte_0"')
+        self.assertContains(reponse_achat, "Compte d'immobilisation")
 
 
 

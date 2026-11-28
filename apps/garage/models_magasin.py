@@ -162,7 +162,7 @@ class AchatMagasin(models.Model):
                 debits.append({"compte": compte, "debit": l.montant, "vehicule": l.vehicule, "section": l.vehicule.section,
                                "libelle": f"{l.libelle()} pour {l.vehicule.immatriculation}"})
             elif l.destination == LigneAchatMagasin.IMMOBILISATION:
-                compte = l.compte or _compte("244", "Matériel et mobilier")
+                compte = l.compte
                 debits.append({"compte": compte, "debit": l.montant,
                                "libelle": f"Immobilisation {l.libelle()}"})
                 immobilisations.append((l, compte))
@@ -217,8 +217,11 @@ class LigneAchatMagasin(models.Model):
             raise ValidationError("Une entrée en stock porte sur un article du magasin.")
         if self.destination == self.VEHICULE and not self.vehicule_id:
             raise ValidationError(f"{self.libelle()} : choisissez le véhicule.")
-        if self.destination == self.IMMOBILISATION and self.compte_id and not self.compte.numero.startswith("2"):
-            raise ValidationError("Une immobilisation va sur un compte de classe 2.")
+        if self.destination == self.IMMOBILISATION:
+            if not self.compte_id:
+                raise ValidationError("Choisissez un compte d'immobilisation actif de classe 2.")
+            if not self.compte.actif or self.compte.classe != 2:
+                raise ValidationError("Le compte d'une immobilisation doit être actif et appartenir à la classe 2.")
         if not self.libelle():
             raise ValidationError("Indiquez l'article ou la désignation.")
 
