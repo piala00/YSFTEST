@@ -467,6 +467,7 @@ class ImmobilisationsTests(TestCase):
         self.assertContains(reponse, "654")
         reponse = self.client.post(reverse("garage:immobilisation_sortie", args=[fiche.pk]), {
             "type_sortie": SortieImmobilisation.REBUT,
+            "mode_comptable": SortieImmobilisation.HAO,
             "date_sortie": "2026-01-01",
             "journal_sortie": self.journal.pk,
             "compte_valeur_sortie": self.compte_81.pk,
