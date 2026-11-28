@@ -1,3 +1,4 @@
+import django.db.models.deletion
 from django.db import migrations, models
 from django.db.models import F
 
@@ -30,7 +31,7 @@ class Migration(migrations.Migration):
             field=models.OneToOneField(
                 blank=True,
                 null=True,
-                on_delete=models.deletion.PROTECT,
+                on_delete=django.db.models.deletion.PROTECT,
                 related_name="+",
                 to="comptabilite.ecriture",
             ),
