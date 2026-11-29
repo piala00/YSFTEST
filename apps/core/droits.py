@@ -204,6 +204,10 @@ def element_de_la_page(request, module, element_actif=None):
     # qui ne correspondent pas directement à un lien de menu.
     if module.code == "garage" and court.startswith("immobilisation_"):
         return index.get("garage:immobilisations")
+    # La fiche de réparation accepte aussi des POST (ajout/suppression de ligne,
+    # clôture, annulation) : elle doit hériter du droit de la liste Garage > Réparations.
+    if module.code == "garage" and court == "reparation":
+        return index.get("garage:reparations")
     if court.startswith("structure_") and "structure" in kwargs:
         codes = {"taxes": "structure.taux_taxes", "banques": "structure.banques", "sections": "structure.plan_analytique"}
         return codes.get(kwargs["structure"])
@@ -228,7 +232,11 @@ def operation_demandee(request):
         court = resolve(request.path_info).url_name or ""
     except Resolver404:
         court = ""
-    if any(mot in court for mot in SUPPRESSIONS) and request.method == "POST":
+    action = (request.POST.get("action") or "").strip().lower() if request.method == "POST" else ""
+    if request.method == "POST" and (
+        any(mot in court for mot in SUPPRESSIONS)
+        or any(mot in action for mot in SUPPRESSIONS)
+    ):
         return SUPPRIMER
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         return ECRIRE
@@ -236,6 +244,8 @@ def operation_demandee(request):
         return ECRIRE              # ouvrir un formulaire de saisie, c'est déjà écrire
     if court.startswith("immobilisation_") and court != "immobilisation_detail":
         return ECRIRE              # formulaires/actions du registre, même lorsqu'ils sont ouverts en GET
+    if court in {"magasin_achat", "magasin_stock", "magasin_sorties"}:
+        return ECRIRE              # ces écrans GET exposent un formulaire d'achat/création/sortie de stock
     return CONSULTER
 
 

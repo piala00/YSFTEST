@@ -55,6 +55,8 @@ jobs:
         run: python manage.py test apps.personnel.tests.PaieTests --noinput -v2
       - name: Tests ciblés — immobilisations, cessions et mises au rebut (SQLite)
         run: python manage.py test apps.garage.tests.ImmobilisationsTests --noinput -v2
+      - name: Tests ciblés — droits Garage (formulaires et actions)
+        run: python manage.py test apps.core.tests_autorisations.AutorisationsTests.test_garage_respecte_les_droits_sur_formulaires_et_actions_embarques --noinput -v2
       - name: Tests (SQLite)
         run: python manage.py test --noinput --parallel 4 -v1
       - name: Métadonnées SQL Server groupées (tests unitaires sans serveur)

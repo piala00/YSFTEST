@@ -160,3 +160,34 @@ class AutorisationsTests(TestCase):
             self.client.get(reverse("garage:immobilisation_detail", args=[999])).status_code,
             404,
         )
+
+    def test_garage_respecte_les_droits_sur_formulaires_et_actions_embarques(self):
+        self.client.force_login(self.vendeur)
+
+        # Ces pages affichent directement un formulaire de mutation ; les ouvrir
+        # doit déjà exiger le droit d'écriture, pas seulement leur POST.
+        for code in ("garage.magasin_achat", "garage.magasin_stock", "garage.magasin_sorties"):
+            self.regler(code, d.LECTURE, module="garage")
+        formulaires = (
+            "garage:magasin_achat",
+            "garage:magasin_stock",
+            "garage:magasin_sorties",
+        )
+        for nom in formulaires:
+            with self.subTest(url=nom):
+                self.assertEqual(self.client.get(reverse(nom)).status_code, 403)
+
+        # La fiche d'un ordre reste consultable, mais ses POST sont rattachés
+        # au droit Garage > Réparations, même si l'URL n'est pas dans le menu.
+        self.regler("garage.reparations", d.LECTURE, module="garage")
+        url = reverse("garage:reparation", args=[999])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, {"action": "ligne"}).status_code, 403)
+
+        # Le niveau « sans suppression » autorise les autres écritures, mais
+        # doit refuser les suppressions exprimées dans le champ POST action.
+        self.regler("garage.reparations", d.SANS_SUPPRESSION, module="garage")
+        self.assertEqual(self.client.post(url, {"action": "ligne"}).status_code, 404)
+        for action in ("supprimer", "annuler"):
+            with self.subTest(action=action):
+                self.assertEqual(self.client.post(url, {"action": action}).status_code, 403)
