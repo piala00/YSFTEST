@@ -1679,7 +1679,7 @@ class ImmobilisationsTests(TestCase):
                 engagement, datetime.date(2027, 12, 31), "DECISION-REPRISE-PV-002",
             )
         self.assertTrue(
-            any("déjà reprise" in message for message in contexte.exception.messages),
+            any("déjà été reprise" in message for message in contexte.exception.messages),
             contexte.exception.messages,
         )
 
