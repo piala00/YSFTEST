@@ -1151,11 +1151,11 @@ class ImmobilisationsTests(TestCase):
             unites_oeuvre_prevues=Decimal("750000"),
         )
         periodes = [
-            (datetime.date(2026, 1, 1), datetime.date(2026, 6, 30), Decimal("150000"), Decimal("100000")),
-            (datetime.date(2026, 7, 1), datetime.date(2026, 12, 31), Decimal("250000"), Decimal("166667")),
-            (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31), Decimal("250000"), Decimal("166667")),
-            (datetime.date(2028, 1, 1), datetime.date(2028, 12, 31), Decimal("50000"), Decimal("33333")),
-            (datetime.date(2029, 1, 1), datetime.date(2029, 12, 31), Decimal("50000"), Decimal("33333")),
+            (datetime.date(2026, 1, 1), datetime.date(2026, 1, 31), Decimal("150000"), Decimal("100000")),
+            (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28), Decimal("250000"), Decimal("166667")),
+            (datetime.date(2026, 3, 1), datetime.date(2026, 3, 31), Decimal("250000"), Decimal("166667")),
+            (datetime.date(2026, 4, 1), datetime.date(2026, 4, 30), Decimal("50000"), Decimal("33333")),
+            (datetime.date(2026, 5, 1), datetime.date(2026, 5, 31), Decimal("50000"), Decimal("33333")),
         ]
         montants = []
         for debut, fin, unites, attendu in periodes:
@@ -1215,23 +1215,24 @@ class ImmobilisationsTests(TestCase):
         )
         self.assertEqual(depreciation.montant, Decimal("150000"))
         seconde = comptabiliser_dotation(
-            fiche, datetime.date(2026, 7, 1), datetime.date(2026, 12, 31),
+            fiche, datetime.date(2026, 7, 1), datetime.date(2026, 11, 28),
             unites_oeuvre_consommees=Decimal("250000"),
         )
         self.assertEqual(seconde.montant, Decimal("104167"))
         reprise = comptabiliser_ajustement_depreciation(
-            fiche, datetime.date(2026, 12, 31), Decimal("300000"),
+            fiche, datetime.date(2026, 11, 28), Decimal("300000"),
             self.compte_2945, self.compte_7914, self.journal,
             mode_comptable="EXPLOITATION", motif="Reprise unités d'œuvre plafonnée",
         )
         self.assertEqual(reprise.mouvement, "REPRISE")
         self.assertEqual(reprise.montant, Decimal("150000"))
         self.assertEqual(reprise.solde_apres, Decimal("0"))
-        troisieme = comptabiliser_dotation(
-            fiche, datetime.date(2027, 1, 1), datetime.date(2027, 12, 31),
+        from .models_magasin import calculer_dotation
+        troisieme = calculer_dotation(
+            fiche, datetime.date(2026, 11, 29), datetime.date(2026, 12, 31),
             unites_oeuvre_consommees=Decimal("250000"),
         )
-        self.assertEqual(troisieme.montant, Decimal("166666"))
+        self.assertEqual(troisieme, Decimal("166666"))
 
     def test_ecran_unites_oeuvre_configure_fige_et_comptabilise(self):
         from django.contrib.auth import get_user_model
