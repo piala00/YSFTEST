@@ -189,7 +189,7 @@ jobs:
           grep -q '^\[SQL-DB-SUMMARY\]' "$log_file"
           grep -q '^\[SQL-DB-TEST-TOP\]' "$log_file"
       - name: Profil SQL ciblé — simulation multi-mois (shard 0)
-        if: matrix.shard == 0
+        if: failure() && matrix.shard == 0
         timeout-minutes: 8
         env:
           SIMULATION_SQL_DIAGNOSTIC: "1"
@@ -197,8 +197,9 @@ jobs:
         run: |
           set -euo pipefail
           log_file="${RUNNER_TEMP}/sqlserver-simulation-profile.log"
-          # Isoler le scénario de 61 journées : le profil SQL exhaustif reste
-          # opt-in et ne ralentit pas les 800+ tests du shard complet.
+          # Le runner complet mesure déjà chaque test et ses ressources.
+          # Ne rejouer le scénario de 61 journées qu'après un échec réel :
+          # le profil exhaustif reste disponible sans doubler la durée d'une CI verte.
           timeout --verbose --signal=TERM --kill-after=30s 7m python -u tests_navigateur/sqlserver_test_runner.py apps.transport.tests.SimulationLongueTransactionTests.test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour 2>&1 | tee "$log_file"
           grep -q '^\[SIM-SQL-ETAPE\]' "$log_file"
           grep -q '^\[SIM-SQL-SIGNATURE\]' "$log_file"
