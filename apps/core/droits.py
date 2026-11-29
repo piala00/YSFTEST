@@ -199,6 +199,11 @@ def element_de_la_page(request, module, element_actif=None):
         type_tiers = tiers.type_tiers if tiers else request.GET.get("type", Tiers.CLIENT)
         return "tiers.clients" if type_tiers == Tiers.CLIENT else "tiers.fournisseurs"
     index = _par_nom_url(module)
+    # Tous les écrans et traitements d'immobilisations dépendent du même droit
+    # « Garage › Structure › Immobilisations », y compris les routes d'action
+    # qui ne correspondent pas directement à un lien de menu.
+    if module.code == "garage" and court.startswith("immobilisation_"):
+        return index.get("garage:immobilisations")
     if court.startswith("structure_") and "structure" in kwargs:
         codes = {"taxes": "structure.taux_taxes", "banques": "structure.banques", "sections": "structure.plan_analytique"}
         return codes.get(kwargs["structure"])
@@ -229,6 +234,8 @@ def operation_demandee(request):
         return ECRIRE
     if court.endswith(("_create", "_update")) or court in ("article_parametres", "reglement_rattacher"):
         return ECRIRE              # ouvrir un formulaire de saisie, c'est déjà écrire
+    if court.startswith("immobilisation_") and court != "immobilisation_detail":
+        return ECRIRE              # formulaires/actions du registre, même lorsqu'ils sont ouverts en GET
     return CONSULTER
 
 

@@ -118,3 +118,45 @@ class AutorisationsTests(TestCase):
         self.assertTrue(get_user_model().objects.get(username="magasin").groups.filter(pk=self.profil.pk).exists())
         self.client.post(url, {"action": "profil_creer", "nom": "Comptable"})
         self.assertTrue(Group.objects.filter(name="Comptable").exists())
+
+
+    def test_immobilisations_respectent_le_droit_lecture_sur_tous_les_formulaires_et_actions(self):
+        self.regler("immobilisations", d.LECTURE, module="garage")
+        self.client.force_login(self.vendeur)
+
+        # Les fiches de saisie restent interdites en lecture seule, même si leur
+        # nom d'URL n'est pas le suffixe Django standard _create/_update.
+        formulaires = (
+            ("garage:immobilisation_creer", ()),
+            ("garage:immobilisation_configurer", (999,)),
+            ("garage:immobilisation_dotation", (999,)),
+            ("garage:immobilisation_depreciation", (999,)),
+            ("garage:immobilisation_sortie", (999,)),
+            ("garage:immobilisation_echange", (999,)),
+        )
+        for nom, args in formulaires:
+            with self.subTest(url=nom):
+                self.assertEqual(self.client.get(reverse(nom, args=args)).status_code, 403)
+
+        # Les actions POST doivent être rattachées au même élément de menu :
+        # elles ne doivent pas contourner le middleware en restant sans code.
+        actions = (
+            "garage:immobilisation_plus_value_constituer",
+            "garage:immobilisation_plus_value_affecter",
+            "garage:immobilisation_plus_value_non_remploi",
+            "garage:immobilisation_indemnite_assurance",
+            "garage:immobilisation_decomptabiliser",
+        )
+        for nom in actions:
+            with self.subTest(url=nom):
+                self.assertEqual(
+                    self.client.post(reverse(nom, args=[999]), {}).status_code,
+                    403,
+                )
+
+        # La consultation du détail reste autorisée en lecture seule ; 404
+        # signifie ici que le middleware a laissé passer la lecture.
+        self.assertEqual(
+            self.client.get(reverse("garage:immobilisation_detail", args=[999])).status_code,
+            404,
+        )
