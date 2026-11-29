@@ -11,14 +11,19 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from apps.commercial.models import Tiers
 from apps.comptabilite.models import Compte, Journal
+from apps.core.models import Exercice
 from apps.transport.models import Vehicule
 
-from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciationImmobilisation,
-                             DotationAmortissement, Immobilisation, LigneAchatMagasin,
-                             MouvementMagasin, SortieImmobilisation,
-                             comptabiliser_ajustement_depreciation, comptabiliser_decomptabilisation,
-                             comptabiliser_dotation, comptabiliser_indemnite_assurance,
-                             comptabiliser_echange_immobilisation, comptabiliser_sortie, date_fin_amortissement,
+from .models_magasin import (AchatMagasin, AffectationPlusValueReinvestissement, ArticleMagasin,
+                             AjustementDepreciationImmobilisation, DotationAmortissement,
+                             EngagementPlusValueReinvestissement, Immobilisation, LigneAchatMagasin,
+                             MouvementMagasin, ReprisePlusValueAmortissement,
+                             ReprisePlusValueNonRemploi, SortieImmobilisation,
+                             affecter_remploi_plus_value, comptabiliser_ajustement_depreciation,
+                             comptabiliser_decomptabilisation, comptabiliser_dotation,
+                             comptabiliser_indemnite_assurance, comptabiliser_echange_immobilisation,
+                             comptabiliser_reprise_non_remploi, comptabiliser_sortie,
+                             constituer_engagement_plus_value, date_fin_amortissement,
                              enregistrer_cession, sortir)
 
 LIGNES_ACHAT = 6
@@ -219,6 +224,42 @@ def immobilisation_detail(request, pk):
     dotations = list(fiche.dotations.all())
     ajustements = list(fiche.ajustements_depreciation.select_related("ecriture", "compte_depreciation", "compte_resultat"))
     sortie = getattr(fiche, "sortie", None)
+    engagement_plus_value = None
+    affectation_remploi = AffectationPlusValueReinvestissement.objects.filter(
+        immobilisation_nouvelle=fiche,
+    ).select_related("engagement__sortie__immobilisation").prefetch_related(
+        "reprises__ecriture", "reprises__dotation",
+    ).first()
+    if sortie and sortie.type_sortie == SortieImmobilisation.CESSION and sortie.ecriture_sortie_id:
+        engagement_plus_value = EngagementPlusValueReinvestissement.objects.filter(
+            sortie=sortie,
+        ).select_related(
+            "compte_851", "compte_152", "compte_861", "journal", "ecriture_constitution",
+        ).prefetch_related(
+            "affectations__immobilisation_nouvelle",
+            "affectations__reprises__ecriture",
+            "affectations__reprises__dotation",
+            "reprises_non_remploi__ecriture",
+        ).first()
+    date_constitution_defaut = None
+    if sortie:
+        exercice_cession = Exercice.objects.filter(
+            date_debut__lte=sortie.date_sortie, date_fin__gte=sortie.date_sortie,
+        ).first()
+        if exercice_cession:
+            date_constitution_defaut = exercice_cession.date_fin
+    immobilisations_reemploi = Immobilisation.objects.none()
+    if engagement_plus_value:
+        immobilisations_reemploi = Immobilisation.objects.filter(
+            ecriture_acquisition__isnull=False,
+            date_acquisition__gte=engagement_plus_value.sortie.date_sortie,
+            date_acquisition__lte=engagement_plus_value.date_limite_remploi,
+            date_mise_en_service__isnull=False,
+            duree_mois__gt=0,
+            dotations__isnull=True,
+            ajustements_depreciation__isnull=True,
+            sortie__isnull=True,
+        ).exclude(pk=fiche.pk).order_by("date_acquisition", "numero").distinct()
     derniere = dotations[-1] if dotations else None
     prochaine_date = derniere.date_fin + datetime.timedelta(days=1) if derniere else fiche.date_mise_en_service
     fin_exclusive = None
@@ -241,6 +282,14 @@ def immobilisation_detail(request, pk):
         "fiche": fiche, "dotations": dotations, "ajustements_depreciation": ajustements,
         "echange_entree": getattr(fiche, "echange_entree", None),
         "echange_sortie": getattr(sortie, "echange", None) if sortie else None,
+        "engagement_plus_value": engagement_plus_value,
+        "affectation_remploi": affectation_remploi,
+        "immobilisations_reemploi": immobilisations_reemploi,
+        "date_constitution_defaut": date_constitution_defaut,
+        "aujourdhui": datetime.date.today(),
+        "comptes_851": Compte.objects.filter(actif=True, numero__startswith="851").order_by("numero"),
+        "comptes_152": Compte.objects.filter(actif=True, numero__startswith="152").order_by("numero"),
+        "comptes_861": Compte.objects.filter(actif=True, numero__startswith="861").order_by("numero"),
         "date_evaluation_defaut": (dotations[-1].date_fin if dotations else fiche.date_acquisition),
         # La reprise finale peut être datée du jour de sortie ; les dotations
         # restent bornées à la veille par date_limite_sortie.
@@ -723,5 +772,92 @@ def immobilisation_decomptabiliser(request, pk):
             f"pièce OD {resultat.ecriture_sortie.numero}.",
         )
     except ValidationError as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
+
+
+@login_required
+def immobilisation_plus_value_constituer(request, pk):
+    """Constitue l'engagement 851/152 à la clôture, après confirmation fiscale explicite."""
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    sortie = get_object_or_404(SortieImmobilisation, immobilisation_id=pk)
+    try:
+        if request.POST.get("eligibilite_fiscale_confirmee") != "on":
+            raise ValidationError("Confirmez l'éligibilité du dispositif selon la législation applicable.")
+        date_constitution = datetime.date.fromisoformat(request.POST.get("date_constitution", ""))
+        date_limite = datetime.date.fromisoformat(request.POST.get("date_limite_remploi", ""))
+        montant = _decimal(request.POST.get("montant_engage"))
+        engagement = constituer_engagement_plus_value(
+            sortie, date_constitution, date_limite, montant,
+            _selection(Compte.objects.filter(actif=True, numero__startswith="851"),
+                       request.POST.get("compte_851"), "le compte 851", True),
+            _selection(Compte.objects.filter(actif=True, numero__startswith="152"),
+                       request.POST.get("compte_152"), "le compte 152", True),
+            _selection(Compte.objects.filter(actif=True, numero__startswith="861"),
+                       request.POST.get("compte_861"), "le compte 861", True),
+            _selection(Journal.objects.filter(type_journal=Journal.TYPE_OD),
+                       request.POST.get("journal"), "le journal OD", True),
+            request.POST.get("reference_fiscale", ""),
+            eligibilite_fiscale_confirmee=True, utilisateur=request.user,
+        )
+        messages.success(
+            request,
+            f"Engagement de réemploi {engagement.montant_engage:,.0f} FCFA constitué : "
+            f"pièce {engagement.ecriture_constitution.numero}.".replace(",", " "),
+        )
+    except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
+
+
+@login_required
+def immobilisation_plus_value_affecter(request, pk):
+    """Affecte l'engagement à un actif acquis dans le délai et avant sa première dotation."""
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    engagement = get_object_or_404(
+        EngagementPlusValueReinvestissement.objects.select_related("sortie__immobilisation"),
+        sortie__immobilisation_id=pk,
+    )
+    try:
+        nouvelle = get_object_or_404(
+            Immobilisation, pk=request.POST.get("immobilisation_nouvelle") or None,
+        )
+        affectation = affecter_remploi_plus_value(
+            engagement, nouvelle, _decimal(request.POST.get("montant_remploye")),
+            request.POST.get("reference_remploi", ""), utilisateur=request.user,
+        )
+        messages.success(
+            request,
+            f"{affectation.montant_remploye:,.0f} FCFA affectés au nouvel actif "
+            f"{affectation.immobilisation_nouvelle.numero}.".replace(",", " "),
+        )
+    except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
+
+
+@login_required
+def immobilisation_plus_value_non_remploi(request, pk):
+    """Reprend la fraction non affectée après la date limite saisie et validée."""
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    engagement = get_object_or_404(
+        EngagementPlusValueReinvestissement.objects.select_related("sortie__immobilisation"),
+        sortie__immobilisation_id=pk,
+    )
+    try:
+        date_reprise = datetime.date.fromisoformat(request.POST.get("date_reprise", ""))
+        reprise = comptabiliser_reprise_non_remploi(
+            engagement, date_reprise, request.POST.get("reference", ""),
+            utilisateur=request.user,
+        )
+        messages.success(
+            request,
+            f"Fraction non réinvestie reprise : {reprise.montant:,.0f} FCFA, "
+            f"pièce {reprise.ecriture.numero}.".replace(",", " "),
+        )
+    except (ValidationError, ValueError) as exc:
         _erreur(request, exc)
     return redirect("garage:immobilisation_detail", pk=pk)
