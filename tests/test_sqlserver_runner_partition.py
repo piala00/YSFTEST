@@ -16,6 +16,7 @@ class SqlServerPartitionTests(unittest.TestCase):
     def test_classes_lentes_deplacees_vers_le_shard_le_moins_charge(self):
         attendus = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
+            "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
             "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
@@ -31,6 +32,7 @@ class SqlServerPartitionTests(unittest.TestCase):
     def test_une_classe_est_affectee_a_un_seul_shard(self):
         classes = [
             "apps.transport.tests.SimulationPlusieursMoisTests",
+            "apps.transport.tests.SimulationLongueTransactionTests",
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests",
             "apps.core.tests_base_donnees.BaseSQLiteTests",
             "apps.core.tests_base_donnees.BaseSQLServerTests",
