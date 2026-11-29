@@ -121,7 +121,7 @@ class AutorisationsTests(TestCase):
 
 
     def test_immobilisations_respectent_le_droit_lecture_sur_tous_les_formulaires_et_actions(self):
-        self.regler("immobilisations", d.LECTURE, module="garage")
+        self.regler("garage.immobilisations", d.LECTURE, module="garage")
         self.client.force_login(self.vendeur)
 
         # Les fiches de saisie restent interdites en lecture seule, même si leur
