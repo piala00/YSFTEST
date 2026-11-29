@@ -839,3 +839,50 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(fevrier.montant + reste.montant, Decimal("99808"))
         fiche.refresh_from_db()
         self.assertEqual(fiche.valeur_nette_comptable, Decimal("0"))
+
+
+    def test_reprise_depreciation_plafonnee_a_la_vnc_du_plan_initial(self):
+        from .models_magasin import (
+            _cumul_initial_sans_depreciation, comptabiliser_ajustement_depreciation,
+            comptabiliser_dotation,
+        )
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31),
+        )
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("30000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Dépréciation initiale avant reprise plafonnée",
+        )
+        fevrier_juin = comptabiliser_dotation(
+            fiche, datetime.date(2026, 2, 1), datetime.date(2026, 6, 30),
+        )
+
+        plafond = fiche.valeur_origine - _cumul_initial_sans_depreciation(
+            fiche, datetime.date(2026, 7, 1),
+        )
+        self.assertEqual(plafond, Decimal("60493"))
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 6, 30), plafond + Decimal("10000"),
+            self.compte_2945, self.compte_7914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Hausse de valeur plafonnée au plan initial",
+        )
+
+        # La valeur actuelle dépasse le plan historique : seule la reprise
+        # ramenant la VNC à 60 493 FCFA est autorisée.
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("16527"))
+        self.assertEqual(reprise.solde_apres, Decimal("13473"))
+        self.assertEqual(fiche.valeur_nette_comptable, plafond)
+
+        juillet = comptabiliser_dotation(
+            fiche, datetime.date(2026, 7, 1), datetime.date(2026, 7, 31),
+        )
+        self.assertEqual(juillet.montant, Decimal("10192"))
+        self.assertEqual(
+            fevrier_juin.montant + juillet.montant,
+            Decimal("46034") + Decimal("10192"),
+        )
