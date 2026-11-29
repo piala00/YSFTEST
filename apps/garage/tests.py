@@ -1225,8 +1225,11 @@ class ImmobilisationsTests(TestCase):
             mode_comptable="EXPLOITATION", motif="Reprise unités d'œuvre plafonnée",
         )
         self.assertEqual(reprise.mouvement, "REPRISE")
-        self.assertEqual(reprise.montant, Decimal("150000"))
-        self.assertEqual(reprise.solde_apres, Decimal("0"))
+        # La reprise est plafonnée à la VNC du plan initial après 400 000 unités
+        # consommées ; les dotations réellement réduites après dépréciation
+        # laissent un solde 29 de 62 500 FCFA.
+        self.assertEqual(reprise.montant, Decimal("87500"))
+        self.assertEqual(reprise.solde_apres, Decimal("62500"))
         from .models_magasin import calculer_dotation
         troisieme = calculer_dotation(
             fiche, datetime.date(2026, 11, 29), datetime.date(2026, 12, 31),
