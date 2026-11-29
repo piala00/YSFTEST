@@ -1425,11 +1425,29 @@ class SimulationLongueTransactionTests(TransactionTestCase):
         commande = Command()
         # Ce test vérifie la borne calendaire sur 61 jours, pas le débit maximal.
         # La recette de volume dédiée conserve les 250 départs ; ici, garder un
-        # jeu représentatif minimal : 2 VIP, 2 Classique, 5 camions et les 5
-        # services de personnel, tout en conservant les 6 agences.
-        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=14, echelle=0.05, forcer=True,
+        # jeu représentatif réduit : 2 VIP, 2 Classique, 5 camions et les 6 services,
+        # tout en conservant les 6 agences.
+        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=18, echelle=0.05, forcer=True,
                      stdout=io.StringIO())
         self.assertTrue(all(ok for _, ok in commande.controles), commande.controles)
+
+        # Le jeu réduit ne doit pas perdre la couverture fonctionnelle qui
+        # justifie ce scénario de 61 jours.
+        flotte = Vehicule.objects.filter(immatriculation__startswith="SIM ")
+        cars = flotte.filter(type_vehicule=Vehicule.CAR)
+        self.assertEqual(cars.count(), 4)
+        self.assertEqual(cars.filter(gamme="VIP").count(), 2)
+        self.assertEqual(cars.filter(gamme="CLASSIQUE").count(), 2)
+        self.assertEqual(flotte.filter(type_vehicule=Vehicule.CAMION).count(), 5)
+        self.assertEqual(
+            Gare.objects.filter(code__in=("DLA", "YDE", "BFS", "BTA", "NGD", "GAR")).count(),
+            6,
+        )
+        from apps.personnel.models import Employe
+        salaries_simules = Employe.objects.filter(matricule__startswith="S")
+        self.assertEqual(salaries_simules.count(), 18)
+        services = set(salaries_simules.values_list("service", flat=True))
+        self.assertSetEqual(services, {code for code, _ in Employe.SERVICES})
         self.assertEqual([(j[0], j[-1]) for j in commande.mois],
                          [(datetime.date(2026, 1, 1), datetime.date(2026, 1, 31)), (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28)),
                           (datetime.date(2026, 3, 1), datetime.date(2026, 3, 2))])
