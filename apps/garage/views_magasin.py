@@ -394,7 +394,9 @@ def immobilisation_sortie(request, pk):
             compte_valeur = compte_actif(prefixe_rebut, "compte_valeur_sortie")
             resultat = comptabiliser_sortie(
                 fiche, type_sortie, date_sortie, journal_sortie, compte_valeur,
-                utilisateur=request.user, mode_comptable=mode, motif=request.POST.get("motif", "").strip(),
+                utilisateur=request.user, mode_comptable=mode,
+                reference_document=request.POST.get("reference_document", "").strip(),
+                motif=request.POST.get("motif", "").strip(),
             )
         elif type_sortie == SortieImmobilisation.CESSION:
             if mode == SortieImmobilisation.HAO:
