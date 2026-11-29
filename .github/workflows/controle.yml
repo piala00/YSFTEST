@@ -196,7 +196,8 @@ jobs:
           timeout --verbose --signal=TERM --kill-after=30s 16m python -u tests_navigateur/sqlserver_test_runner.py 2>&1 | tee "$log_file"
           grep -q '^\[SQL-DB-SUMMARY\]' "$log_file"
           grep -q '^\[SQL-DB-TEST-TOP\]' "$log_file"
-          grep -q '^\[SQL-DB-DROP-BATCH\] backend=mssql-django same_batch=1      - name: Profil SQL ciblé — simulation multi-mois (shard 0)
+          grep -Fq '[SQL-DB-DROP-BATCH] backend=mssql-django same_batch=1' "$log_file"
+      - name: Profil SQL ciblé — simulation multi-mois (shard 0)
         if: (failure() || steps.sqlserver_suite.outcome == 'success') && matrix.shard == 0
         timeout-minutes: 8
         env:
