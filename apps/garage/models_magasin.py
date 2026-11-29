@@ -517,7 +517,7 @@ def comptabiliser_ajustement_depreciation(
     if date_evaluation > timezone.localdate():
         raise ValidationError("La date d'évaluation ne peut pas être future.")
     sortie = SortieImmobilisation.objects.filter(immobilisation=fiche).first()
-    if sortie and (sortie.ecriture_sortie_id or date_evaluation >= sortie.date_sortie):
+    if sortie and (sortie.ecriture_sortie_id or date_evaluation > sortie.date_sortie):
         raise ValidationError("Une immobilisation sortie ou arrivée à sa date de sortie ne peut plus être dépréciée.")
     if fiche.date_mise_en_service and date_evaluation < fiche.date_mise_en_service:
         raise ValidationError("L'évaluation ne peut précéder la mise en service.")
@@ -533,6 +533,10 @@ def comptabiliser_ajustement_depreciation(
     if fiche.date_mise_en_service and fiche.duree_mois:
         fin_exclusive = date_fin_amortissement(fiche)
         date_attendue = min(date_evaluation, fin_exclusive - timedelta(days=1))
+        # Une cession différée peut être évaluée/reprise le jour de sortie,
+        # mais les dotations s'arrêtent à la veille de cette sortie.
+        if sortie and not sortie.ecriture_sortie_id:
+            date_attendue = min(date_attendue, sortie.date_sortie - timedelta(days=1))
         derniere_dotation = dotations.order_by("-date_fin", "-pk").first()
         if date_attendue >= fiche.date_mise_en_service and (
             not derniere_dotation or derniere_dotation.date_fin != date_attendue

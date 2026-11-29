@@ -730,3 +730,48 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(reponse.status_code, 302)
         self.assertEqual(AjustementDepreciationImmobilisation.objects.filter(immobilisation=fiche).count(), 1)
 
+    def test_reprise_depreciation_a_date_sortie_apres_dotations_de_veille(self):
+        from .models_magasin import (
+            SortieImmobilisation, comptabiliser_ajustement_depreciation,
+            comptabiliser_decomptabilisation, comptabiliser_dotation, enregistrer_cession,
+        )
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31),
+        )
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        sortie = enregistrer_cession(
+            fiche, datetime.date(2026, 1, 31), datetime.date(2026, 2, 1),
+            self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+            prix_cession=Decimal("100000"), compte_produit_cession=self.compte_82,
+            compte_contrepartie=self.compte_485, tiers=self.acquereur,
+            journal_vente=self.journal_vente, reference_document="FACT-SORTIE-DEPRECIEE",
+        )
+
+        dotation_depreciation = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("5000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Perte de valeur avant cession",
+        )
+        self.assertEqual(dotation_depreciation.montant, Decimal("5000"))
+
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, sortie.date_sortie, valeur_comptable,
+            self.compte_2945, self.compte_7914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Reprise à la sortie du patrimoine",
+        )
+        self.assertEqual(reprise.date_evaluation, sortie.date_sortie)
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("5000"))
+        self.assertEqual(reprise.solde_apres, Decimal("0"))
+        self.assertEqual(fiche.depreciations_cumulees, Decimal("0"))
+
+        sortie = comptabiliser_decomptabilisation(sortie)
+        self.assertIsNotNone(sortie.ecriture_vente_id)
+        self.assertIsNotNone(sortie.ecriture_sortie_id)
+        self.assertEqual(sortie.ecriture_sortie.total_debit, sortie.ecriture_sortie.total_credit)
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_7914).credit,
+            Decimal("5000"),
+        )

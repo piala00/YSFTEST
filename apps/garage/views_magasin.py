@@ -224,7 +224,9 @@ def immobilisation_detail(request, pk):
     return render(request, "garage/immobilisation_detail.html", {
         "fiche": fiche, "dotations": dotations, "ajustements_depreciation": ajustements,
         "date_evaluation_defaut": (dotations[-1].date_fin if dotations else fiche.date_acquisition),
-        "date_limite_depreciation": date_limite_sortie,
+        # La reprise finale peut être datée du jour de sortie ; les dotations
+        # restent bornées à la veille par date_limite_sortie.
+        "date_limite_depreciation": sortie.date_sortie if sortie_en_attente else None,
         "prochaine_date": prochaine_date,
         "fin_exclusive": fin_exclusive, "sortie": sortie,
         "sortie_en_attente": sortie_en_attente, "date_limite_sortie": date_limite_sortie,
