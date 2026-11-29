@@ -451,8 +451,15 @@ class DotationAmortissement(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"{self.immobilisation.numero} — {self.date_debut:%d/%m/%Y} au {self.date_fin:%d/%m/%Y}"
+
     def clean(self):
         erreurs = {}
+        if self.date_fin < self.date_debut:
+            erreurs["date_fin"] = "La fin de période précède son début."
+        if self.montant <= ZERO:
+            erreurs["montant"] = "Une dotation comptabilisée doit être positive."
         if self.immobilisation_id:
             mode = self.immobilisation.mode_amortissement
             if mode == Immobilisation.UNITE_OEUVRE:
@@ -462,15 +469,6 @@ class DotationAmortissement(models.Model):
                 erreurs["unites_oeuvre_consommees"] = "Les unités consommées ne concernent que la méthode par unités d'œuvre."
         if erreurs:
             raise ValidationError(erreurs)
-
-    def __str__(self):
-        return f"{self.immobilisation.numero} — {self.date_debut:%d/%m/%Y} au {self.date_fin:%d/%m/%Y}"
-
-    def clean(self):
-        if self.date_fin < self.date_debut:
-            raise ValidationError({"date_fin": "La fin de période précède son début."})
-        if self.montant <= ZERO:
-            raise ValidationError({"montant": "Une dotation comptabilisée doit être positive."})
 
 
 
