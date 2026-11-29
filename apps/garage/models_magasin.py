@@ -1389,6 +1389,14 @@ def enregistrer_cession(
     ).get(pk=pk)
     if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
         raise ValidationError("Une cession ou sortie est déjà enregistrée pour cette immobilisation.")
+    affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
+        immobilisation_nouvelle=fiche,
+    ).first()
+    if affectation_remploi and affectation_remploi.solde > ZERO:
+        raise ValidationError(
+            "Le bien porte encore un solde de plus-value à réinvestir en compte 152. "
+            "Régularisez ce suivi avant sa sortie du patrimoine."
+        )
     if date_facture < fiche.date_acquisition:
         raise ValidationError("La facture de cession ne peut précéder l'acquisition.")
     if date_sortie < date_facture:
@@ -2066,8 +2074,8 @@ class AffectationPlusValueReinvestissement(models.Model):
                 erreurs["immobilisation_nouvelle"] = "L'ancien bien cédé ne peut pas être son propre remploi."
             if not nouvelle.ecriture_acquisition_id:
                 erreurs["immobilisation_nouvelle"] = "Le nouvel actif doit être lié à une écriture d'acquisition."
-            if nouvelle.date_remise if False else False:
-                pass
+            elif not nouvelle.ecriture_acquisition.equilibree:
+                erreurs["immobilisation_nouvelle"] = "L'écriture d'acquisition du nouvel actif doit être équilibrée."
             if not nouvelle.date_mise_en_service or not nouvelle.duree_mois:
                 erreurs["immobilisation_nouvelle"] = "Le nouvel actif doit disposer d'un plan d'amortissement complet."
             if nouvelle.dotations.exists():
