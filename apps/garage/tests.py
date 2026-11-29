@@ -1461,12 +1461,14 @@ class ImmobilisationsTests(TestCase):
     def test_ecran_echange_comptabilise_et_retrace_les_deux_actifs(self):
         from django.contrib.auth import get_user_model
         from django.urls import reverse
-        from .models_magasin import EchangeImmobilisation, Immobilisation
+        from .models_magasin import EchangeImmobilisation, Immobilisation, comptabiliser_dotation
 
         self.client.force_login(get_user_model().objects.create_superuser(
             "admin-echange", "echange@example.com", "x",
         ))
         ancienne = self.fiche()
+        # La sortie au 01/02 exige que la dotation de janvier soit déjà comptabilisée.
+        comptabiliser_dotation(ancienne, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
         url = reverse("garage:immobilisation_echange", args=[ancienne.pk])
         page = self.client.get(url)
         self.assertEqual(page.status_code, 200)
@@ -1496,7 +1498,10 @@ class ImmobilisationsTests(TestCase):
             "vehicule": "", "reference_serie": "UI-001", "emplacement": "Parc",
             "motif": "Renouvellement UI",
         })
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.status_code, 302,
+            "Échange refusé : " + " | ".join(str(m) for m in response.context["messages"]),
+        )
         nouvelle = Immobilisation.objects.get(designation="Autocar UI")
         echange = EchangeImmobilisation.objects.get(immobilisation_nouvelle=nouvelle)
         self.assertEqual(echange.soulte_ttc, Decimal("30000"))
