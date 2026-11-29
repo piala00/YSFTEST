@@ -474,11 +474,40 @@ jobs:
           python tests_navigateur/installateur_p0.py autorisation "dist-outils\ERP-Controle-Installation.exe" "dist-licences\ERP-OHADA-Licences.exe" "${{ matrix.edition }}"
           if ($LASTEXITCODE -ne 0) { throw "Préparation autorisation fictive en échec" }
           $autorisation = "$env:RUNNER_TEMP\activation-fictive\autorisation-${{ matrix.edition }}.erpinst"
+          $script:attenteServeurNo = 0
           function Attendre-Serveur {
-            for ($n = 0; $n -lt 120; $n++) {
-              Start-Sleep -Seconds 2
-              try { if ((Invoke-WebRequest "http://127.0.0.1:${{ matrix.port }}/connexion/" -UseBasicParsing -TimeoutSec 5).StatusCode -eq 200) { return $true } } catch {}
+            $script:attenteServeurNo++
+            $etape = "attente-$($script:attenteServeurNo)"
+            $horloge = [System.Diagnostics.Stopwatch]::StartNew()
+            $tentatives = 0
+            $url = "http://127.0.0.1:${{ matrix.port }}/connexion/"
+            # Délai global strict de 120 s. Le timeout HTTP ne se cumule plus
+            # 120 fois avec les 2 secondes de pause de l'ancienne boucle.
+            while ($horloge.Elapsed.TotalSeconds -lt 120) {
+              $tentatives++
+              $client = [System.Net.Sockets.TcpClient]::new()
+              $pending = $null
+              try {
+                $pending = $client.BeginConnect("127.0.0.1", ${{ matrix.port }}, $null, $null)
+                if ($pending.AsyncWaitHandle.WaitOne(750)) {
+                  $client.EndConnect($pending)
+                  $reponse = Invoke-WebRequest $url -UseBasicParsing -TimeoutSec 2
+                  if ($reponse.StatusCode -eq 200) {
+                    $horloge.Stop()
+                    Write-Host ("[INSTALLATEUR-SERVEUR] {0} prêt en {1:n1}s, {2} tentatives" -f $etape, $horloge.Elapsed.TotalSeconds, $tentatives)
+                    return $true
+                  }
+                }
+              } catch {
+                # Refus transitoire normal pendant le démarrage du service.
+              } finally {
+                if ($pending) { try { $pending.AsyncWaitHandle.Close() } catch {} }
+                $client.Dispose()
+              }
+              Start-Sleep -Milliseconds 500
             }
+            $horloge.Stop()
+            Write-Host ("[INSTALLATEUR-SERVEUR] {0} indisponible après {1:n1}s, {2} tentatives" -f $etape, $horloge.Elapsed.TotalSeconds, $tentatives)
             return $false
           }
           function Diagnostic {
@@ -496,14 +525,19 @@ jobs:
             return $false
           }
           function Executer-Installation($programmeInstalleur, $parametresInstalleur, $journalInstalleur) {
-            Write-Host "Exécution contrôlée : $journalInstalleur"
+            $chronoInstallation = [System.Diagnostics.Stopwatch]::StartNew()
+            Write-Host "[INSTALLATEUR-PROCESSUS] lancement : $programmeInstalleur ; journal=$journalInstalleur"
             $p = Start-Process $programmeInstalleur -ArgumentList $parametresInstalleur -PassThru
             if (-not $p.WaitForExit(240000)) {
+              Write-Host "[INSTALLATEUR-PROCESSUS] dépassement 240s, arrêt de l'arbre PID=$($p.Id)"
               taskkill.exe /F /T /PID $p.Id | Out-Null
+              $p.WaitForExit()
               Get-Content $journalInstalleur -Tail 60 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
               throw "Délai de quatre minutes dépassé : $journalInstalleur"
             }
             $p.WaitForExit()
+            $chronoInstallation.Stop()
+            Write-Host ("[INSTALLATEUR-PROCESSUS] terminé : code={0}, durée={1:n1}s, journal={2}" -f $p.ExitCode, $chronoInstallation.Elapsed.TotalSeconds, $journalInstalleur)
             return $p.ExitCode
           }
           function Installer($journal) {
@@ -537,9 +571,12 @@ jobs:
             if (Test-Path "$dossier\unins000.exe") { throw "Désinstallateur Inno toujours présent ; consulter son journal" }
           }
           # Une installation initiale sans autorisation est refusée, avant de toucher au service ou aux données.
+          Write-Host "[INSTALLATEUR-TRACE] refus initial sans autorisation"
           Refuser-Sans-Autorisation "$env:RUNNER_TEMP\installateur-refus-initial.log"
           if (Test-Path "$dossier\ERP-OHADA-${{ matrix.nom }}.exe") { throw "Programme copié sans autorisation" }
+          Write-Host "[INSTALLATEUR-TRACE] installation initiale"
           Installer "$env:RUNNER_TEMP\installation.log"
+          Write-Host "[INSTALLATEUR-TRACE] installation initiale terminée"
           if (-not (Attendre-Service)) { Diagnostic; Get-Content "$env:RUNNER_TEMP\installation.log" -Tail 30; throw "Service non démarré" }
           if ((Get-Service $service).StartType -notin @("Automatic", "AutomaticDelayedStart")) { throw "Service pas en démarrage automatique" }
           if (-not (Attendre-Serveur)) { Diagnostic; throw "Le service ne sert pas la page de connexion" }
@@ -554,13 +591,17 @@ jobs:
 
           # Mise à jour par-dessus : service remplacé, données et configuration gardées
           $config = Get-Content "$donnees\configuration.env" -Raw
+          Write-Host "[INSTALLATEUR-TRACE] mise à jour par-dessus une installation existante"
           Installer "$env:RUNNER_TEMP\mise-a-jour.log"
+          Write-Host "[INSTALLATEUR-TRACE] mise à jour terminée"
           if (-not (Attendre-Service)) { Diagnostic; throw "Service non redémarré après la mise à jour" }
           if (-not (Attendre-Serveur)) { throw "Serveur muet après la mise à jour" }
           if ((Get-Content "$donnees\configuration.env" -Raw) -ne $config) { throw "La mise à jour a modifié la configuration" }
 
           # Désinstallation : service retiré, données conservées
+          Write-Host "[INSTALLATEUR-TRACE] désinstallation et conservation des données"
           Desinstaller "$env:RUNNER_TEMP\installateur-desinstallation.log"
+          Write-Host "[INSTALLATEUR-TRACE] désinstallation terminée"
           if (-not (Test-Path "$donnees\erp.sqlite3")) { throw "La désinstallation a effacé les données" }
           # La conservation des anciennes données ne doit pas autoriser une nouvelle installation.
           Refuser-Sans-Autorisation "$env:RUNNER_TEMP\installateur-refus-reinstallation.log"
