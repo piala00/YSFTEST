@@ -1423,7 +1423,11 @@ class SimulationLongueTransactionTests(TransactionTestCase):
         from .management.commands.simulation import Command
 
         commande = Command()
-        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=8, salaries=25, echelle=0.05, forcer=True,
+        # Ce test vérifie la borne calendaire sur 61 jours, pas le débit maximal.
+        # La recette de volume dédiée conserve les 250 départs ; ici, garder un
+        # jeu représentatif minimal : 2 VIP, 2 Classique, 5 camions et les 5
+        # services de personnel, tout en conservant les 6 agences.
+        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=14, echelle=0.05, forcer=True,
                      stdout=io.StringIO())
         self.assertTrue(all(ok for _, ok in commande.controles), commande.controles)
         self.assertEqual([(j[0], j[-1]) for j in commande.mois],
