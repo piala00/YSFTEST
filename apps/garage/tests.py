@@ -1534,29 +1534,26 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(sortie.resultat_cession, gain)
         return sortie
 
-    def _constituer_plus_value(self, sortie, montant=Decimal("40000")):
+    def _preparer_exercices_remploi(self):
         from apps.core.models import Exercice
-        from .models_magasin import constituer_engagement_plus_value
 
         # Le dossier de recette peut déjà contenir ces codes avec des bornes
         # historiques différentes. Fixer explicitement les périodes garantit que
-        # les écritures d'acquisition et les reprises testées trouvent leur exercice.
-        Exercice.objects.update_or_create(
-            code="2027",
-            defaults={
-                "date_debut": datetime.date(2027, 1, 1),
-                "date_fin": datetime.date(2027, 12, 31),
-                "cloture": False,
-            },
-        )
-        Exercice.objects.update_or_create(
-            code="2028",
-            defaults={
-                "date_debut": datetime.date(2028, 1, 1),
-                "date_fin": datetime.date(2028, 12, 31),
-                "cloture": False,
-            },
-        )
+        # les acquisitions et les reprises testées trouvent leur exercice.
+        for annee in (2027, 2028):
+            Exercice.objects.update_or_create(
+                code=str(annee),
+                defaults={
+                    "date_debut": datetime.date(annee, 1, 1),
+                    "date_fin": datetime.date(annee, 12, 31),
+                    "cloture": False,
+                },
+            )
+
+    def _constituer_plus_value(self, sortie, montant=Decimal("40000")):
+        from .models_magasin import constituer_engagement_plus_value
+
+        self._preparer_exercices_remploi()
         return constituer_engagement_plus_value(
             sortie, datetime.date(2026, 12, 31), datetime.date(2027, 12, 31),
             montant, self.compte_851, self.compte_152, self.compte_861, self.journal,
@@ -1565,6 +1562,7 @@ class ImmobilisationsTests(TestCase):
         )
 
     def _nouvelle_immobilisation_remploi(self, mode="LINEAIRE"):
+        self._preparer_exercices_remploi()
         from apps.comptabilite.models import Compte
         from apps.comptabilite.services import creer_ecriture
         from .models_magasin import Immobilisation
