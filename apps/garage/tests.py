@@ -1054,45 +1054,43 @@ class ImmobilisationsTests(TestCase):
         )
 
         fiche = self.fiche(
-            date_acquisition=datetime.date(2021, 1, 1),
-            date_mise_en_service=datetime.date(2021, 1, 1),
             valeur_origine=Decimal("550000"),
             valeur_residuelle=Decimal("50000"),
             duree_mois=60,
             mode_amortissement="SOFTY",
         )
-        annee_1 = comptabiliser_dotation(
-            fiche, datetime.date(2021, 1, 1), datetime.date(2021, 12, 31),
+        premier_semestre = comptabiliser_dotation(
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 6, 30),
         )
-        self.assertEqual(annee_1.montant, Decimal("166667"))
+        self.assertEqual(premier_semestre.montant, Decimal("82648"))
         depreciation = comptabiliser_ajustement_depreciation(
-            fiche, datetime.date(2021, 12, 31), Decimal("300000"),
+            fiche, datetime.date(2026, 6, 30), Decimal("300000"),
             self.compte_2945, self.compte_6914, self.journal,
             mode_comptable="EXPLOITATION", motif="Dépréciation SOFTY de recette",
         )
-        self.assertEqual(depreciation.montant, Decimal("83333"))
+        self.assertEqual(depreciation.montant, Decimal("167352"))
 
-        annee_2 = comptabiliser_dotation(
-            fiche, datetime.date(2022, 1, 1), datetime.date(2022, 12, 31),
+        apres_depreciation = comptabiliser_dotation(
+            fiche, datetime.date(2026, 7, 1), datetime.date(2026, 11, 28),
         )
-        annee_3 = comptabiliser_dotation(
-            fiche, datetime.date(2023, 1, 1), datetime.date(2023, 12, 31),
-        )
-        self.assertEqual((annee_2.montant, annee_3.montant), (Decimal("100000"), Decimal("75000")))
+        self.assertEqual(apres_depreciation.montant, Decimal("41302"))
 
+        # La valeur actuelle dépasse la VNC du plan initial : la reprise est
+        # limitée à la VNC historique, sans effacer toute la dépréciation.
         reprise = comptabiliser_ajustement_depreciation(
-            fiche, datetime.date(2023, 12, 31), Decimal("200000"),
+            fiche, datetime.date(2026, 11, 28), Decimal("500000"),
             self.compte_2945, self.compte_7914, self.journal,
             mode_comptable="EXPLOITATION", motif="Reprise SOFTY plafonnée au plan initial",
         )
         self.assertEqual(reprise.mouvement, "REPRISE")
-        self.assertEqual(reprise.montant, Decimal("25000"))
-        self.assertEqual(reprise.solde_apres, Decimal("58333"))
+        self.assertEqual(reprise.montant, Decimal("139704"))
+        self.assertEqual(reprise.solde_apres, Decimal("27648"))
 
-        annee_4 = comptabiliser_dotation(
-            fiche, datetime.date(2024, 1, 1), datetime.date(2024, 12, 31),
+        from .models_magasin import calculer_dotation
+        reste_annee = calculer_dotation(
+            fiche, datetime.date(2026, 11, 29), datetime.date(2026, 12, 31),
         )
-        self.assertEqual(annee_4.montant, Decimal("66667"))
+        self.assertEqual(reste_annee, Decimal("15069"))
 
     def test_softy_refuse_une_duree_non_entierement_en_annees(self):
         with self.assertRaisesMessage(ValidationError, "multiple de 12 mois"):
@@ -1106,18 +1104,14 @@ class ImmobilisationsTests(TestCase):
         self.client.force_login(get_user_model().objects.create_superuser(
             "admin-softy", "softy@example.com", "x",
         ))
-        fiche = self.fiche(
-            date_acquisition=datetime.date(2021, 1, 1),
-            date_mise_en_service=datetime.date(2021, 1, 1),
-            duree_mois=60,
-        )
+        fiche = self.fiche(duree_mois=60)
         creation = self.client.get(reverse("garage:immobilisation_creer"))
         self.assertEqual(creation.status_code, 200)
         self.assertContains(creation, "SOFTY")
 
         url = reverse("garage:immobilisation_detail", args=[fiche.pk])
         configuration = {
-            "date_mise_en_service": "2021-01-01",
+            "date_mise_en_service": "2026-01-01",
             "valeur_residuelle": "0",
             "duree_mois": "60",
             "mode_amortissement": "SOFTY",
@@ -1137,7 +1131,7 @@ class ImmobilisationsTests(TestCase):
         self.assertContains(self.client.get(url), "Dégressif à taux décroissant")
 
         comptabiliser_dotation(
-            fiche, datetime.date(2021, 1, 1), datetime.date(2021, 12, 31),
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 6, 30),
         )
         configuration["mode_amortissement"] = "LINEAIRE"
         self.client.post(reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration)
