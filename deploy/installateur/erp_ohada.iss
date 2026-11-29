@@ -157,7 +157,9 @@ Filename: "{app}\{#Programme}"; Description: "Démarrer {#Nom} maintenant"; Flag
 Filename: "{code:AdresseServeur}"; Description: "Ouvrir {#Nom}"; Flags: postinstall shellexec nowait skipifsilent; Check: EstPoste
 
 [UninstallRun]
-Filename: "{app}\{#Service}"; Parameters: "stop"; Flags: runhidden waituntilterminated; RunOnceId: "ServiceArret"
+; WinSW v2 : stopwait attend l’arrêt effectif du service avant son désenregistrement.
+; Évite qu’un processus enfant garde les modules natifs .pyd ouverts pendant la suppression.
+Filename: "{app}\{#Service}"; Parameters: "stopwait"; Flags: runhidden waituntilterminated; RunOnceId: "ServiceArret"
 Filename: "{app}\{#Service}"; Parameters: "uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "ServiceRetrait"
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM ""{#Programme}"""; Flags: runhidden; RunOnceId: "Arreter"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""ERP OHADA (port {#Port})"""; Flags: runhidden; RunOnceId: "PareFeu"

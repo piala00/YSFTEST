@@ -576,6 +576,14 @@ jobs:
             }
             Get-Content $journal -Tail 50 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ }
             if (Get-Service $service -ErrorAction SilentlyContinue) { throw "Service toujours présent après désinstallation" }
+            # Vérifier qu'aucun processus issu du dossier désinstallé ne conserve des modules .pyd ouverts.
+            $exeAttendu = [System.IO.Path]::GetFullPath("$dossier\ERP-OHADA-${{ matrix.nom }}.exe")
+            $processusRestants = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='ERP-OHADA-${{ matrix.nom }}.exe'" |
+              Where-Object { $_.ExecutablePath -and [System.IO.Path]::GetFullPath($_.ExecutablePath) -eq $exeAttendu })
+            if ($processusRestants.Count -gt 0) {
+              $processusRestants | Select-Object ProcessId, Name, ExecutablePath, CommandLine | Format-List | Out-String | Write-Output
+              throw "Processus ERP encore actif après désinstallation ; modules natifs potentiellement verrouillés."
+            }
             if (Test-Path "$dossier\ERP-OHADA-${{ matrix.nom }}.exe") { throw "Programme toujours présent après désinstallation" }
             if (Test-Path "$dossier\unins000.exe") { throw "Désinstallateur Inno toujours présent ; consulter son journal" }
           }
