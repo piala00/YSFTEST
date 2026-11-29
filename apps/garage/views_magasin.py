@@ -164,6 +164,11 @@ def immobilisation_creer(request):
                 valeur_residuelle=_decimal(request.POST.get("valeur_residuelle")),
                 duree_mois=int(duree) if duree else None,
                 mode_amortissement=request.POST.get("mode_amortissement", Immobilisation.LINEAIRE),
+                unite_oeuvre_libelle=request.POST.get("unite_oeuvre_libelle", "").strip(),
+                unites_oeuvre_prevues=(
+                    _decimal(request.POST.get("unites_oeuvre_prevues"))
+                    if request.POST.get("unites_oeuvre_prevues", "").strip() else None
+                ),
                 compte_immobilisation=_selection(Compte.objects.filter(actif=True, numero__startswith="2"),
                                                  request.POST.get("compte_immobilisation"), "le compte d'immobilisation", True),
                 compte_amortissement=_selection(Compte.objects.filter(actif=True, numero__startswith="28"),
@@ -221,6 +226,10 @@ def immobilisation_detail(request, pk):
         pass
     sortie_en_attente = bool(sortie and not sortie.ecriture_sortie_id)
     date_limite_sortie = sortie.date_sortie - datetime.timedelta(days=1) if sortie_en_attente else None
+    if (fiche.mode_amortissement == Immobilisation.UNITE_OEUVRE
+            and fiche.unites_oeuvre_restantes is not None
+            and fiche.unites_oeuvre_restantes <= Decimal("0")):
+        prochaine_date = None
     if sortie_en_attente and prochaine_date:
         if prochaine_date > date_limite_sortie:
             prochaine_date = None
@@ -253,6 +262,7 @@ def immobilisation_detail(request, pk):
         "types_sortie": SortieImmobilisation.TYPES,
         "modes_comptables": SortieImmobilisation.MODES,
         "modes_amortissement": Immobilisation.MODES_AMORTISSEMENT,
+        "unites_oeuvre_restantes": fiche.unites_oeuvre_restantes,
     })
 
 
@@ -271,6 +281,11 @@ def immobilisation_configurer(request, pk):
             "valeur_residuelle": _decimal(request.POST.get("valeur_residuelle")),
             "duree_mois": int(duree) if duree else None,
             "mode_amortissement": request.POST.get("mode_amortissement", fiche.mode_amortissement),
+            "unite_oeuvre_libelle": request.POST.get("unite_oeuvre_libelle", "").strip(),
+            "unites_oeuvre_prevues": (
+                _decimal(request.POST.get("unites_oeuvre_prevues"))
+                if request.POST.get("unites_oeuvre_prevues", "").strip() else None
+            ),
             "compte_amortissement": _selection(Compte.objects.filter(actif=True, numero__startswith="28"),
                                                request.POST.get("compte_amortissement"), "le compte 28"),
             "compte_dotation": _selection(Compte.objects.filter(actif=True, numero__startswith="68"),
@@ -283,7 +298,8 @@ def immobilisation_configurer(request, pk):
         }
         if fiche.dotations.exists():
             champs_figes = ("date_mise_en_service", "valeur_residuelle", "duree_mois",
-                            "mode_amortissement", "compte_amortissement", "compte_dotation", "journal", "vehicule")
+                            "mode_amortissement", "unite_oeuvre_libelle", "unites_oeuvre_prevues",
+                            "compte_amortissement", "compte_dotation", "journal", "vehicule")
             if any(nouvelles[n] != getattr(fiche, n) for n in champs_figes):
                 raise ValidationError(
                     "Les paramètres d'amortissement et l'affectation véhicule sont figés après la première dotation. "
@@ -307,7 +323,11 @@ def immobilisation_dotation(request, pk):
     try:
         debut = datetime.date.fromisoformat(request.POST.get("date_debut", ""))
         fin = datetime.date.fromisoformat(request.POST.get("date_fin", ""))
-        resultat = comptabiliser_dotation(fiche, debut, fin, request.user)
+        unites_saisies = request.POST.get("unites_oeuvre_consommees", "").strip()
+        unites = _decimal(unites_saisies) if unites_saisies else None
+        resultat = comptabiliser_dotation(
+            fiche, debut, fin, request.user, unites_oeuvre_consommees=unites,
+        )
         messages.success(request, f"Dotation {resultat.montant:,.0f} FCFA comptabilisée : {resultat.ecriture.numero}.".replace(",", " "))
     except (ValidationError, ValueError) as exc:
         _erreur(request, exc)
