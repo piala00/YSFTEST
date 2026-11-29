@@ -1498,10 +1498,7 @@ class ImmobilisationsTests(TestCase):
             "vehicule": "", "reference_serie": "UI-001", "emplacement": "Parc",
             "motif": "Renouvellement UI",
         })
-        self.assertEqual(
-            response.status_code, 302,
-            "Échange refusé : " + " | ".join(str(m) for m in response.context["messages"]),
-        )
+        self.assertEqual(response.status_code, 302, response.content.decode("utf-8")[-6000:])
         nouvelle = Immobilisation.objects.get(designation="Autocar UI")
         echange = EchangeImmobilisation.objects.get(immobilisation_nouvelle=nouvelle)
         self.assertEqual(echange.soulte_ttc, Decimal("30000"))
