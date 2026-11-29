@@ -1298,6 +1298,8 @@ def comptabiliser_indemnite_assurance(
         raise ValidationError("Comptabilisez d'abord la sortie du patrimoine.")
     if sortie.ecriture_indemnite_id:
         raise ValidationError("L'indemnité de cette destruction est déjà comptabilisée.")
+    if date_indemnisation is None:
+        raise ValidationError("Indiquez la date de reconnaissance de l'indemnité.")
     if date_indemnisation < sortie.date_sortie:
         raise ValidationError("La date d'indemnisation ne peut précéder la destruction.")
 
