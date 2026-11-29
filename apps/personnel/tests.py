@@ -108,3 +108,56 @@ class PaieTests(TestCase):
         self.assertEqual(car["charges"], Decimal("50000"))
         self.assertTrue(vehicules["rapproche"])
 
+    def test_salaire_ventile_sur_deux_vehicules_conserve_service_et_employe(self):
+        from apps.transport.models import Depart, Ligne
+
+        second = Vehicule.objects.create(immatriculation="LT 2", nombre_places=30)
+        ligne = Ligne.objects.filter(gamme="CLASSIQUE").first()
+        self.assertIsNotNone(ligne, "init_erp doit fournir une ligne Classique de recette")
+        employe = Employe.objects.create(
+            matricule="MEC-02", nom="Mécanicien ventilé", service=Employe.GARAGE,
+            ventilation=Employe.VOYAGES, salaire_base=60000,
+        )
+        debut = datetime.date(2026, 5, 1)
+        Depart.objects.create(
+            ligne=ligne, date=debut, heure=datetime.time(8, 0), vehicule=self.car,
+            convoyeur=employe, statut=Depart.PARTI,
+        )
+        Depart.objects.create(
+            ligne=ligne, date=debut + datetime.timedelta(days=1), heure=datetime.time(8, 0),
+            vehicule=second, convoyeur=employe, statut=Depart.PARTI,
+        )
+
+        paie = PeriodePaie.objects.create(annee=2026, mois=5)
+        self.assertEqual(paie.generer(), 1)
+        paie.valider()
+
+        lignes_salaire = list(paie.ecriture.lignes.filter(compte__numero="661", employe=employe))
+        self.assertEqual(len(lignes_salaire), 2)
+        self.assertEqual(sum((l.debit for l in lignes_salaire), Decimal("0")), Decimal("60000"))
+        self.assertEqual({l.vehicule_id for l in lignes_salaire}, {self.car.pk, second.pk})
+        self.assertEqual({l.debit for l in lignes_salaire}, {Decimal("30000")})
+        self.assertEqual({l.section.code for l in lignes_salaire}, {"SV-GARAGE"})
+
+        from apps.comptabilite.plan_analytique import balance_axe, faits
+
+        fin = datetime.date(2026, 5, 31)
+        mouvements = [
+            f for f in faits(debut, fin)
+            if f["employes"] == employe.pk and not f["produit"]
+        ]
+        self.assertEqual(sum((-f["montant"] for f in mouvements), Decimal("0")), Decimal("60000"))
+        self.assertEqual({f["services"] for f in mouvements}, {Employe.GARAGE})
+        self.assertEqual({f["vehicules"] for f in mouvements}, {self.car.pk, second.pk})
+
+        services = balance_axe("services", debut, fin)
+        garage = next(e for e in services["elements"] if e["cle"] == Employe.GARAGE)
+        self.assertEqual(garage["charges"], Decimal("60000"))
+        self.assertTrue(services["rapproche"])
+
+        vehicules = balance_axe("vehicules", debut, fin)
+        elements = {e["cle"]: e for e in vehicules["elements"]}
+        self.assertEqual(elements[self.car.pk]["charges"], Decimal("30000"))
+        self.assertEqual(elements[second.pk]["charges"], Decimal("30000"))
+        self.assertTrue(vehicules["rapproche"])
+

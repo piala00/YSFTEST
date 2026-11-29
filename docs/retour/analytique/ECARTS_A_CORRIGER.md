@@ -1,7 +1,7 @@
 # Écarts restants — comptabilité analytique (skill erp-transport-analytique-multiplans)
 
-État au 27/11/2026, branche `ccr-5592a371-fusjt2` (CI #663 verte). « Fait » = codé et testé ; le reste est listé ici, sans prétendre
-qu'il existe.
+État au 29/11/2026, branche `ccr-5592a371-fusjt2` (base de départ : CI #1075 verte). « Fait » = codé et testé ; le reste est listé ici, sans prétendre
+qu'il existe. Le nouveau test de ventilation multi-véhicules ajouté dans cette reprise attend sa validation CI.
 
 | # | Écart | Pourquoi ce n'est pas fait | Décision ou donnée attendue |
 |---|---|---|---|
@@ -12,4 +12,4 @@ qu'il existe.
 | 5 | ~~Fraîcheur des données par agence~~ — **FAIT** (27/11) | Bandeau sur le plan, les balances, les états détaillés, les budgets et les états véhicules/propriétaires au siège. Source : `Agence.derniere_reception` et `sequence_integree`, mises à jour à l'import d'un lot. Les agences sans lot sont visibles sans être déclarées hors ligne ; aucune sonde réseau ni seuil arbitraire n'est utilisé. | — |
 | 6 | ~~Export Excel XLSX et PDF natif~~ — **FAIT** (27/11) | Les balances d'axe et états détaillés exportent CSV, XLSX et PDF natif multipage (A4 paysage, A3 pour les journaux larges), avec en-têtes répétés, période et pagination. Les montants et pièces proviennent des mêmes états que l'écran ; l'export ne crée aucune écriture. | Tests : `apps.comptabilite.tests_analytique_exports`. |
 | 7 | **Client bureau Windows** | La fenêtre « Comptabilité analytique » ouvre les états dans le navigateur (pas d'écran natif). | — |
-| 8 | **Services : salaires répartis sur un véhicule** comptés « Conduite » | La ligne de paie ne garde pas l'employé ; un mécanicien imputé sur un véhicule serait compté en Conduite. | Accepter la règle, ou ajouter l'employé sur la ligne de paie. |
+| 8 | ~~Services : salaires répartis sur un véhicule comptés « Conduite »~~ — **CORRIGÉ DANS LE CODE** | `PeriodePaie.valider` conserve l'employé et la section `SV-` du service historique sur chaque ligne, même lorsque `Employe.repartition()` ventile le coût sur un ou plusieurs véhicules. Le test existant couvre l'affectation habituelle ; un nouveau test couvre une répartition 50/50 sur deux véhicules. | Validation du nouveau test dans la CI déclenchée par cette reprise. |
