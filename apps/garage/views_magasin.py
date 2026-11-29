@@ -163,6 +163,7 @@ def immobilisation_creer(request):
                 valeur_origine=_decimal(request.POST.get("valeur_origine")),
                 valeur_residuelle=_decimal(request.POST.get("valeur_residuelle")),
                 duree_mois=int(duree) if duree else None,
+                mode_amortissement=request.POST.get("mode_amortissement", Immobilisation.LINEAIRE),
                 compte_immobilisation=_selection(Compte.objects.filter(actif=True, numero__startswith="2"),
                                                  request.POST.get("compte_immobilisation"), "le compte d'immobilisation", True),
                 compte_amortissement=_selection(Compte.objects.filter(actif=True, numero__startswith="28"),
@@ -191,6 +192,7 @@ def immobilisation_creer(request):
         "comptes_863": Compte.objects.filter(actif=True, numero__startswith="863"),
         "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
         "vehicules": Vehicule.objects.filter(actif=True),
+        "modes_amortissement": Immobilisation.MODES_AMORTISSEMENT,
         "aujourdhui": datetime.date.today(),
     })
 
@@ -250,6 +252,7 @@ def immobilisation_detail(request, pk):
         "tiers_assureurs": Tiers.objects.filter(actif=True, type_tiers=Tiers.FOURNISSEUR),
         "types_sortie": SortieImmobilisation.TYPES,
         "modes_comptables": SortieImmobilisation.MODES,
+        "modes_amortissement": Immobilisation.MODES_AMORTISSEMENT,
     })
 
 
@@ -267,6 +270,7 @@ def immobilisation_configurer(request, pk):
             "date_mise_en_service": datetime.date.fromisoformat(date_service) if date_service else None,
             "valeur_residuelle": _decimal(request.POST.get("valeur_residuelle")),
             "duree_mois": int(duree) if duree else None,
+            "mode_amortissement": request.POST.get("mode_amortissement", fiche.mode_amortissement),
             "compte_amortissement": _selection(Compte.objects.filter(actif=True, numero__startswith="28"),
                                                request.POST.get("compte_amortissement"), "le compte 28"),
             "compte_dotation": _selection(Compte.objects.filter(actif=True, numero__startswith="68"),
@@ -279,7 +283,7 @@ def immobilisation_configurer(request, pk):
         }
         if fiche.dotations.exists():
             champs_figes = ("date_mise_en_service", "valeur_residuelle", "duree_mois",
-                            "compte_amortissement", "compte_dotation", "journal", "vehicule")
+                            "mode_amortissement", "compte_amortissement", "compte_dotation", "journal", "vehicule")
             if any(nouvelles[n] != getattr(fiche, n) for n in champs_figes):
                 raise ValidationError(
                     "Les paramètres d'amortissement et l'affectation véhicule sont figés après la première dotation. "
