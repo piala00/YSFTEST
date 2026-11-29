@@ -691,21 +691,23 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure réelle CI #1135 (29/11/2026) : shard 0 = 386 tests / 457.990s ;
-        # shard 1 = 505 tests / 374.803s. Le shard 0 porte DossierGenereReelTests
-        # (28.190s) et EcranRepriseTests (15.526s), soit 43.716s cumulées.
-        # Les remettre au shard 1 projette 414.274s / 418.519s sur ces durées ;
-        # la prochaine CI doit confirmer cette projection, les temps SQL variant selon le runner.
-        # La simulation 61 jours reste au shard 0 (88.694s) ; elle utilise
+        # Mesure réelle CI #1141 (29/11/2026) : shard 0 = 382 tests / 448.495s ;
+        # shard 1 = 509 tests / 615.138s. Le shard 1 porte BaseSQLServerTests
+        # (64.596s) et EcranRepriseTests (19.943s, fixtures comprises).
+        # Les déplacer ensemble vers le shard 0 projette 532.997s / 530.636s,
+        # soit un écart inférieur à 3s sur les durées réellement observées.
+        # DossierGenereReelTests reste au shard 1 (37.308s) : le déplacer
+        # augmenterait encore le shard 0. La prochaine CI doit confirmer la projection.
+        # La simulation 61 jours reste au shard 0 (96.853s) ; elle utilise
         # TransactionTestCase pour éviter un savepoint artificiel par transaction métier.
         # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
-            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 1,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
