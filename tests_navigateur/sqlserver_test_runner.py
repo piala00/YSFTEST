@@ -691,26 +691,26 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure réelle CI #1147 (29/11/2026) : shard 0 = 386 tests / 637.064s ;
-        # shard 1 = 505 tests / 444.562s. Le shard 0 porte encore deux tests
-        # coûteux : SimulationLongueTransactionTests (117.110s) et
-        # BaseSQLServerTests (69.363s, migrations SQLite <-> SQL Server).
-        # Les déplacer ensemble vers le shard 1 projette 450.591s / 631.035s
-        # pour les suites principales. Le profil SQL isolé (117.548s) reste
-        # sur le shard 0 : projection des jobs complets ≈ 568.139s / 631.035s.
-        # Les durées de création/destruction sont mesurées séparément ; les
-        # connexions (99 par shard, <0.4s cumulée) ne sont pas le goulot.
-        # Cette projection sera remplacée par les mesures de la prochaine CI.
-        # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
+        # Mesure réelle CI #1155 (29/11/2026) : shard 0 = 384 tests / 432.680s ;
+        # shard 1 = 507 tests / 710.326s. Trois classes du shard 1 expliquent
+        # 136.648s mesurées : BaseSQLServerTests (64.155s), DossierGenereReelTests
+        # (37.488s) et ScenarioTroisDossiersTests (35.005s). Leurs fixtures de
+        # classe sont à 0.000s ; les déplacer vers le shard 0 projette
+        # 569.328s / 573.678s pour les deux suites principales.
+        # SimulationLongueTransactionTests reste sur le shard 1 : son profil
+        # SQL isolé (114.757s) est également exécuté sur ce shard.
+        # Les connexions ne sont pas le goulot (98 ouvertures en 0.295s sur 0,
+        # 100 en 0.318s sur 1). Création des bases : 24.339s / 24.972s.
+        # Le timeout principal reste 16 minutes ; aucune classe n'est divisée.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 1,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
             "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
-            "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
+            "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
             "apps.echanges.tests_imprevus_voyage.ImprevusTroisDossiersTests": 1,
         }
