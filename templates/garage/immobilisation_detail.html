@@ -23,6 +23,7 @@
 {% if fiche.ecriture_acquisition %}<dt class="col-6">Écriture d'acquisition</dt><dd class="col-6"><a href="{% url 'comptabilite:ecriture_detail' fiche.ecriture_acquisition.pk %}">{{ fiche.ecriture_acquisition.numero }}</a></dd>{% endif %}
 </dl>
 {% if echange_entree %}<div class="alert alert-info small mb-0">Ce bien a été acquis par échange de l’immobilisation <a href="{% url 'garage:immobilisation_detail' echange_entree.ancienne_sortie.immobilisation.pk %}">{{ echange_entree.ancienne_sortie.immobilisation.numero }}</a>. Compensation : <a href="{% url 'comptabilite:ecriture_detail' echange_entree.ecriture_reglement.pk %}">{{ echange_entree.ecriture_reglement.numero }}</a>.</div>{% elif echange_sortie %}<div class="alert alert-info small mb-0">Ce bien a été remis en échange du nouveau bien <a href="{% url 'garage:immobilisation_detail' echange_sortie.immobilisation_nouvelle.pk %}">{{ echange_sortie.immobilisation_nouvelle.numero }}</a>. Compensation : <a href="{% url 'comptabilite:ecriture_detail' echange_sortie.ecriture_reglement.pk %}">{{ echange_sortie.ecriture_reglement.numero }}</a>.</div>{% endif %}
+{% if affectation_remploi %}<div class="alert alert-info small mt-2 mb-0">Ce bien incorpore un réemploi de plus-value provenant de l’immobilisation <a href="{% url 'garage:immobilisation_detail' affectation_remploi.engagement.sortie.immobilisation.pk %}">{{ affectation_remploi.engagement.sortie.immobilisation.numero }}</a> : {{ affectation_remploi.montant_remploye|montant }} FCFA. Reprise 152/861 déjà comptabilisée : {{ affectation_remploi.montant_repris|montant }} FCFA ; solde à reprendre au rythme des amortissements : {{ affectation_remploi.solde|montant }} FCFA.</div>{% endif %}
 {% if not sortie or sortie_en_attente %}
 <div class="border-top pt-3 mt-3">
 <h2 class="h6">Évaluer la dépréciation de l'immobilisation</h2>
@@ -168,6 +169,75 @@
 </div>
 {% endif %}
 </div></div>
+{% if sortie and sortie.type_sortie == "CESSION" and sortie.ecriture_sortie and sortie.resultat_cession > 0 %}
+<div class="card card-body mt-3 border-info">
+<h2 class="h6">Plus-value de cession à réinvestir — compte 152</h2>
+<p class="small mb-2">Plus-value comptable constatée : <strong>{{ sortie.resultat_cession|montant }} FCFA</strong>. Le dispositif 851/152 puis 152/861 n'est applicable que si la législation fiscale de l'entreprise l'autorise. L'ERP ne détermine ni l'éligibilité ni le délai légal : faites valider le texte applicable et la date limite par votre conseil fiscal.</p>
+{% if engagement_plus_value %}
+<div class="row g-2 small mb-3">
+<div class="col-md-3"><span class="text-muted">Engagement 851/152</span><br><strong>{{ engagement_plus_value.montant_engage|montant }} FCFA</strong></div>
+<div class="col-md-3"><span class="text-muted">Affecté à des actifs</span><br><strong>{{ engagement_plus_value.montant_affecte|montant }} FCFA</strong></div>
+<div class="col-md-3"><span class="text-muted">Non affecté</span><br><strong>{{ engagement_plus_value.montant_non_remploye|montant }} FCFA</strong></div>
+<div class="col-md-3"><span class="text-muted">Solde du compte 152</span><br><strong>{{ engagement_plus_value.solde|montant }} FCFA</strong></div>
+</div>
+<p class="small mb-1">Constitution le {{ engagement_plus_value.date_constitution|date:"d/m/Y" }} · Date limite saisie : {{ engagement_plus_value.date_limite_remploi|date:"d/m/Y" }}</p>
+<p class="small mb-3">Référence fiscale : {{ engagement_plus_value.reference_fiscale }} · Écriture : <a href="{% url 'comptabilite:ecriture_detail' engagement_plus_value.ecriture_constitution.pk %}">{{ engagement_plus_value.ecriture_constitution.numero }}</a></p>
+{% if engagement_plus_value.affectations.all %}
+<div class="table-responsive mb-3"><table class="table table-sm mb-0"><thead><tr><th>Nouvel actif</th><th>Date d'acquisition</th><th class="num">Montant affecté</th><th class="num">Repris 152/861</th><th class="num">Solde affecté</th></tr></thead><tbody>
+{% for a in engagement_plus_value.affectations.all %}
+<tr><td><a href="{% url 'garage:immobilisation_detail' a.immobilisation_nouvelle.pk %}">{{ a.immobilisation_nouvelle.numero }} — {{ a.immobilisation_nouvelle.designation }}</a></td><td>{{ a.date_remploi|date:"d/m/Y" }}</td><td class="num">{{ a.montant_remploye|montant }}</td><td class="num">{{ a.montant_repris|montant }}</td><td class="num">{{ a.solde|montant }}</td></tr>
+{% for reprise in a.reprises.all %}<tr class="text-muted"><td colspan="2">Reprise au {{ reprise.dotation.date_fin|date:"d/m/Y" }}</td><td colspan="2"><a href="{% url 'comptabilite:ecriture_detail' reprise.ecriture.pk %}">{{ reprise.ecriture.numero }}</a></td><td class="num">{{ reprise.montant|montant }}</td></tr>{% endfor %}
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% if engagement_plus_value.montant_non_remploye > 0 and not engagement_plus_value.reprises_non_remploi.all %}
+{% if immobilisations_reemploi %}
+<h3 class="h6 mt-3">Affecter à un nouvel actif acquis dans le délai</h3>
+<form method="post" action="{% url 'garage:immobilisation_plus_value_affecter' fiche.pk %}" class="row g-2 align-items-end">
+{% csrf_token %}
+<div class="col-lg-5"><label class="form-label small">Nouvelle immobilisation non encore amortie</label><select class="form-select form-select-sm" name="immobilisation_nouvelle" required><option value="">— Choisir le bien acquis —</option>{% for n in immobilisations_reemploi %}<option value="{{ n.pk }}">{{ n.numero }} — {{ n.designation }} ({{ n.date_acquisition|date:"d/m/Y" }})</option>{% endfor %}</select></div>
+<div class="col-lg-3"><label class="form-label small">Montant affecté (FCFA)</label><input class="form-control form-control-sm" type="number" name="montant_remploye" min="1" max="{{ engagement_plus_value.montant_non_remploye }}" step="1" required></div>
+<div class="col-lg-3"><label class="form-label small">Facture / pièce d'acquisition</label><input class="form-control form-control-sm" name="reference_remploi" maxlength="50" required></div>
+<div class="col-lg-1"><button class="btn btn-sm btn-primary">Affecter</button></div>
+</form>
+<p class="form-text mb-0">Le nouvel actif doit être amortissable, acquis entre la cession et la date limite, lié à une écriture d'achat et ne pas avoir encore reçu de dotation. La base comptable brute reste inchangée ; seule la reprise 152/861 suit l'écart entre les plans d'amortissement normal et réduit.</p>
+{% else %}
+<p class="small text-muted mb-0">Aucun actif acquis dans le délai et encore disponible avant sa première dotation n'est actuellement éligible à l'affectation automatique.</p>
+{% endif %}
+{% endif %}
+{% if aujourdhui >= engagement_plus_value.date_limite_remploi and engagement_plus_value.montant_non_remploye > 0 and not engagement_plus_value.reprises_non_remploi.all %}
+<form method="post" action="{% url 'garage:immobilisation_plus_value_non_remploi' fiche.pk %}" class="border-top mt-3 pt-3 row g-2 align-items-end">
+{% csrf_token %}
+<div class="col-md-4"><label class="form-label small">Date de reprise après échéance</label><input class="form-control form-control-sm" type="date" name="date_reprise" min="{{ engagement_plus_value.date_limite_remploi|date:'Y-m-d' }}" value="{{ aujourdhui|date:'Y-m-d' }}" required></div>
+<div class="col-md-5"><label class="form-label small">Référence de la décision de reprise</label><input class="form-control form-control-sm" name="reference" maxlength="50" required></div>
+<div class="col-md-3"><button class="btn btn-sm btn-outline-primary">Reprendre la fraction non affectée</button></div>
+</form>
+{% endif %}
+{% if engagement_plus_value.reprises_non_remploi.all %}
+{% for r in engagement_plus_value.reprises_non_remploi.all %}<p class="small text-success mb-0">Fraction non réinvestie reprise le {{ r.date_reprise|date:"d/m/Y" }} : {{ r.montant|montant }} FCFA · <a href="{% url 'comptabilite:ecriture_detail' r.ecriture.pk %}">{{ r.ecriture.numero }}</a></p>{% endfor %}
+{% endif %}
+{% else %}
+{% if date_constitution_defaut %}
+<h3 class="h6">Constituer l'engagement à la clôture de l'exercice de cession</h3>
+<form method="post" action="{% url 'garage:immobilisation_plus_value_constituer' fiche.pk %}">
+{% csrf_token %}
+<div class="row g-2">
+<div class="col-md-3"><label class="form-label small">Date de constitution (fin d'exercice)</label><input class="form-control form-control-sm" type="date" name="date_constitution" value="{{ date_constitution_defaut|date:'Y-m-d' }}" required></div>
+<div class="col-md-3"><label class="form-label small">Date limite de réemploi validée</label><input class="form-control form-control-sm" type="date" name="date_limite_remploi" min="{{ date_constitution_defaut|date:'Y-m-d' }}" required></div>
+<div class="col-md-3"><label class="form-label small">Montant engagé (FCFA)</label><input class="form-control form-control-sm" type="number" name="montant_engage" min="1" max="{{ sortie.resultat_cession }}" step="1" required></div>
+<div class="col-md-3"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label small">Compte 851 — dotation</label><select class="form-select form-select-sm" name="compte_851" required><option value="">—</option>{% for c in comptes_851 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label small">Compte 152 — provision</label><select class="form-select form-select-sm" name="compte_152" required><option value="">—</option>{% for c in comptes_152 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label small">Compte 861 — reprise</label><select class="form-select form-select-sm" name="compte_861" required><option value="">—</option>{% for c in comptes_861 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="col-12"><label class="form-label small">Référence fiscale / avis de validation</label><input class="form-control form-control-sm" name="reference_fiscale" maxlength="200" required></div>
+<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="eligibilite_fiscale_confirmee" id="eligibilite-fiscale-confirmee" required><label class="form-check-label small" for="eligibilite-fiscale-confirmee">Je confirme que le régime fiscal applicable autorise ce réemploi et que la date limite saisie est validée.</label></div></div>
+<div class="col-12"><button class="btn btn-sm btn-primary">Comptabiliser la provision 851/152</button></div>
+</div>
+</form>
+{% endif %}
+{% endif %}
+</div>
+{% endif %}
 <div class="card mt-3">
 <h2 class="h6 card-header">Historique des dotations</h2>
 <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Période</th><th>Écriture</th><th class="num">Unités consommées</th><th class="num">Montant</th></tr></thead><tbody>
