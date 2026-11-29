@@ -1137,3 +1137,150 @@ class ImmobilisationsTests(TestCase):
         self.client.post(reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration)
         fiche.refresh_from_db()
         self.assertEqual(fiche.mode_amortissement, "SOFTY")
+
+
+    def test_unites_oeuvre_application_14_sans_prorata(self):
+        from .models_magasin import comptabiliser_dotation
+
+        fiche = self.fiche(
+            valeur_origine=Decimal("550000"),
+            valeur_residuelle=Decimal("50000"),
+            duree_mois=60,
+            mode_amortissement="UNITE_OEUVRE",
+            unite_oeuvre_libelle="unités produites",
+            unites_oeuvre_prevues=Decimal("750000"),
+        )
+        periodes = [
+            (datetime.date(2026, 1, 1), datetime.date(2026, 6, 30), Decimal("150000"), Decimal("100000")),
+            (datetime.date(2026, 7, 1), datetime.date(2026, 12, 31), Decimal("250000"), Decimal("166667")),
+            (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31), Decimal("250000"), Decimal("166667")),
+            (datetime.date(2028, 1, 1), datetime.date(2028, 12, 31), Decimal("50000"), Decimal("33333")),
+            (datetime.date(2029, 1, 1), datetime.date(2029, 12, 31), Decimal("50000"), Decimal("33333")),
+        ]
+        montants = []
+        for debut, fin, unites, attendu in periodes:
+            dotation = comptabiliser_dotation(
+                fiche, debut, fin, unites_oeuvre_consommees=unites,
+            )
+            self.assertEqual(dotation.unites_oeuvre_consommees, unites)
+            self.assertEqual(dotation.montant, attendu)
+            montants.append(dotation.montant)
+        self.assertEqual(sum(montants, Decimal("0")), Decimal("500000"))
+        self.assertEqual(fiche.unites_oeuvre_cumulees, Decimal("750000"))
+        self.assertEqual(fiche.unites_oeuvre_restantes, Decimal("0"))
+
+    def test_unites_oeuvre_refuse_configuration_incomplete_absence_et_depassement(self):
+        from .models_magasin import calculer_dotation, comptabiliser_dotation
+
+        with self.assertRaisesMessage(ValidationError, "libellé de l'unité d'œuvre"):
+            self.fiche(
+                mode_amortissement="UNITE_OEUVRE",
+                unites_oeuvre_prevues=Decimal("750000"),
+            )
+        fiche = self.fiche(
+            mode_amortissement="UNITE_OEUVRE",
+            unite_oeuvre_libelle="km",
+            unites_oeuvre_prevues=Decimal("750000"),
+        )
+        with self.assertRaisesMessage(ValidationError, "Indiquez les unités d'œuvre consommées"):
+            calculer_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        with self.assertRaisesMessage(ValidationError, "dépassent le total prévu"):
+            comptabiliser_dotation(
+                fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31),
+                unites_oeuvre_consommees=Decimal("750001"),
+            )
+
+    def test_unites_oeuvre_recalcule_apres_depreciation_et_reprise(self):
+        from .models_magasin import (
+            comptabiliser_ajustement_depreciation, comptabiliser_dotation,
+        )
+
+        fiche = self.fiche(
+            valeur_origine=Decimal("550000"),
+            valeur_residuelle=Decimal("50000"),
+            duree_mois=60,
+            mode_amortissement="UNITE_OEUVRE",
+            unite_oeuvre_libelle="km",
+            unites_oeuvre_prevues=Decimal("750000"),
+        )
+        premiere = comptabiliser_dotation(
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 6, 30),
+            unites_oeuvre_consommees=Decimal("150000"),
+        )
+        self.assertEqual(premiere.montant, Decimal("100000"))
+        depreciation = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 6, 30), Decimal("300000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Dépréciation unités d'œuvre",
+        )
+        self.assertEqual(depreciation.montant, Decimal("150000"))
+        seconde = comptabiliser_dotation(
+            fiche, datetime.date(2026, 7, 1), datetime.date(2026, 12, 31),
+            unites_oeuvre_consommees=Decimal("250000"),
+        )
+        self.assertEqual(seconde.montant, Decimal("104167"))
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 12, 31), Decimal("300000"),
+            self.compte_2945, self.compte_7914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Reprise unités d'œuvre plafonnée",
+        )
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("150000"))
+        self.assertEqual(reprise.solde_apres, Decimal("0"))
+        troisieme = comptabiliser_dotation(
+            fiche, datetime.date(2027, 1, 1), datetime.date(2027, 12, 31),
+            unites_oeuvre_consommees=Decimal("250000"),
+        )
+        self.assertEqual(troisieme.montant, Decimal("166666"))
+
+    def test_ecran_unites_oeuvre_configure_fige_et_comptabilise(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import DotationAmortissement
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-unites", "unites@example.com", "x",
+        ))
+        fiche = self.fiche()
+        creation = self.client.get(reverse("garage:immobilisation_creer"))
+        self.assertEqual(creation.status_code, 200)
+        self.assertContains(creation, "Unités d'œuvre")
+
+        url = reverse("garage:immobilisation_detail", args=[fiche.pk])
+        configuration = {
+            "date_mise_en_service": "2026-01-01",
+            "valeur_residuelle": "0",
+            "duree_mois": "60",
+            "mode_amortissement": "UNITE_OEUVRE",
+            "unite_oeuvre_libelle": "km",
+            "unites_oeuvre_prevues": "750000",
+            "compte_amortissement": self.compte_amort.pk,
+            "compte_dotation": self.compte_dotation.pk,
+            "journal": self.journal.pk,
+            "vehicule": "",
+            "reference_serie": "",
+            "emplacement": "",
+        }
+        reponse = self.client.post(
+            reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration,
+        )
+        self.assertEqual(reponse.status_code, 302)
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.mode_amortissement, "UNITE_OEUVRE")
+        self.assertEqual(fiche.unites_oeuvre_prevues, Decimal("750000"))
+        detail = self.client.get(url)
+        self.assertContains(detail, 'name="unites_oeuvre_consommees"')
+        self.assertContains(detail, "Aucun prorata temporis")
+        self.client.post(reverse("garage:immobilisation_dotation", args=[fiche.pk]), {
+            "date_debut": "2026-01-01",
+            "date_fin": "2026-06-30",
+            "unites_oeuvre_consommees": "150000",
+        })
+        dotation = DotationAmortissement.objects.get(immobilisation=fiche)
+        self.assertEqual(dotation.unites_oeuvre_consommees, Decimal("150000"))
+        configuration["mode_amortissement"] = "LINEAIRE"
+        configuration["unite_oeuvre_libelle"] = ""
+        configuration["unites_oeuvre_prevues"] = ""
+        self.client.post(reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration)
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.mode_amortissement, "UNITE_OEUVRE")
