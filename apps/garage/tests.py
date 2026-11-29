@@ -214,6 +214,9 @@ class ImmobilisationsTests(TestCase):
         cls.compte_7914 = compte("7914", "Reprises des dépréciations des immobilisations corporelles")
         cls.compte_853 = compte("853", "Dotations aux dépréciations HAO")
         cls.compte_863 = compte("863", "Reprises des dépréciations HAO")
+        cls.compte_851 = compte("851000", "Dotations aux provisions réglementées")
+        cls.compte_152 = compte("152000", "Plus-values de cession à réinvestir")
+        cls.compte_861 = compte("861000", "Reprises de provisions réglementées")
         cls.journal_vente = Journal.objects.filter(type_journal=Journal.TYPE_VENTE).first()
         if cls.journal_vente is None:
             cls.journal_vente = Journal.objects.create(
@@ -1505,3 +1508,224 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(nouvelle.ecriture_acquisition, echange.ecriture_acquisition)
         detail = self.client.get(reverse("garage:immobilisation_detail", args=[nouvelle.pk]))
         self.assertContains(detail, "acquis par échange")
+
+
+    def _sortie_plus_value(self, gain=Decimal("40000")):
+        from .models_magasin import SortieImmobilisation, comptabiliser_dotation, comptabiliser_sortie
+
+        ancienne = self.fiche(
+            designation="Ancien autocar générant une plus-value",
+            date_acquisition=datetime.date(2026, 1, 1),
+            date_mise_en_service=datetime.date(2026, 1, 1),
+            valeur_origine=Decimal("120000"),
+            duree_mois=60,
+        )
+        comptabiliser_dotation(
+            ancienne, datetime.date(2026, 1, 1), datetime.date(2026, 6, 29),
+        )
+        sortie = comptabiliser_sortie(
+            ancienne, SortieImmobilisation.CESSION, datetime.date(2026, 6, 30),
+            self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+            prix_cession=ancienne.valeur_nette_comptable + gain,
+            compte_produit_cession=self.compte_82, compte_contrepartie=self.compte_485,
+            tiers=self.acquereur, journal_vente=self.journal_vente,
+            reference_document="FACT-PV-REINVESTISSEMENT",
+        )
+        self.assertEqual(sortie.resultat_cession, gain)
+        return sortie
+
+    def _constituer_plus_value(self, sortie, montant=Decimal("40000")):
+        from apps.core.models import Exercice
+        from .models_magasin import constituer_engagement_plus_value
+
+        Exercice.objects.get_or_create(
+            code="2027",
+            defaults={"date_debut": datetime.date(2027, 1, 1), "date_fin": datetime.date(2027, 12, 31)},
+        )
+        Exercice.objects.get_or_create(
+            code="2028",
+            defaults={"date_debut": datetime.date(2028, 1, 1), "date_fin": datetime.date(2028, 12, 31)},
+        )
+        return constituer_engagement_plus_value(
+            sortie, datetime.date(2026, 12, 31), datetime.date(2027, 12, 31),
+            montant, self.compte_851, self.compte_152, self.compte_861, self.journal,
+            "Régime de réemploi confirmé par le conseil fiscal — dossier de recette",
+            eligibilite_fiscale_confirmee=True,
+        )
+
+    def _nouvelle_immobilisation_remploi(self, mode="LINEAIRE"):
+        from apps.comptabilite.models import Compte
+        from apps.comptabilite.services import creer_ecriture
+        from .models_magasin import Immobilisation
+
+        compte_481, _ = Compte.objects.get_or_create(
+            numero="481000", defaults={"intitule": "Fournisseurs d'investissements"},
+        )
+        if not compte_481.actif:
+            compte_481.actif = True
+            compte_481.save(update_fields=["actif"])
+        journal_achat = Journal.objects.filter(type_journal=Journal.TYPE_ACHAT).first()
+        if journal_achat is None:
+            journal_achat = Journal.objects.create(
+                code="AC-PV", intitule="Achats immobilisations réemploi", type_journal=Journal.TYPE_ACHAT,
+            )
+        duree = 24 if mode == "SOFTY" else 12
+        nouvelle = self.fiche(
+            designation=f"Autocar de remploi {mode}",
+            date_acquisition=datetime.date(2027, 1, 1),
+            date_mise_en_service=datetime.date(2027, 1, 1),
+            valeur_origine=Decimal("150000"),
+            valeur_residuelle=Decimal("0"),
+            duree_mois=duree,
+            mode_amortissement=mode,
+            unite_oeuvre_libelle="km" if mode == "UNITE_OEUVRE" else "",
+            unites_oeuvre_prevues=Decimal("1000") if mode == "UNITE_OEUVRE" else None,
+        )
+        ecriture = creer_ecriture(
+            journal_achat, datetime.date(2027, 1, 1),
+            f"Acquisition du bien de remploi {nouvelle.designation}",
+            [
+                {"compte": self.compte_immo, "debit": Decimal("150000")},
+                {"compte": compte_481, "credit": Decimal("150000"), "tiers": self.fournisseur},
+            ],
+            reference=f"FACT-PV-{mode}", origine=f"FACT-PV-{mode}",
+        )
+        nouvelle.ecriture_acquisition = ecriture
+        nouvelle.save(update_fields=["ecriture_acquisition"])
+        return nouvelle
+
+    def test_plus_value_reinvestissement_reprise_automatique_pour_les_trois_modes(self):
+        from .models_magasin import (
+            ReprisePlusValueAmortissement, affecter_remploi_plus_value, comptabiliser_dotation,
+        )
+
+        for mode in ("LINEAIRE", "SOFTY", "UNITE_OEUVRE"):
+            sortie = self._sortie_plus_value()
+            engagement = self._constituer_plus_value(sortie)
+            nouvelle = self._nouvelle_immobilisation_remploi(mode)
+            affectation = affecter_remploi_plus_value(
+                engagement, nouvelle, Decimal("40000"), f"FACTURE-REMPLOI-{mode}",
+            )
+            if mode == "SOFTY":
+                periodes = [
+                    (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31), None),
+                    (datetime.date(2028, 1, 1), datetime.date(2028, 12, 31), None),
+                ]
+            elif mode == "UNITE_OEUVRE":
+                periodes = [
+                    (datetime.date(2027, 1, 1), datetime.date(2027, 6, 30), Decimal("500")),
+                    (datetime.date(2027, 7, 1), datetime.date(2027, 12, 31), Decimal("500")),
+                ]
+            else:
+                periodes = [
+                    (datetime.date(2027, 1, 1), datetime.date(2027, 6, 30), None),
+                    (datetime.date(2027, 7, 1), datetime.date(2027, 12, 31), None),
+                ]
+            for debut, fin, unites in periodes:
+                comptabiliser_dotation(
+                    nouvelle, debut, fin, unites_oeuvre_consommees=unites,
+                )
+            reprises = ReprisePlusValueAmortissement.objects.filter(affectation=affectation)
+            self.assertEqual(reprises.count(), 2, mode)
+            self.assertEqual(
+                sum(reprises.values_list("montant", flat=True), Decimal("0")),
+                Decimal("40000"),
+                mode,
+            )
+            for reprise in reprises:
+                self.assertEqual(reprise.ecriture.total_debit, reprise.ecriture.total_credit)
+                self.assertEqual(
+                    LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_152).debit,
+                    reprise.montant,
+                )
+                self.assertEqual(
+                    LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_861).credit,
+                    reprise.montant,
+                )
+            self.assertEqual(affectation.solde, Decimal("0"), mode)
+            self.assertEqual(engagement.solde, Decimal("0"), mode)
+
+    def test_plus_value_non_remployee_est_reprise_apres_le_delai(self):
+        from .models_magasin import ReprisePlusValueNonRemploi, comptabiliser_reprise_non_remploi
+
+        sortie = self._sortie_plus_value()
+        engagement = self._constituer_plus_value(sortie)
+        reprise = comptabiliser_reprise_non_remploi(
+            engagement, datetime.date(2027, 12, 31), "DECISION-REPRISE-PV-001",
+        )
+        self.assertEqual(reprise.montant, Decimal("40000"))
+        self.assertEqual(engagement.solde, Decimal("0"))
+        self.assertEqual(reprise.ecriture.total_debit, reprise.ecriture.total_credit)
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_152).debit,
+            Decimal("40000"),
+        )
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_861).credit,
+            Decimal("40000"),
+        )
+        self.assertEqual(ReprisePlusValueNonRemploi.objects.filter(engagement=engagement).count(), 1)
+        with self.assertRaisesMessage(ValidationError, "déjà reprise"):
+            comptabiliser_reprise_non_remploi(
+                engagement, datetime.date(2027, 12, 31), "DECISION-REPRISE-PV-002",
+            )
+
+    def test_plus_value_reinvestissement_refuse_sans_validation_fiscale(self):
+        from .models_magasin import EngagementPlusValueReinvestissement, constituer_engagement_plus_value
+
+        sortie = self._sortie_plus_value()
+        with self.assertRaisesMessage(ValidationError, "Confirmez l'éligibilité"):
+            constituer_engagement_plus_value(
+                sortie, datetime.date(2026, 12, 31), datetime.date(2027, 12, 31),
+                Decimal("40000"), self.compte_851, self.compte_152, self.compte_861,
+                self.journal, "Référence fiscale non confirmée",
+                eligibilite_fiscale_confirmee=False,
+            )
+        self.assertEqual(EngagementPlusValueReinvestissement.objects.count(), 0)
+
+    def test_ecran_plus_value_permet_constitution_et_affectation_a_un_nouvel_actif(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import AffectationPlusValueReinvestissement, EngagementPlusValueReinvestissement
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-plus-value", "plus-value@example.com", "x",
+        ))
+        sortie = self._sortie_plus_value()
+        detail_url = reverse("garage:immobilisation_detail", args=[sortie.immobilisation_id])
+        self.assertContains(self.client.get(detail_url), "Plus-value de cession à réinvestir")
+        response = self.client.post(
+            reverse("garage:immobilisation_plus_value_constituer", args=[sortie.immobilisation_id]),
+            {
+                "date_constitution": "2026-12-31",
+                "date_limite_remploi": "2027-12-31",
+                "montant_engage": "40000",
+                "compte_851": self.compte_851.pk,
+                "compte_152": self.compte_152.pk,
+                "compte_861": self.compte_861.pk,
+                "journal": self.journal.pk,
+                "reference_fiscale": "Validation fiscale de recette",
+                "eligibilite_fiscale_confirmee": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        engagement = EngagementPlusValueReinvestissement.objects.get(sortie=sortie)
+        nouvelle = self._nouvelle_immobilisation_remploi("LINEAIRE")
+        self.assertContains(self.client.get(detail_url), "Affecter à un nouvel actif acquis dans le délai")
+        response = self.client.post(
+            reverse("garage:immobilisation_plus_value_affecter", args=[sortie.immobilisation_id]),
+            {
+                "immobilisation_nouvelle": nouvelle.pk,
+                "montant_remploye": "40000",
+                "reference_remploi": "FACTURE-REMPLOI-UI",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        affectation = AffectationPlusValueReinvestissement.objects.get(
+            engagement=engagement, immobilisation_nouvelle=nouvelle,
+        )
+        self.assertEqual(affectation.montant_remploye, Decimal("40000"))
+        self.assertContains(
+            self.client.get(reverse("garage:immobilisation_detail", args=[nouvelle.pk])),
+            "incorpore un réemploi de plus-value",
+        )
