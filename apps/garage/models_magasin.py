@@ -566,8 +566,13 @@ def comptabiliser_ajustement_depreciation(
     # l'historique des dépréciations, à la date d'évaluation incluse.
     valeur_comptable_plafond = valeur_comptable
     if fiche.date_mise_en_service and fiche.duree_mois:
+        date_plafond = min(date_evaluation, date_fin_amortissement(fiche) - timedelta(days=1))
+        # Pour une cession différée, la dépréciation/reprise peut être datée
+        # du jour de sortie, mais aucune dotation n'est due ce jour-là.
+        if sortie and not sortie.ecriture_sortie_id:
+            date_plafond = min(date_plafond, sortie.date_sortie - timedelta(days=1))
         amortissements_plan_initial = _cumul_initial_sans_depreciation(
-            fiche, date_evaluation + timedelta(days=1),
+            fiche, date_plafond + timedelta(days=1),
         )
         valeur_comptable_plafond = max(
             fiche.valeur_residuelle,
