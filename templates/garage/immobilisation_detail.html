@@ -15,6 +15,7 @@
 <dt class="col-6">Valeur nette comptable</dt><dd class="col-6 fw-semibold">{{ fiche.valeur_nette_comptable|montant }}</dd>
 <dt class="col-6">Durée</dt><dd class="col-6">{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}</dd>
 <dt class="col-6">Mode d'amortissement</dt><dd class="col-6">{{ fiche.get_mode_amortissement_display }}</dd>
+{% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<dt class="col-6">Unité d'œuvre</dt><dd class="col-6">{{ fiche.unite_oeuvre_libelle }}</dd><dt class="col-6">Unités prévues</dt><dd class="col-6">{{ fiche.unites_oeuvre_prevues }}</dd><dt class="col-6">Unités consommées</dt><dd class="col-6">{{ fiche.unites_oeuvre_cumulees }}</dd><dt class="col-6">Unités restantes</dt><dd class="col-6">{{ fiche.unites_oeuvre_restantes }}</dd>{% endif %}
 <dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{{ fin_exclusive|date:"d/m/Y"|default:"—" }}</dd>
 <dt class="col-6">Véhicule</dt><dd class="col-6">{{ fiche.vehicule|default:"—" }}</dd>
 <dt class="col-6">Emplacement</dt><dd class="col-6">{{ fiche.emplacement|default:"—" }}</dd>
@@ -92,6 +93,7 @@
 {% csrf_token %}
 <div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
 <div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" max="{{ date_limite_sortie|date:'Y-m-d' }}" required></div>
+{% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<div class="mb-2"><label class="form-label small">Unités d'œuvre consommées ({{ fiche.unite_oeuvre_libelle }})</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_consommees" required><div class="form-text">La date ne prorate pas la dotation : seuls les kilomètres, heures ou unités réellement consommés déterminent le montant.</div></div>{% endif %}
 <button class="btn btn-sm btn-outline-primary">Comptabiliser la dotation</button>
 </form>
 </div>
@@ -115,14 +117,16 @@
 <div class="mb-2"><label class="form-label small">Mise en service</label><input class="form-control form-control-sm" type="date" name="date_mise_en_service" value="{{ fiche.date_mise_en_service|date:'Y-m-d' }}"></div>
 <div class="mb-2"><label class="form-label small">Valeur résiduelle (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" name="valeur_residuelle" value="{{ fiche.valeur_residuelle }}"></div>
 <div class="mb-2"><label class="form-label small">Durée (mois)</label><input class="form-control form-control-sm" type="number" min="1" name="duree_mois" value="{{ fiche.duree_mois|default:'' }}"></div>
-<div class="mb-2"><label class="form-label small">Méthode d'amortissement</label><select class="form-select form-select-sm" name="mode_amortissement">{% for code, libelle in modes_amortissement %}<option value="{{ code }}" {% if code == fiche.mode_amortissement %}selected{% endif %}>{{ libelle }}</option>{% endfor %}</select><div class="form-text">Le mode est figé après la première dotation. SOFTY utilise les poids décroissants des années restant à courir.</div></div>
+<div class="mb-2"><label class="form-label small">Méthode d'amortissement</label><select class="form-select form-select-sm" name="mode_amortissement">{% for code, libelle in modes_amortissement %}<option value="{{ code }}" {% if code == fiche.mode_amortissement %}selected{% endif %}>{{ libelle }}</option>{% endfor %}</select><div class="form-text">Le mode est figé après la première dotation. SOFTY utilise les poids décroissants ; les unités d'œuvre suivent la consommation réelle sans prorata.</div></div>
+<div class="mb-2"><label class="form-label small">Libellé de l'unité d'œuvre</label><input class="form-control form-control-sm" name="unite_oeuvre_libelle" maxlength="30" value="{{ fiche.unite_oeuvre_libelle }}"></div>
+<div class="mb-2"><label class="form-label small">Total d'unités d'œuvre prévues</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_prevues" value="{{ fiche.unites_oeuvre_prevues|default:'' }}"></div>
 <div class="mb-2"><label class="form-label small">Compte d'amortissement (28)</label><select class="form-select form-select-sm" name="compte_amortissement"><option value="">—</option>{% for c in comptes_28 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_amortissement_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
 <div class="mb-2"><label class="form-label small">Compte de dotation (68)</label><select class="form-select form-select-sm" name="compte_dotation"><option value="">—</option>{% for c in comptes_68 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_dotation_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
 <div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal"><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}" {% if j.pk == fiche.journal_id %}selected{% endif %}>{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
 <div class="mb-2"><label class="form-label small">Véhicule</label><select class="form-select form-select-sm" name="vehicule"><option value="">—</option>{% for v in vehicules %}<option value="{{ v.pk }}" {% if v.pk == fiche.vehicule_id %}selected{% endif %}>{{ v.immatriculation }}</option>{% endfor %}</select></div>
 <button class="btn btn-sm btn-primary">Enregistrer les paramètres</button>
 </form>
-{% if fiche.mode_amortissement == "SOFTY" %}<p class="form-text mt-2 mb-0">SOFTY : la base amortissable initiale reste constante ; les poids annuels décroissent de n à 1. Les dotations mensuelles sont réparties au prorata des jours de chaque année d'utilisation. Après dépréciation ou reprise, les poids restant à courir sont renormalisés.</p>{% else %}<p class="form-text mt-2 mb-0">Linéaire : répartition au prorata des jours calendaires. Paramètres figés après la première dotation.</p>{% endif %}
+{% if fiche.mode_amortissement == "SOFTY" %}<p class="form-text mt-2 mb-0">SOFTY : base initiale constante et poids annuels décroissants de n à 1 ; après dépréciation ou reprise, les poids restants sont renormalisés.</p>{% elif fiche.mode_amortissement == "UNITE_OEUVRE" %}<p class="form-text mt-2 mb-0">Unités d'œuvre : base amortissable × unités consommées / total prévu. Aucun prorata temporis. Après dépréciation ou reprise, la base restante est répartie sur les unités non encore consommées.</p>{% else %}<p class="form-text mt-2 mb-0">Linéaire : répartition au prorata des jours calendaires. Paramètres figés après la première dotation.</p>{% endif %}
 </div>
 <div class="card card-body mt-3">
 <h2 class="h6">Comptabiliser une dotation</h2>
@@ -131,6 +135,7 @@
 {% csrf_token %}
 <div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
 <div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" required></div>
+{% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<div class="mb-2"><label class="form-label small">Unités d'œuvre consommées ({{ fiche.unite_oeuvre_libelle }})</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_consommees" required><div class="form-text">Aucun prorata temporis : la dotation dépend des unités consommées.</div></div>{% endif %}
 <button class="btn btn-sm btn-primary">Calculer et comptabiliser</button>
 </form>
 {% else %}<p class="text-muted small mb-0">Configurez le bien ou toutes les périodes d'amortissement sont déjà comptabilisées.</p>{% endif %}
@@ -164,9 +169,9 @@
 </div></div>
 <div class="card mt-3">
 <h2 class="h6 card-header">Historique des dotations</h2>
-<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Période</th><th>Écriture</th><th class="num">Montant</th></tr></thead><tbody>
-{% for d in dotations %}<tr><td>Du {{ d.date_debut|date:"d/m/Y" }} au {{ d.date_fin|date:"d/m/Y" }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.montant|montant }}</td></tr>
-{% empty %}<tr><td colspan="3" class="text-center text-muted p-3">Aucune dotation comptabilisée.</td></tr>{% endfor %}
+<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Période</th><th>Écriture</th><th class="num">Unités consommées</th><th class="num">Montant</th></tr></thead><tbody>
+{% for d in dotations %}<tr><td>Du {{ d.date_debut|date:"d/m/Y" }} au {{ d.date_fin|date:"d/m/Y" }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.unites_oeuvre_consommees|default:"—" }}</td><td class="num">{{ d.montant|montant }}</td></tr>
+{% empty %}<tr><td colspan="4" class="text-center text-muted p-3">Aucune dotation comptabilisée.</td></tr>{% endfor %}
 </tbody></table></div></div>
 <div class="card mt-3">
 <h2 class="h6 card-header">Historique des dépréciations</h2>
