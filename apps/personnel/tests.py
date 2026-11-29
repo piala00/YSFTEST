@@ -109,11 +109,15 @@ class PaieTests(TestCase):
         self.assertTrue(vehicules["rapproche"])
 
     def test_salaire_ventile_sur_deux_vehicules_conserve_service_et_employe(self):
-        from apps.transport.models import Depart, Ligne
+        from apps.transport.models import Depart, Gare, Ligne
 
         second = Vehicule.objects.create(immatriculation="LT 2", nombre_places=30)
-        ligne = Ligne.objects.filter(gamme="CLASSIQUE").first()
-        self.assertIsNotNone(ligne, "init_erp doit fournir une ligne Classique de recette")
+        gare_depart = Gare.objects.create(code="PGD", nom="Gare départ paie", ville="Ville A")
+        gare_arrivee = Gare.objects.create(code="PGA", nom="Gare arrivée paie", ville="Ville B")
+        ligne = Ligne.objects.create(
+            code="PAIE-TEST", gare_depart=gare_depart, gare_arrivee=gare_arrivee,
+            prix_billet=Decimal("5000"), gamme="CLASSIQUE",
+        )
         employe = Employe.objects.create(
             matricule="MEC-02", nom="Mécanicien ventilé", service=Employe.GARAGE,
             ventilation=Employe.VOYAGES, salaire_base=60000,
