@@ -196,13 +196,15 @@ jobs:
           timeout --verbose --signal=TERM --kill-after=30s 16m python -u tests_navigateur/sqlserver_test_runner.py 2>&1 | tee "$log_file"
           grep -q '^\[SQL-DB-SUMMARY\]' "$log_file"
           grep -q '^\[SQL-DB-TEST-TOP\]' "$log_file"
-      - name: Profil SQL ciblé — simulation multi-mois (shard 0)
-        if: (failure() || steps.sqlserver_suite.outcome == 'success') && matrix.shard == 0
+      - name: Profil SQL ciblé — simulation multi-mois (shard 1)
+        # SimulationLongueTransactionTests est affectée au shard 1 par shard_for_class().
+        # Garder le profil sur ce shard évite un runner vide qui créerait/détruirait inutilement une base.
+        if: (failure() || steps.sqlserver_suite.outcome == 'success') && matrix.shard == 1
         timeout-minutes: 8
         env:
           SIMULATION_SQL_DIAGNOSTIC: "1"
-          # Base de profil distincte : ne pas recréer immédiatement test_ERP_ESSAI_SHARD_0 après sa suppression.
-          DB_NAME: ERP_ESSAI_SHARD_0_PROFILE
+          # Base de profil distincte : ne pas recréer immédiatement test_ERP_ESSAI_SHARD_1 après sa suppression.
+          DB_NAME: ERP_ESSAI_SHARD_1_PROFILE
         shell: bash
         run: |
           set -euo pipefail
