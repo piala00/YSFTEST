@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% load erp %}
 {% block title %}{{ fiche.numero }} — Immobilisation{% endblock %}
 {% block content %}
-<div class="page-title"><h1>{{ fiche.numero }} — {{ fiche.designation }}</h1><a class="btn btn-sm btn-light" href="{% url 'garage:immobilisations' %}">Retour au fichier</a></div>
+<div class="page-title"><h1>{{ fiche.numero }} — {{ fiche.designation }}</h1><div class="d-flex gap-2"><a class="btn btn-sm btn-light" href="{% url 'garage:immobilisations' %}">Retour au fichier</a>{% if not sortie %}<a class="btn btn-sm btn-outline-primary" href="{% url 'garage:immobilisation_echange' fiche.pk %}">Échanger ce bien</a>{% endif %}</div></div>
 <div class="row g-3">
 <div class="col-lg-6"><div class="card card-body">
 <h2 class="h6">Identification et valeur</h2>
@@ -22,6 +22,7 @@
 <dt class="col-6">Compte immobilisation</dt><dd class="col-6">{{ fiche.compte_immobilisation }}</dd>
 {% if fiche.ecriture_acquisition %}<dt class="col-6">Écriture d'acquisition</dt><dd class="col-6"><a href="{% url 'comptabilite:ecriture_detail' fiche.ecriture_acquisition.pk %}">{{ fiche.ecriture_acquisition.numero }}</a></dd>{% endif %}
 </dl>
+{% if echange_entree %}<div class="alert alert-info small mb-0">Ce bien a été acquis par échange de l’immobilisation <a href="{% url 'garage:immobilisation_detail' echange_entree.ancienne_sortie.immobilisation.pk %}">{{ echange_entree.ancienne_sortie.immobilisation.numero }}</a>. Compensation : <a href="{% url 'comptabilite:ecriture_detail' echange_entree.ecriture_reglement.pk %}">{{ echange_entree.ecriture_reglement.numero }}</a>.</div>{% elif echange_sortie %}<div class="alert alert-info small mb-0">Ce bien a été remis en échange du nouveau bien <a href="{% url 'garage:immobilisation_detail' echange_sortie.immobilisation_nouvelle.pk %}">{{ echange_sortie.immobilisation_nouvelle.numero }}</a>. Compensation : <a href="{% url 'comptabilite:ecriture_detail' echange_sortie.ecriture_reglement.pk %}">{{ echange_sortie.ecriture_reglement.numero }}</a>.</div>{% endif %}
 {% if not sortie or sortie_en_attente %}
 <div class="border-top pt-3 mt-3">
 <h2 class="h6">Évaluer la dépréciation de l'immobilisation</h2>

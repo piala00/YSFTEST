@@ -1288,3 +1288,218 @@ class ImmobilisationsTests(TestCase):
         self.client.post(reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration)
         fiche.refresh_from_db()
         self.assertEqual(fiche.mode_amortissement, "UNITE_OEUVRE")
+
+
+    def _creer_echange(self, **surcharges):
+        from apps.comptabilite.models import Compte
+        from .models_magasin import comptabiliser_echange_immobilisation
+
+        def compte(numero, intitule):
+            objet, _ = Compte.objects.get_or_create(numero=numero, defaults={"intitule": intitule})
+            if not objet.actif:
+                objet.actif = True
+                objet.save(update_fields=["actif"])
+            return objet
+
+        ancienne = surcharges.pop("immobilisation_ancienne", None) or self.fiche()
+        mode = surcharges.get("mode_comptable", "HAO")
+        date_facture = surcharges.get("date_facture", datetime.date(2026, 1, 1))
+        date_sortie = surcharges.get("date_sortie", date_facture)
+        prix_reprise = Decimal(str(surcharges.get("prix_reprise_ht", "100000")))
+        tva_reprise = Decimal(str(surcharges.get("montant_tva_reprise", "0")))
+        valeur_nouvelle = Decimal(str(surcharges.get("valeur_nouvelle", "130000")))
+        tva_achat = Decimal(str(surcharges.get("montant_tva_achat", "0")))
+        soulte = valeur_nouvelle + tva_achat - prix_reprise - tva_reprise
+
+        compte_481 = compte("481000", "Fournisseurs d'investissements")
+        compte_445 = compte("445620", "TVA récupérable sur immobilisations")
+        journal_achat = Journal.objects.filter(type_journal=Journal.TYPE_ACHAT).first()
+        if journal_achat is None:
+            journal_achat = Journal.objects.create(
+                code="AC-IMM", intitule="Achats immobilisations", type_journal=Journal.TYPE_ACHAT,
+            )
+        caisse = Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False,
+        ).first()
+        if soulte and caisse is None:
+            raise AssertionError("Le jeu de données ERP doit fournir un journal de trésorerie.")
+
+        prefixe_valeur, prefixe_produit, prefixe_creance = (
+            ("81", "82", "485") if mode == "HAO" else ("654", "754", "414")
+        )
+        valeurs = {
+            "immobilisation_ancienne": ancienne,
+            "date_facture": date_facture,
+            "date_sortie": date_sortie,
+            "mode_comptable": mode,
+            "prix_reprise_ht": prix_reprise,
+            "montant_tva_reprise": tva_reprise,
+            "compte_valeur_sortie": self.compte_81 if mode == "HAO" else self.compte_654,
+            "compte_produit_cession": self.compte_82 if mode == "HAO" else self.compte_754,
+            "compte_contrepartie": self.compte_485 if mode == "HAO" else self.compte_414,
+            "compte_tva_cession": self.compte_tva_cession if tva_reprise else None,
+            "tiers_acquereur": self.acquereur if mode == "HAO" else self.acquereur_courant,
+            "journal_vente": self.journal_vente,
+            "journal_sortie": self.journal,
+            "reference_reprise": "ACTE-REPRISE-001",
+            "designation_nouvelle": "Autocar de remplacement",
+            "valeur_nouvelle": valeur_nouvelle,
+            "compte_immobilisation_nouvelle": self.compte_immo,
+            "fournisseur": self.fournisseur,
+            "compte_481": compte_481,
+            "journal_achat": journal_achat,
+            "reference_facture_nouvelle": "FACT-NOUVEAU-001",
+            "date_reglement": surcharges.get("date_reglement", date_facture),
+            "journal_reglement": surcharges.get("journal_reglement", caisse if soulte else self.journal),
+            "reference_reglement": "REGLEMENT-ECHANGE-001",
+            "montant_tva_achat": tva_achat,
+            "compte_tva_achat": compte_445 if tva_achat else None,
+            "date_mise_en_service": surcharges.get("date_mise_en_service", date_facture),
+            "valeur_residuelle": Decimal("0"),
+            "duree_mois": 60,
+            "mode_amortissement": "LINEAIRE",
+            "compte_amortissement": self.compte_amort,
+            "compte_dotation": self.compte_dotation,
+            "journal_amortissement": self.journal,
+            "reference_serie": "SERIE-NOUVELLE",
+            "emplacement": "Parc véhicules",
+            "motif": "Renouvellement du parc",
+            "utilisateur": None,
+        }
+        valeurs.update(surcharges)
+        valeurs.setdefault("date_reglement", date_facture)
+        return comptabiliser_echange_immobilisation(**valeurs)
+
+    def test_echange_hao_avec_tva_cree_trois_ecritures_equilibrees_et_liees(self):
+        from .models_magasin import EchangeImmobilisation
+
+        echange = self._creer_echange(
+            prix_reprise_ht=Decimal("100000"), montant_tva_reprise=Decimal("19000"),
+            valeur_nouvelle=Decimal("150000"), montant_tva_achat=Decimal("28500"),
+        )
+        self.assertEqual(echange.soulte_ttc, Decimal("59500"))
+        self.assertEqual(EchangeImmobilisation.objects.count(), 1)
+        self.assertEqual(echange.ancienne_sortie.ecriture_vente.total_debit, Decimal("119000"))
+        self.assertEqual(echange.ancienne_sortie.ecriture_sortie.total_debit, Decimal("120000"))
+        self.assertEqual(echange.ecriture_acquisition.total_debit, Decimal("178500"))
+        self.assertEqual(echange.ecriture_acquisition.total_credit, Decimal("178500"))
+        self.assertEqual(echange.ecriture_reglement.total_debit, Decimal("178500"))
+        self.assertEqual(echange.ecriture_reglement.total_credit, Decimal("178500"))
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=echange.ecriture_acquisition, compte__numero="481000").credit,
+            Decimal("178500"),
+        )
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=echange.ecriture_reglement, compte__numero="485000").credit,
+            Decimal("119000"),
+        )
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=echange.ecriture_reglement, compte__numero__startswith="5").credit,
+            Decimal("59500"),
+        )
+        self.assertEqual(echange.immobilisation_nouvelle.ecriture_acquisition, echange.ecriture_acquisition)
+        self.assertEqual(echange.ancienne_sortie.echange, echange)
+
+    def test_echange_avec_soulte_a_recevoir_debite_la_tresorerie(self):
+        echange = self._creer_echange(prix_reprise_ht=Decimal("100000"), valeur_nouvelle=Decimal("90000"))
+        self.assertEqual(echange.soulte_ttc, Decimal("-10000"))
+        ligne = LigneEcriture.objects.get(
+            ecriture=echange.ecriture_reglement, compte=echange.journal_reglement.compte_tresorerie,
+        )
+        self.assertEqual(ligne.debit, Decimal("10000"))
+        self.assertEqual(ligne.credit, Decimal("0"))
+        self.assertEqual(echange.ecriture_reglement.total_debit, echange.ecriture_reglement.total_credit)
+
+    def test_echange_sans_soulte_compense_481_et_485_sans_tresorerie(self):
+        echange = self._creer_echange(valeur_nouvelle=Decimal("100000"))
+        self.assertEqual(echange.soulte_ttc, Decimal("0"))
+        self.assertEqual(echange.journal_reglement.type_journal, Journal.TYPE_OD)
+        self.assertFalse(LigneEcriture.objects.filter(
+            ecriture=echange.ecriture_reglement, compte__numero__startswith="5",
+        ).exists())
+        self.assertEqual(echange.ecriture_reglement.total_debit, echange.ecriture_reglement.total_credit)
+
+    def test_echange_differe_la_sortie_od_et_conserve_la_date_de_facture(self):
+        from .models_magasin import SortieImmobilisation
+
+        echange = self._creer_echange(
+            date_facture=datetime.date(2026, 1, 1),
+            date_sortie=datetime.date(2026, 3, 31),
+            date_reglement=datetime.date(2026, 1, 15),
+        )
+        sortie = SortieImmobilisation.objects.get(immobilisation=echange.ancienne_sortie.immobilisation)
+        self.assertTrue(sortie.ecriture_vente_id)
+        self.assertFalse(sortie.ecriture_sortie_id)
+        self.assertEqual(sortie.date_facture, datetime.date(2026, 1, 1))
+        self.assertEqual(sortie.date_sortie, datetime.date(2026, 3, 31))
+        self.assertEqual(echange.immobilisation_nouvelle.date_acquisition, datetime.date(2026, 1, 1))
+        self.assertEqual(echange.ecriture_reglement.date, datetime.date(2026, 1, 15))
+
+    def test_echange_annule_integralement_si_le_journal_achat_est_cloture(self):
+        from .models_magasin import EchangeImmobilisation, SortieImmobilisation
+
+        ancienne = self.fiche()
+        journal_achat = Journal.objects.filter(type_journal=Journal.TYPE_ACHAT).first()
+        if journal_achat is None:
+            journal_achat = Journal.objects.create(
+                code="AC-IMM", intitule="Achats immobilisations", type_journal=Journal.TYPE_ACHAT,
+            )
+        journal_achat.cloture_au = datetime.date(2026, 1, 1)
+        journal_achat.save(update_fields=["cloture_au"])
+        nombre_fiches = __import__("apps.garage.models_magasin", fromlist=["Immobilisation"]).Immobilisation.objects.count()
+        nombre_ecritures = LigneEcriture.objects.count()
+        with self.assertRaises(ValidationError):
+            self._creer_echange(immobilisation_ancienne=ancienne)
+        self.assertEqual(
+            __import__("apps.garage.models_magasin", fromlist=["Immobilisation"]).Immobilisation.objects.count(),
+            nombre_fiches,
+        )
+        self.assertEqual(LigneEcriture.objects.count(), nombre_ecritures)
+        self.assertFalse(SortieImmobilisation.objects.filter(immobilisation=ancienne).exists())
+        self.assertEqual(EchangeImmobilisation.objects.count(), 0)
+
+    def test_ecran_echange_comptabilise_et_retrace_les_deux_actifs(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import EchangeImmobilisation, Immobilisation
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-echange", "echange@example.com", "x",
+        ))
+        ancienne = self.fiche()
+        url = reverse("garage:immobilisation_echange", args=[ancienne.pk])
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Échange d'immobilisations")
+        compte_481, _ = __import__("apps.comptabilite.models", fromlist=["Compte"]).Compte.objects.get_or_create(
+            numero="481000", defaults={"intitule": "Fournisseurs d'investissements"},
+        )
+        caisse = Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False,
+        ).first()
+        journal_achat = Journal.objects.filter(type_journal=Journal.TYPE_ACHAT).first()
+        response = self.client.post(url, {
+            "date_facture": "2026-02-01", "date_sortie": "2026-02-01",
+            "mode_comptable": "HAO", "prix_reprise_ht": "100000", "montant_tva_reprise": "0",
+            "compte_valeur_sortie": self.compte_81.pk, "compte_produit_cession": self.compte_82.pk,
+            "compte_contrepartie": self.compte_485.pk, "tiers_acquereur": self.acquereur.pk,
+            "journal_vente": self.journal_vente.pk, "journal_sortie": self.journal.pk,
+            "reference_reprise": "ACTE-REPRISE-UI", "designation_nouvelle": "Autocar UI",
+            "valeur_nouvelle": "130000", "compte_immobilisation_nouvelle": self.compte_immo.pk,
+            "fournisseur": self.fournisseur.pk, "compte_481": compte_481.pk,
+            "journal_achat": journal_achat.pk, "reference_facture_nouvelle": "FACT-UI",
+            "date_reglement": "2026-02-01", "journal_reglement": caisse.pk,
+            "reference_reglement": "REG-UI", "montant_tva_achat": "0",
+            "date_mise_en_service": "2026-02-01", "valeur_residuelle": "0", "duree_mois": "60",
+            "mode_amortissement": "LINEAIRE", "compte_amortissement": self.compte_amort.pk,
+            "compte_dotation": self.compte_dotation.pk, "journal_amortissement": self.journal.pk,
+            "vehicule": "", "reference_serie": "UI-001", "emplacement": "Parc",
+            "motif": "Renouvellement UI",
+        })
+        self.assertEqual(response.status_code, 302)
+        nouvelle = Immobilisation.objects.get(designation="Autocar UI")
+        echange = EchangeImmobilisation.objects.get(immobilisation_nouvelle=nouvelle)
+        self.assertEqual(echange.soulte_ttc, Decimal("30000"))
+        self.assertEqual(nouvelle.ecriture_acquisition, echange.ecriture_acquisition)
+        detail = self.client.get(reverse("garage:immobilisation_detail", args=[nouvelle.pk]))
+        self.assertContains(detail, "acquis par échange")

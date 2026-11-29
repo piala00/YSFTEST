@@ -26,6 +26,7 @@ urlpatterns = [
     path("immobilisations/<int:pk>/dotation/", views_magasin.immobilisation_dotation, name="immobilisation_dotation"),
     path("immobilisations/<int:pk>/depreciation/", views_magasin.immobilisation_depreciation, name="immobilisation_depreciation"),
     path("immobilisations/<int:pk>/sortie/", views_magasin.immobilisation_sortie, name="immobilisation_sortie"),
+    path("immobilisations/<int:pk>/echange/", views_magasin.immobilisation_echange, name="immobilisation_echange"),
     path("immobilisations/<int:pk>/indemnite-assurance/", views_magasin.immobilisation_indemnite_assurance, name="immobilisation_indemnite_assurance"),
     path("immobilisations/<int:pk>/decomptabiliser/", views_magasin.immobilisation_decomptabiliser, name="immobilisation_decomptabiliser"),
 ]

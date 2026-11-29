@@ -18,7 +18,7 @@ from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciatio
                              MouvementMagasin, SortieImmobilisation,
                              comptabiliser_ajustement_depreciation, comptabiliser_decomptabilisation,
                              comptabiliser_dotation, comptabiliser_indemnite_assurance,
-                             comptabiliser_sortie, date_fin_amortissement,
+                             comptabiliser_echange_immobilisation, comptabiliser_sortie, date_fin_amortissement,
                              enregistrer_cession, sortir)
 
 LIGNES_ACHAT = 6
@@ -211,6 +211,8 @@ def immobilisation_detail(request, pk):
             "sortie__ecriture_vente", "sortie__ecriture_sortie", "sortie__journal_vente", "sortie__journal_sortie",
             "sortie__ecriture_indemnite", "sortie__compte_produit_indemnite",
             "sortie__compte_contrepartie_indemnite", "sortie__tiers_assureur", "sortie__journal_indemnite",
+            "sortie__echange__immobilisation_nouvelle", "sortie__echange__ecriture_reglement",
+            "echange_entree__ancienne_sortie__immobilisation", "echange_entree__ecriture_reglement",
         ).prefetch_related("dotations__ecriture", "ajustements_depreciation__ecriture"),
         pk=pk,
     )
@@ -237,6 +239,8 @@ def immobilisation_detail(request, pk):
         prochaine_date = None
     return render(request, "garage/immobilisation_detail.html", {
         "fiche": fiche, "dotations": dotations, "ajustements_depreciation": ajustements,
+        "echange_entree": getattr(fiche, "echange_entree", None),
+        "echange_sortie": getattr(sortie, "echange", None) if sortie else None,
         "date_evaluation_defaut": (dotations[-1].date_fin if dotations else fiche.date_acquisition),
         # La reprise finale peut être datée du jour de sortie ; les dotations
         # restent bornées à la veille par date_limite_sortie.
@@ -491,6 +495,162 @@ def immobilisation_sortie(request, pk):
         _erreur(request, exc)
     return redirect("garage:immobilisation_detail", pk=pk)
 
+
+
+
+@login_required
+def immobilisation_echange(request, pk):
+    """Échange complet d'un actif : cession de l'ancien, acquisition du nouveau et compensation."""
+    fiche = get_object_or_404(Immobilisation.objects.select_related("compte_immobilisation"), pk=pk)
+    if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
+        messages.error(request, "Cette immobilisation a déjà une sortie enregistrée ; elle ne peut plus être échangée.")
+        return redirect("garage:immobilisation_detail", pk=pk)
+
+    if request.method == "POST":
+        try:
+            date_facture = datetime.date.fromisoformat(request.POST.get("date_facture", ""))
+            date_sortie = datetime.date.fromisoformat(request.POST.get("date_sortie", ""))
+            date_reglement = datetime.date.fromisoformat(request.POST.get("date_reglement", ""))
+            mode = request.POST.get("mode_comptable", "").strip()
+            if mode not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
+                raise ValidationError("Choisissez le régime HAO (81/82) ou courant (654/754).")
+
+            prix_reprise = _decimal(request.POST.get("prix_reprise_ht"))
+            tva_reprise = _decimal(request.POST.get("montant_tva_reprise"))
+            valeur_nouvelle = _decimal(request.POST.get("valeur_nouvelle"))
+            tva_achat = _decimal(request.POST.get("montant_tva_achat"))
+            soulte = valeur_nouvelle + tva_achat - prix_reprise - tva_reprise
+            prefixe_valeur, prefixe_produit, prefixe_creance = (
+                ("81", "82", "485") if mode == SortieImmobilisation.HAO else ("654", "754", "414")
+            )
+
+            def compte(prefixe, champ, libelle, requis=True):
+                return _selection(
+                    Compte.objects.filter(actif=True, numero__startswith=prefixe),
+                    request.POST.get(champ), libelle, requis,
+                )
+
+            date_service = request.POST.get("date_mise_en_service", "").strip()
+            duree = request.POST.get("duree_mois", "").strip()
+            unites = request.POST.get("unites_oeuvre_prevues", "").strip()
+            compte_tva_cession = compte("443", "compte_tva_cession", "le compte 443", True) if tva_reprise else None
+            compte_tva_achat = compte("445", "compte_tva_achat", "le compte 445", True) if tva_achat else None
+            journal_reglement_type = Journal.TYPE_TRESORERIE if soulte else Journal.TYPE_OD
+            journaux_reglement = Journal.objects.filter(type_journal=journal_reglement_type)
+            if soulte:
+                journaux_reglement = journaux_reglement.filter(compte_tresorerie__isnull=False)
+
+            resultat = comptabiliser_echange_immobilisation(
+                immobilisation_ancienne=fiche,
+                date_facture=date_facture,
+                date_sortie=date_sortie,
+                mode_comptable=mode,
+                prix_reprise_ht=prix_reprise,
+                montant_tva_reprise=tva_reprise,
+                compte_valeur_sortie=compte(prefixe_valeur, "compte_valeur_sortie", f"le compte {prefixe_valeur}"),
+                compte_produit_cession=compte(prefixe_produit, "compte_produit_cession", f"le compte {prefixe_produit}"),
+                compte_contrepartie=compte(prefixe_creance, "compte_contrepartie", f"le compte {prefixe_creance}"),
+                compte_tva_cession=compte_tva_cession,
+                tiers_acquereur=_selection(
+                    Tiers.objects.filter(actif=True, type_tiers=Tiers.CLIENT),
+                    request.POST.get("tiers_acquereur"), "le client qui reprend l'ancien bien", True,
+                ),
+                journal_vente=_selection(
+                    Journal.objects.filter(type_journal=Journal.TYPE_VENTE),
+                    request.POST.get("journal_vente"), "le journal de ventes", True,
+                ),
+                journal_sortie=_selection(
+                    Journal.objects.filter(type_journal=Journal.TYPE_OD),
+                    request.POST.get("journal_sortie"), "le journal OD de sortie", True,
+                ),
+                reference_reprise=request.POST.get("reference_reprise", ""),
+                designation_nouvelle=request.POST.get("designation_nouvelle", ""),
+                valeur_nouvelle=valeur_nouvelle,
+                compte_immobilisation_nouvelle=compte("2", "compte_immobilisation_nouvelle", "le compte d'immobilisation", True),
+                fournisseur=_selection(
+                    Tiers.objects.filter(actif=True, type_tiers=Tiers.FOURNISSEUR),
+                    request.POST.get("fournisseur"), "le fournisseur du nouveau bien", True,
+                ),
+                compte_481=compte("481", "compte_481", "le compte 481"),
+                journal_achat=_selection(
+                    Journal.objects.filter(type_journal=Journal.TYPE_ACHAT),
+                    request.POST.get("journal_achat"), "le journal d'achats", True,
+                ),
+                reference_facture_nouvelle=request.POST.get("reference_facture_nouvelle", ""),
+                date_reglement=date_reglement,
+                journal_reglement=_selection(
+                    journaux_reglement, request.POST.get("journal_reglement"),
+                    "le journal de règlement ou de compensation", True,
+                ),
+                reference_reglement=request.POST.get("reference_reglement", ""),
+                montant_tva_achat=tva_achat,
+                compte_tva_achat=compte_tva_achat,
+                date_mise_en_service=datetime.date.fromisoformat(date_service) if date_service else None,
+                valeur_residuelle=_decimal(request.POST.get("valeur_residuelle")),
+                duree_mois=int(duree) if duree else None,
+                mode_amortissement=request.POST.get("mode_amortissement", Immobilisation.LINEAIRE),
+                unite_oeuvre_libelle=request.POST.get("unite_oeuvre_libelle", "").strip(),
+                unites_oeuvre_prevues=_decimal(unites) if unites else None,
+                compte_amortissement=compte("28", "compte_amortissement", "le compte 28", False),
+                compte_dotation=compte("68", "compte_dotation", "le compte 68", False),
+                journal_amortissement=_selection(
+                    Journal.objects.filter(type_journal=Journal.TYPE_OD),
+                    request.POST.get("journal_amortissement"), "le journal OD d'amortissement",
+                ),
+                vehicule=_selection(
+                    Vehicule.objects.filter(actif=True), request.POST.get("vehicule"), "le véhicule",
+                ),
+                reference_serie=request.POST.get("reference_serie", ""),
+                emplacement=request.POST.get("emplacement", ""),
+                motif=request.POST.get("motif", ""),
+                utilisateur=request.user,
+            )
+            sortie = resultat.ancienne_sortie
+            if sortie.ecriture_sortie_id:
+                messages.success(
+                    request,
+                    f"Échange comptabilisé : facture de reprise {sortie.ecriture_vente.numero}, "
+                    f"sortie {sortie.ecriture_sortie.numero}, acquisition {resultat.ecriture_acquisition.numero}, "
+                    f"compensation {resultat.ecriture_reglement.numero}.",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Facture de reprise {sortie.ecriture_vente.numero} et acquisition "
+                    f"{resultat.ecriture_acquisition.numero} comptabilisées. La sortie OD de l'ancien bien "
+                    f"reste à effectuer au {sortie.date_sortie:%d/%m/%Y}, après les dotations jusqu'à la veille.",
+                )
+            return redirect("garage:immobilisation_detail", pk=resultat.immobilisation_nouvelle_id)
+        except (ValidationError, ValueError) as exc:
+            _erreur(request, exc)
+
+    return render(request, "garage/immobilisation_echange.html", {
+        "fiche": fiche,
+        "donnees": request.POST,
+        "aujourdhui": datetime.date.today().isoformat(),
+        "modes_amortissement": Immobilisation.MODES_AMORTISSEMENT,
+        "comptes_2": Compte.objects.filter(actif=True, numero__startswith="2").order_by("numero"),
+        "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28").order_by("numero"),
+        "comptes_68": Compte.objects.filter(actif=True, numero__startswith="68").order_by("numero"),
+        "comptes_81": Compte.objects.filter(actif=True, numero__startswith="81").order_by("numero"),
+        "comptes_82": Compte.objects.filter(actif=True, numero__startswith="82").order_by("numero"),
+        "comptes_654": Compte.objects.filter(actif=True, numero__startswith="654").order_by("numero"),
+        "comptes_754": Compte.objects.filter(actif=True, numero__startswith="754").order_by("numero"),
+        "comptes_485": Compte.objects.filter(actif=True, numero__startswith="485").order_by("numero"),
+        "comptes_414": Compte.objects.filter(actif=True, numero__startswith="414").order_by("numero"),
+        "comptes_443": Compte.objects.filter(actif=True, numero__startswith="443").order_by("numero"),
+        "comptes_445": Compte.objects.filter(actif=True, numero__startswith="445").order_by("numero"),
+        "comptes_481": Compte.objects.filter(actif=True, numero__startswith="481").order_by("numero"),
+        "journaux_vente": Journal.objects.filter(type_journal=Journal.TYPE_VENTE),
+        "journaux_achat": Journal.objects.filter(type_journal=Journal.TYPE_ACHAT),
+        "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
+        "journaux_tresorerie": Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False,
+        ),
+        "clients": Tiers.objects.filter(actif=True, type_tiers=Tiers.CLIENT).order_by("nom"),
+        "fournisseurs": Tiers.objects.filter(actif=True, type_tiers=Tiers.FOURNISSEUR).order_by("nom"),
+        "vehicules": Vehicule.objects.filter(actif=True).order_by("immatriculation"),
+    })
 
 
 @login_required
