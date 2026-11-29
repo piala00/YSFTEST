@@ -912,6 +912,7 @@ REPORTING = Module(
                 E("finances.bilan", "Bilan", "reporting:bilan"),
                 E("finances.resultat", "Compte de résultat", "reporting:compte_resultat"),
                 E("finances.sig", "Soldes intermédiaires de gestion", "reporting:compte_resultat", vue="sig"),
+                E("finances.scenarios", "Scénarios financiers multi-mois", "reporting:scenarios_financiers", icone="bi-graph-up-arrow", preuve="AJOUT-ERP"),
             ]),
         ]),
         menu_fenetre("reporting"),

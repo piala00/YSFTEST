@@ -1,0 +1,109 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Scénarios financiers multi-mois{% endblock %}
+{% block content %}
+<div class="page-title"><h1>Scénarios financiers multi-mois</h1></div>
+<div class="alert alert-info small">
+  Simulation de gestion au niveau de la société. La base est la moyenne mensuelle des écritures générales validées
+  de classes 6 et 7 sur la période choisie. Les hypothèses sont composées chaque mois et restent modifiables à la
+  création d'un nouveau scénario. Aucun montant projeté ne crée d'écriture, ne modifie un budget validé ni ne constitue
+  un taux fiscal.
+</div>
+<div class="row g-3">
+  <div class="col-xl-4">
+    <div class="card mb-3"><div class="card-body">
+      <h2 class="h5">Créer un scénario</h2>
+      <form method="post">{% csrf_token %}
+        {% if form.non_field_errors %}<div class="alert alert-danger small">{{ form.non_field_errors }}</div>{% endif %}
+        {% for field in form %}
+          <div class="mb-2">
+            <label class="form-label small" for="{{ field.id_for_label }}">{{ field.label }}</label>
+            {{ field }}
+            {% if field.help_text %}<div class="form-text">{{ field.help_text }}</div>{% endif %}
+            {% for error in field.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+          </div>
+        {% endfor %}
+        <button class="btn btn-primary btn-sm" type="submit">Enregistrer le scénario</button>
+      </form>
+    </div></div>
+    <div class="card mb-3"><div class="card-body">
+      <h2 class="h5">Scénarios enregistrés</h2>
+      <div class="list-group list-group-flush">
+        {% for s in scenarios %}
+          <a class="list-group-item list-group-item-action {% if scenario.pk == s.pk %}active{% endif %}" href="?scenario={{ s.pk }}">
+            <span class="d-block">{{ s.nom }}</span>
+            <small>{{ s.projection_debut|date:"m/Y" }} · {{ s.nombre_mois }} mois · {{ s.cree_le|date:"d/m/Y H:i" }}</small>
+          </a>
+        {% empty %}
+          <p class="text-muted small mb-0">Aucun scénario enregistré.</p>
+        {% endfor %}
+      </div>
+    </div></div>
+  </div>
+  <div class="col-xl-8">
+    {% if scenario %}
+      <div class="card mb-3"><div class="card-body">
+        <h2 class="h5">{{ scenario.nom }}</h2>
+        <p class="small text-muted mb-2">
+          Réel de référence : {{ scenario.reference_debut|date:"d/m/Y" }} au {{ scenario.reference_fin|date:"d/m/Y" }}.
+          Projection : {{ scenario.projection_debut|date:"d/m/Y" }} au {{ resultat.projection_fin|date:"d/m/Y" }}.
+          Réel comparé jusqu'aux mois clos au {{ resultat.date_reference|date:"d/m/Y" }}.
+        </p>
+        <div class="row g-2">
+          <div class="col-md-6"><div class="border rounded p-2"><small class="text-muted">Base produits / mois</small><div class="fw-semibold">{{ scenario.base_produits_mensuels|montant }} FCFA</div></div></div>
+          <div class="col-md-6"><div class="border rounded p-2"><small class="text-muted">Base charges / mois</small><div class="fw-semibold">{{ scenario.base_charges_mensuels|montant }} FCFA</div></div></div>
+          <div class="col-md-6"><div class="border rounded p-2"><small class="text-muted">Croissance produits / mois</small><div class="fw-semibold">{{ scenario.croissance_produits_pct }} %</div></div></div>
+          <div class="col-md-6"><div class="border rounded p-2"><small class="text-muted">Croissance charges / mois</small><div class="fw-semibold">{{ scenario.croissance_charges_pct }} %</div></div></div>
+        </div>
+      </div></div>
+      <div class="card mb-3" style="overflow-x:auto">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <strong>Scénario / réel mois par mois</strong>
+          <span class="small"><a href="?scenario={{ scenario.pk }}&amp;export=csv">CSV</a> · <a href="?scenario={{ scenario.pk }}&amp;export=xlsx">Excel</a></span>
+        </div>
+        <table class="table table-sm table-hover mb-0 small">
+          <thead><tr>
+            <th>Mois</th><th class="num">Produits projetés</th><th class="num">Charges projetées</th><th class="num">Résultat projeté</th>
+            <th class="num">Résultat réel</th><th class="num">Écart réel − scénario</th><th class="num">Cumul projeté</th><th class="num">Cumul réel</th>
+          </tr></thead>
+          <tbody>
+            {% for l in resultat.lignes %}
+              <tr>
+                <td class="text-nowrap">{{ l.mois|date:"M Y" }}</td>
+                <td class="num">{{ l.produits_scenario|montant }}</td>
+                <td class="num">{{ l.charges_scenario|montant }}</td>
+                <td class="num fw-semibold">{{ l.resultat_scenario|montant }}</td>
+                <td class="num">{% if l.reel_disponible %}{{ l.resultat_reel|montant }}{% else %}<span class="text-muted">À venir</span>{% endif %}</td>
+                <td class="num">{% if l.reel_disponible %}{{ l.ecart_reel_scenario|montant }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td class="num">{{ l.cumul_scenario|montant }}</td>
+                <td class="num">{% if l.reel_disponible %}{{ l.cumul_reel|montant }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="8" class="text-muted text-center p-3">Aucune période à projeter.</td></tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr class="total"><td>Total projeté</td><td class="num">{{ resultat.totaux.produits_scenario|montant }}</td>
+              <td class="num">{{ resultat.totaux.charges_scenario|montant }}</td><td class="num">{{ resultat.totaux.resultat_scenario|montant }}</td><td colspan="4"></td></tr>
+            <tr><td>Réel ({{ resultat.totaux.mois_reels }} mois clos)</td><td class="num">{{ resultat.totaux.produits_reel|montant }}</td>
+              <td class="num">{{ resultat.totaux.charges_reelles|montant }}</td><td class="num">{{ resultat.totaux.resultat_reel|montant }}</td>
+              <td colspan="4" class="text-muted">Écart réel / scénario sur les seuls mois clos : {{ resultat.totaux.ecart_reel_scenario|montant }}</td></tr>
+          </tfoot>
+        </table>
+      </div>
+      <div class="card mb-3" style="overflow-x:auto"><div class="card-body">
+        <h3 class="h6">Sensibilité — pas de {{ scenario.pas_sensibilite_pct }} points</h3>
+        <p class="small text-muted">Prudent : croissance produits réduite et croissance charges augmentée. Favorable : hypothèses inverses. Les montants restent indicatifs.</p>
+        <table class="table table-sm mb-0 small">
+          <thead><tr><th>Variante</th><th class="num">Croissance produits</th><th class="num">Croissance charges</th><th class="num">Produits</th><th class="num">Charges</th><th class="num">Résultat cumulé</th></tr></thead>
+          <tbody>{% for v in resultat.sensibilite %}
+            <tr><td>{{ v.nom }}</td><td class="num">{{ v.croissance_produits_pct }} %</td><td class="num">{{ v.croissance_charges_pct }} %</td>
+              <td class="num">{{ v.produits|montant }}</td><td class="num">{{ v.charges|montant }}</td><td class="num fw-semibold">{{ v.resultat|montant }}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+      </div></div>
+    {% else %}
+      <div class="card"><div class="card-body text-muted">Crée un premier scénario pour afficher les projections mensuelles, la comparaison au réel et les variantes de sensibilité.</div></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

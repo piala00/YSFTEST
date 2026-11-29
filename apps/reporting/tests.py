@@ -1,4 +1,7 @@
+import datetime
+
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 from django.urls import reverse
@@ -21,7 +24,7 @@ class PagesEtApiTests(TestCase):
     def test_toutes_les_pages_repondent(self):
         doc = Document.objects.filter(type_document=Document.FACTURE).first()
         urls = [
-            reverse("reporting:dashboard"), reverse("reporting:ventes"), reverse("reporting:balance_agee"),
+            reverse("reporting:dashboard"), reverse("reporting:scenarios_financiers"), reverse("reporting:ventes"), reverse("reporting:balance_agee"),
             reverse("reporting:balance_agee") + "?type=FOURNISSEUR",
             reverse("commercial:clients"), reverse("commercial:fournisseurs"), reverse("commercial:articles"),
             reverse("commercial:stock"), reverse("commercial:familles"), reverse("commercial:reglements"),
@@ -263,6 +266,77 @@ class PagesEtApiTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["statut"], "VALIDE")
         self.assertEqual(APIClient().get("/api/tiers/").status_code, 401)
+
+
+class ScenariosFinanciersTests(TestCase):
+    """Projection multi-mois issue du grand-livre validé, sans génération d'écritures."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command("init_erp", "--demo", verbosity=0)
+        cls.user = get_user_model().objects.create_superuser("scenario", "", "pwd")
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def test_projection_scenario_reel_sensibilite_et_export(self):
+        from decimal import Decimal
+
+        from apps.comptabilite.models import Ecriture
+        from apps.core.models import Exercice
+        from apps.reporting import analyses
+        from apps.reporting.scenarios import calculer_scenario, creer_scenario
+
+        exercice = Exercice.objects.order_by("-date_debut").first()
+        self.assertIsNotNone(exercice)
+        reference_debut, reference_fin = exercice.date_debut, exercice.date_fin
+        projection_debut = (reference_fin.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+        avant = Ecriture.objects.count()
+
+        scenario = creer_scenario(
+            nom="Recette test — croissance modérée",
+            reference_debut=reference_debut,
+            reference_fin=reference_fin,
+            projection_debut=projection_debut,
+            nombre_mois=3,
+            croissance_produits_pct=Decimal("10"),
+            croissance_charges_pct=Decimal("5"),
+            pas_sensibilite_pct=Decimal("5"),
+            notes="Hypothèses de test, sans valeur fiscale.",
+            cree_par=self.user.get_username(),
+        )
+        self.assertEqual(Ecriture.objects.count(), avant)  # créer un scénario ne poste aucune pièce
+        self.assertGreater(scenario.base_produits_mensuels + scenario.base_charges_mensuels, 0)
+
+        date_reference = analyses.fin_de_mois(projection_debut)
+        resultat = calculer_scenario(scenario, date_reference=date_reference)
+        self.assertEqual(len(resultat["lignes"]), 3)
+        self.assertTrue(resultat["lignes"][0]["reel_disponible"])
+        reel = analyses.evolution_societe(projection_debut, resultat["projection_fin"])["lignes"][0]
+        self.assertEqual(resultat["lignes"][0]["resultat_reel"], reel["resultat"])
+        self.assertEqual(resultat["sensibilite"][1]["resultat"], resultat["totaux"]["resultat_scenario"])
+        self.assertEqual(resultat["totaux"]["mois_reels"], 1)
+        self.assertEqual(Ecriture.objects.count(), avant)
+
+        page = self.client.get(reverse("reporting:scenarios_financiers") + f"?scenario={scenario.pk}")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, scenario.nom)
+        export = self.client.get(reverse("reporting:scenarios_financiers") + f"?scenario={scenario.pk}&export=csv")
+        self.assertEqual(export.status_code, 200)
+        self.assertIn("text/csv", export["Content-Type"])
+
+    def test_formulaire_refuse_une_baisse_superieure_a_cent_pour_cent(self):
+        from decimal import Decimal
+
+        from apps.comptabilite.models import ScenarioFinancier
+
+        scenario = ScenarioFinancier(
+            nom="Invalide", reference_debut=datetime.date(2026, 1, 1),
+            reference_fin=datetime.date(2026, 1, 31), projection_debut=datetime.date(2026, 2, 1),
+            croissance_produits_pct=Decimal("-100"),
+        )
+        with self.assertRaises(ValidationError):
+            scenario.full_clean()
 
 
 class MenusDuTransportTests(TestCase):

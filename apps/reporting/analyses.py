@@ -145,6 +145,7 @@ def catalogue():
     ]
     reporting = [
         ("Évolution de la société", "reporting:evolution", (), {}, "Produits, charges, résultat, trésorerie, créances et dettes, mois par mois"),
+        ("Scénarios financiers multi-mois", "reporting:scenarios_financiers", (), {}, "Hypothèses composées, scénario / réel et sensibilité, sans écriture comptable"),
         ("Comparaison de deux périodes", "reporting:comparaison", (), {}, "Sur n'importe quel axe : écart et variation"),
         ("Tableau mensuel par axe", "reporting:matrice", (), {}, "Chaque élément mois par mois"),
         ("Classements", "reporting:classement", (), {}, "Meilleurs et moins bons éléments"),

@@ -4,7 +4,7 @@ from apps.comptabilite import views as compta_views
 from apps.core import views as core_views
 from apps.transport import views as transport_views
 
-from . import views, views_analyses
+from . import views, views_analyses, views_scenarios
 
 app_name = "reporting"
 
@@ -19,6 +19,7 @@ urlpatterns = [
     path("comparaison/", views_analyses.comparaison, name="comparaison"),
     path("mensuel/", views_analyses.matrice, name="matrice"),
     path("classement/", views_analyses.classement, name="classement"),
+    path("scenarios-financiers/", views_scenarios.scenarios_financiers, name="scenarios_financiers"),
     path("ventes/", views.ventes, name="ventes"),
     path("balance-agee/", views.balance_agee, name="balance_agee"),
     path("rapport-commercial/", views.rapport_commercial, name="rapport_commercial"),

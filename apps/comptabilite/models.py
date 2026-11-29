@@ -2,6 +2,7 @@ import uuid
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import Sum
 
@@ -444,3 +445,94 @@ class PrevisionTresorerie(models.Model):
             a, m = self.date.year + (self.date.month - 1 + rang) // 12, (self.date.month - 1 + rang) % 12 + 1
             d = self.date.replace(year=a, month=m, day=min(self.date.day, calendar.monthrange(a, m)[1]))
         return dates
+
+
+class ScenarioFinancier(models.Model):
+    """Projection de gestion enregistrée, calculée depuis le réel validé, sans aucune écriture comptable."""
+
+    nom = models.CharField("Nom du scénario", max_length=100)
+    reference_debut = models.DateField("Réel de référence — du")
+    reference_fin = models.DateField("Réel de référence — au")
+    projection_debut = models.DateField(
+        "Premier mois projeté",
+        help_text="Premier jour d'un mois, après la période de référence.",
+    )
+    nombre_mois = models.PositiveSmallIntegerField(
+        "Horizon (mois)", default=12,
+        validators=[MinValueValidator(1), MaxValueValidator(36)],
+    )
+    croissance_produits_pct = models.DecimalField(
+        "Croissance mensuelle des produits (%)", max_digits=7, decimal_places=3, default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("-99.999")), MaxValueValidator(Decimal("999.999"))],
+        help_text="Hypothèse composée chaque mois, non fiscale.",
+    )
+    croissance_charges_pct = models.DecimalField(
+        "Croissance mensuelle des charges (%)", max_digits=7, decimal_places=3, default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("-99.999")), MaxValueValidator(Decimal("999.999"))],
+        help_text="Hypothèse composée chaque mois, non fiscale.",
+    )
+    pas_sensibilite_pct = models.DecimalField(
+        "Pas de sensibilité (points de %)", max_digits=6, decimal_places=3, default=Decimal("5"),
+        validators=[MinValueValidator(Decimal("0.001")), MaxValueValidator(Decimal("100"))],
+        help_text="Écart appliqué aux croissances pour les variantes prudente et favorable.",
+    )
+    base_produits_mensuels = models.DecimalField(
+        "Base mensuelle moyenne des produits", max_digits=18, decimal_places=2, default=ZERO, editable=False,
+    )
+    base_charges_mensuelles = models.DecimalField(
+        "Base mensuelle moyenne des charges", max_digits=18, decimal_places=2, default=ZERO, editable=False,
+    )
+    notes = models.TextField(blank=True)
+    cree_par = models.CharField(max_length=150, blank=True)
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-cree_le", "nom"]
+        verbose_name = "Scénario financier"
+        verbose_name_plural = "Scénarios financiers"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(nombre_mois__gte=1, nombre_mois__lte=36), name="scn_mois_1_36"),
+            models.CheckConstraint(condition=models.Q(croissance_produits_pct__gt=Decimal("-100")), name="scn_prod_gt_m100"),
+            models.CheckConstraint(condition=models.Q(croissance_charges_pct__gt=Decimal("-100")), name="scn_chg_gt_m100"),
+            models.CheckConstraint(
+                condition=models.Q(pas_sensibilite_pct__gt=ZERO, pas_sensibilite_pct__lte=Decimal("100")),
+                name="scn_sens_0_100",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reference_debut__lte=models.F("reference_fin")),
+                name="scn_ref_dates",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(projection_debut__gt=models.F("reference_fin")),
+                name="scn_proj_apres_ref",
+            ),
+            models.CheckConstraint(condition=models.Q(base_produits_mensuels__gte=ZERO), name="scn_base_prod_pos"),
+            models.CheckConstraint(condition=models.Q(base_charges_mensuelles__gte=ZERO), name="scn_base_chg_pos"),
+        ]
+
+    def __str__(self):
+        return self.nom
+
+    def clean(self):
+        erreurs = {}
+        if self.reference_debut and self.reference_fin and self.reference_debut > self.reference_fin:
+            erreurs["reference_fin"] = "La fin de référence doit être postérieure ou égale au début."
+        if self.projection_debut:
+            if self.projection_debut.day != 1:
+                erreurs["projection_debut"] = "La projection doit commencer le premier jour d'un mois."
+            if self.reference_fin and self.projection_debut <= self.reference_fin:
+                erreurs["projection_debut"] = "La projection doit commencer après la période de référence."
+        if self.nombre_mois is not None and not 1 <= self.nombre_mois <= 36:
+            erreurs["nombre_mois"] = "L'horizon doit être compris entre 1 et 36 mois."
+        if self.croissance_produits_pct is not None and self.croissance_produits_pct <= Decimal("-100"):
+            erreurs["croissance_produits_pct"] = "La baisse mensuelle des produits doit rester supérieure à -100 %."
+        if self.croissance_charges_pct is not None and self.croissance_charges_pct <= Decimal("-100"):
+            erreurs["croissance_charges_pct"] = "La baisse mensuelle des charges doit rester supérieure à -100 %."
+        if self.pas_sensibilite_pct is not None and not ZERO < self.pas_sensibilite_pct <= Decimal("100"):
+            erreurs["pas_sensibilite_pct"] = "Le pas de sensibilité doit être supérieur à 0 et au plus égal à 100 points."
+        if self.base_produits_mensuels is not None and self.base_produits_mensuels < ZERO:
+            erreurs["base_produits_mensuels"] = "La base des produits ne peut pas être négative."
+        if self.base_charges_mensuels is not None and self.base_charges_mensuels < ZERO:
+            erreurs["base_charges_mensuels"] = "La base des charges ne peut pas être négative."
+        if erreurs:
+            raise ValidationError(erreurs)
