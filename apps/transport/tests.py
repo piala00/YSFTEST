@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
 
 from apps.commercial.models import Tiers
 from apps.comptabilite.models import Compte, Journal, LigneEcriture
@@ -1341,6 +1341,17 @@ class SimulationPlusieursMoisTests(TestCase):
         self.assertEqual([m["debut"] for m in commande.bilan()["mensuel"]], [datetime.date(2026, 12, 1), datetime.date(2027, 1, 1)])
         self.assertTrue(DepenseVehicule.objects.filter(nature=DepenseVehicule.ASSURANCE).exists())
 
+
+    def test_dates_incorrectes_refusees(self):
+        from django.core.management.base import CommandError
+
+        for options in ({"mois": "2026-13"}, {"mois": "2026-05", "jusqu_au": "2026-04-30"}, {"mois": "2026-01", "jusqu_au": "demain"}):
+            with self.subTest(**options), self.assertRaises(CommandError):
+                call_command("simulation", forcer=True, stdout=io.StringIO(), **options)
+
+
+class SimulationLongueTransactionTests(TransactionTestCase):
+    """Simulation 61 jours : pas de transaction TestCase englobante ni de savepoint par opération."""
     def test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour(self):
         from .management.commands.simulation import Command
 
@@ -1353,12 +1364,6 @@ class SimulationPlusieursMoisTests(TestCase):
                           (datetime.date(2026, 3, 1), datetime.date(2026, 3, 2))])
         self.assertFalse(Depart.objects.filter(date__gt=datetime.date(2026, 3, 2)).exists())
 
-    def test_dates_incorrectes_refusees(self):
-        from django.core.management.base import CommandError
-
-        for options in ({"mois": "2026-13"}, {"mois": "2026-05", "jusqu_au": "2026-04-30"}, {"mois": "2026-01", "jusqu_au": "demain"}):
-            with self.subTest(**options), self.assertRaises(CommandError):
-                call_command("simulation", forcer=True, stdout=io.StringIO(), **options)
 
 
 class DeuxModulesComptablesTests(TestCase):
