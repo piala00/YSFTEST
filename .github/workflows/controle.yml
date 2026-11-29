@@ -201,6 +201,8 @@ jobs:
         timeout-minutes: 8
         env:
           SIMULATION_SQL_DIAGNOSTIC: "1"
+          # Base de profil distincte : ne pas recréer immédiatement test_ERP_ESSAI_SHARD_0 après sa suppression.
+          DB_NAME: ERP_ESSAI_SHARD_0_PROFILE
         shell: bash
         run: |
           set -euo pipefail

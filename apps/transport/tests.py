@@ -386,6 +386,25 @@ class ComptesVehiculesTests(TestCase):
         balance = next(l for l in etats.balance_vehicules(jour, jour) if l["vehicule"] == car)
         self.assertEqual((balance["km_voyages"], balance["cout_km"]), (250, Decimal("32.00")))
 
+        mesure_flotte = {
+            "depenses": Decimal("8000"), "km_voyages": 250,
+            "departs_clotures": 1, "departs_sans_compteur": 0,
+        }
+        self.assertEqual(etats.cout_km_flotte([mesure_flotte]), Decimal("32.00"))
+        self.assertEqual(
+            etats.cout_km_flotte([mesure_flotte, {
+                "depenses": Decimal("0"), "km_voyages": 0,
+                "departs_clotures": 0, "departs_sans_compteur": 0,
+            }]),
+            Decimal("32.00"),
+        )
+        self.assertIsNone(
+            etats.cout_km_flotte([mesure_flotte, {
+                "depenses": Decimal("12000"), "km_voyages": 0,
+                "departs_clotures": 0, "departs_sans_compteur": 0,
+            }])
+        )
+
         Depart.objects.create(
             ligne=ligne, date=jour, heure=datetime.time(21, 0), vehicule=car, chauffeur=chauffeur,
             statut=Depart.CLOTURE,

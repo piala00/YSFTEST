@@ -607,9 +607,7 @@ def balance_vehicules(request):
     )}
     for cle in ("km_voyages", "departs_clotures", "departs_avec_compteur", "departs_sans_compteur"):
         totaux[cle] = sum((l[cle] for l in lignes), 0)
-    totaux["cout_km"] = etats.cout_par_kilometre(
-        totaux["depenses"], totaux["km_voyages"], totaux["departs_clotures"], totaux["departs_sans_compteur"],
-    )
+    totaux["cout_km"] = etats.cout_km_flotte(lignes)
     return render(request, "transport/balance_vehicules.html", {"du": debut, "au": fin, "lignes": lignes, "totaux": totaux})
 
 

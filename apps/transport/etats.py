@@ -174,6 +174,22 @@ def cout_par_kilometre(depenses, km_voyages, departs_clotures, departs_sans_comp
     ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def cout_km_flotte(lignes):
+    """Ratio global fiable : aucune charge d'un véhicule sans kilométrage mesuré n'est diluée."""
+    lignes = tuple(lignes)
+    if any(
+        ligne["depenses"] and ligne["departs_clotures"] <= 0
+        for ligne in lignes
+    ):
+        return None
+    return cout_par_kilometre(
+        sum((ligne["depenses"] for ligne in lignes), ZERO),
+        sum((ligne["km_voyages"] for ligne in lignes), 0),
+        sum((ligne["departs_clotures"] for ligne in lignes), 0),
+        sum((ligne["departs_sans_compteur"] for ligne in lignes), 0),
+    )
+
+
 def balance_vehicules(debut, fin):
     """Par véhicule, sur toutes les écritures (au siège : toutes les agences) : recettes (classe 7), dépenses
     (classe 6), résultat, et détail des recettes voyageurs / colis et des principales dépenses."""
