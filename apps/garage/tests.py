@@ -775,3 +775,67 @@ class ImmobilisationsTests(TestCase):
             LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_7914).credit,
             Decimal("5000"),
         )
+
+
+    def test_dotation_future_reduite_apres_depreciation(self):
+        from .models_magasin import comptabiliser_ajustement_depreciation, comptabiliser_dotation
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31),
+        )
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        ajustement = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("30000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Dépréciation avant dotations futures",
+        )
+        self.assertEqual(ajustement.solde_apres, Decimal("30000"))
+
+        fevrier = comptabiliser_dotation(
+            fiche, datetime.date(2026, 2, 1), datetime.date(2026, 2, 28),
+        )
+        # VNC après dépréciation : 79 808 FCFA à répartir sur 334 jours restants.
+        self.assertEqual(fevrier.montant, Decimal("6690"))
+        reste = comptabiliser_dotation(
+            fiche, datetime.date(2026, 3, 1), datetime.date(2026, 12, 31),
+        )
+        self.assertEqual(fevrier.montant + reste.montant, Decimal("79808"))
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.valeur_nette_comptable, Decimal("0"))
+
+    def test_reprise_partielle_augmente_la_base_des_dotations_futures(self):
+        from .models_magasin import comptabiliser_ajustement_depreciation, comptabiliser_dotation
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(
+            fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31),
+        )
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        dotation = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("30000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Dépréciation avant reprise partielle",
+        )
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("10000"),
+            self.compte_2945, self.compte_7914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Reprise partielle de dépréciation",
+        )
+        self.assertEqual(dotation.solde_apres, Decimal("30000"))
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("20000"))
+        self.assertEqual(reprise.solde_apres, Decimal("10000"))
+
+        fevrier = comptabiliser_dotation(
+            fiche, datetime.date(2026, 2, 1), datetime.date(2026, 2, 28),
+        )
+        # Après reprise partielle, 99 808 FCFA restent à amortir sur 334 jours.
+        self.assertEqual(fevrier.montant, Decimal("8367"))
+        self.assertGreater(fevrier.montant, Decimal("6690"))
+        reste = comptabiliser_dotation(
+            fiche, datetime.date(2026, 3, 1), datetime.date(2026, 12, 31),
+        )
+        self.assertEqual(fevrier.montant + reste.montant, Decimal("99808"))
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.valeur_nette_comptable, Decimal("0"))
