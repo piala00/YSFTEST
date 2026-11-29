@@ -220,5 +220,6 @@ class LigneReparation(models.Model):
         return (Decimal(self.quantite) * Decimal(self.prix_unitaire)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
 
 
-from .models_magasin import (AchatMagasin, ArticleMagasin, DotationAmortissement, Immobilisation,
-                             LigneAchatMagasin, MouvementMagasin, SortieImmobilisation)  # noqa: E402,F401
+from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciationImmobilisation,
+                             DotationAmortissement, Immobilisation, LigneAchatMagasin,
+                             MouvementMagasin, SortieImmobilisation)  # noqa: E402,F401

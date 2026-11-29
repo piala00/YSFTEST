@@ -379,8 +379,13 @@ class Immobilisation(models.Model):
         return sum((d.montant for d in self.dotations.all()), ZERO)
 
     @property
+    def depreciations_cumulees(self):
+        derniere = self.ajustements_depreciation.order_by("-date_evaluation", "-pk").first()
+        return derniere.solde_apres if derniere else ZERO
+
+    @property
     def valeur_nette_comptable(self):
-        return max(ZERO, self.valeur_origine - self.amortissements_cumules)
+        return max(ZERO, self.valeur_origine - self.amortissements_cumules - self.depreciations_cumulees)
 
 
 class DotationAmortissement(models.Model):
@@ -411,6 +416,201 @@ class DotationAmortissement(models.Model):
             raise ValidationError({"date_fin": "La fin de période précède son début."})
         if self.montant <= ZERO:
             raise ValidationError({"montant": "Une dotation comptabilisée doit être positive."})
+
+
+
+
+class AjustementDepreciationImmobilisation(models.Model):
+    """Historique des dotations et reprises de dépréciation d'un actif immobilisé."""
+
+    DOTATION, REPRISE = "DOTATION", "REPRISE"
+    MOUVEMENTS = [(DOTATION, "Dotation"), (REPRISE, "Reprise")]
+    EXPLOITATION, HAO = "EXPLOITATION", "HAO"
+    MODES = [
+        (EXPLOITATION, "Exploitation — 6914 / 7914"),
+        (HAO, "Hors activités ordinaires — 853 / 863"),
+    ]
+
+    immobilisation = models.ForeignKey(Immobilisation, on_delete=models.PROTECT, related_name="ajustements_depreciation")
+    date_evaluation = models.DateField()
+    valeur_actuelle = models.DecimalField(max_digits=14, decimal_places=0)
+    valeur_comptable_avant = models.DecimalField(max_digits=14, decimal_places=0)
+    solde_avant = models.DecimalField(max_digits=14, decimal_places=0)
+    solde_apres = models.DecimalField(max_digits=14, decimal_places=0)
+    montant = models.DecimalField(max_digits=14, decimal_places=0)
+    mouvement = models.CharField(max_length=10, choices=MOUVEMENTS)
+    mode_comptable = models.CharField(max_length=12, choices=MODES)
+    motif = models.CharField(max_length=200)
+    compte_depreciation = models.ForeignKey("comptabilite.Compte", on_delete=models.PROTECT, related_name="+")
+    compte_resultat = models.ForeignKey("comptabilite.Compte", on_delete=models.PROTECT, related_name="+")
+    journal = models.ForeignKey(
+        "comptabilite.Journal", on_delete=models.PROTECT, related_name="+",
+        limit_choices_to={"type_journal": "OD"},
+    )
+    ecriture = models.OneToOneField("comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+")
+    cree_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date_evaluation", "pk"]
+        verbose_name = "Ajustement de dépréciation"
+        verbose_name_plural = "Ajustements de dépréciation"
+        indexes = [models.Index(fields=["immobilisation", "date_evaluation"], name="garage_dep_immob_date_idx")]
+
+    def __str__(self):
+        return f"{self.immobilisation.numero} — {self.get_mouvement_display()} du {self.date_evaluation:%d/%m/%Y}"
+
+    def clean(self):
+        erreurs = {}
+        if self.immobilisation_id and self.date_evaluation < self.immobilisation.date_acquisition:
+            erreurs["date_evaluation"] = "L'évaluation ne peut précéder l'acquisition."
+        if self.valeur_actuelle < ZERO or self.valeur_comptable_avant < ZERO:
+            erreurs["valeur_actuelle"] = "Les valeurs d'évaluation ne peuvent pas être négatives."
+        if self.solde_avant < ZERO or self.solde_apres < ZERO or self.montant <= ZERO:
+            erreurs["montant"] = "Le mouvement et les soldes de dépréciation doivent être positifs."
+        if self.solde_apres > self.valeur_comptable_avant:
+            erreurs["solde_apres"] = "La dépréciation ne peut dépasser la valeur comptable avant dépréciation."
+        if self.mouvement == self.DOTATION and self.solde_apres != self.solde_avant + self.montant:
+            erreurs["solde_apres"] = "Le solde après dotation doit intégrer le montant comptabilisé."
+        elif self.mouvement == self.REPRISE and self.solde_apres != self.solde_avant - self.montant:
+            erreurs["montant"] = "La reprise ne peut dépasser le solde de dépréciation existant."
+        if self.mouvement not in (self.DOTATION, self.REPRISE):
+            erreurs["mouvement"] = "Choisissez une dotation ou une reprise."
+        if self.mode_comptable not in (self.EXPLOITATION, self.HAO):
+            erreurs["mode_comptable"] = "Choisissez le régime exploitation ou HAO."
+        if self.compte_depreciation_id and (
+            not self.compte_depreciation.actif or not self.compte_depreciation.numero.startswith("29")
+        ):
+            erreurs["compte_depreciation"] = "Le compte de dépréciation doit être actif et commencer par 29."
+        prefixes = {
+            (self.EXPLOITATION, self.DOTATION): "6914",
+            (self.EXPLOITATION, self.REPRISE): "7914",
+            (self.HAO, self.DOTATION): "853",
+            (self.HAO, self.REPRISE): "863",
+        }
+        prefixe = prefixes.get((self.mode_comptable, self.mouvement))
+        if self.compte_resultat_id and (
+            not self.compte_resultat.actif or not prefixe or not self.compte_resultat.numero.startswith(prefixe)
+        ):
+            erreurs["compte_resultat"] = f"Le compte de résultat doit être actif et commencer par {prefixe or 'un préfixe autorisé'}."
+        if self.journal_id and self.journal.type_journal != "OD":
+            erreurs["journal"] = "Les ajustements de dépréciation doivent passer dans un journal OD."
+        if not self.motif.strip():
+            erreurs["motif"] = "Indiquez le motif ou la référence du dossier d'évaluation."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
+@transaction.atomic
+def comptabiliser_ajustement_depreciation(
+    immobilisation, date_evaluation, valeur_actuelle, compte_depreciation,
+    compte_resultat, journal, mode_comptable=None, motif="", utilisateur=None,
+):
+    """Ajuste le compte 29 à la différence entre valeur comptable et valeur actuelle."""
+    from apps.comptabilite.models import Journal
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(immobilisation, "pk", immobilisation)
+    fiche = Immobilisation.objects.select_for_update().select_related("vehicule").get(pk=pk)
+    if date_evaluation < fiche.date_acquisition:
+        raise ValidationError("La date d'évaluation ne peut précéder l'acquisition.")
+    if date_evaluation > timezone.localdate():
+        raise ValidationError("La date d'évaluation ne peut pas être future.")
+    sortie = SortieImmobilisation.objects.filter(immobilisation=fiche).first()
+    if sortie and (sortie.ecriture_sortie_id or date_evaluation >= sortie.date_sortie):
+        raise ValidationError("Une immobilisation sortie ou arrivée à sa date de sortie ne peut plus être dépréciée.")
+    if fiche.date_mise_en_service and date_evaluation < fiche.date_mise_en_service:
+        raise ValidationError("L'évaluation ne peut précéder la mise en service.")
+
+    valeur_actuelle = _arrondir_fcfa(Decimal(str(valeur_actuelle)))
+    if valeur_actuelle < ZERO:
+        raise ValidationError("La valeur actuelle ne peut pas être négative.")
+    if fiche.dotations.filter(date_fin__gt=date_evaluation).exists():
+        raise ValidationError("Une dotation postérieure à l'évaluation existe déjà ; reprenez la chronologie comptable.")
+
+    dotations = fiche.dotations.filter(date_fin__lte=date_evaluation)
+    amortissements = sum((d.montant for d in dotations), ZERO)
+    if fiche.date_mise_en_service and fiche.duree_mois:
+        fin_exclusive = date_fin_amortissement(fiche)
+        date_attendue = min(date_evaluation, fin_exclusive - timedelta(days=1))
+        derniere_dotation = dotations.order_by("-date_fin", "-pk").first()
+        if date_attendue >= fiche.date_mise_en_service and (
+            not derniere_dotation or derniere_dotation.date_fin != date_attendue
+        ):
+            raise ValidationError(
+                f"Comptabilisez les dotations jusqu'au {date_attendue:%d/%m/%Y} avant l'évaluation."
+            )
+
+    valeur_comptable = fiche.valeur_origine - amortissements
+    if valeur_comptable < ZERO:
+        raise ValidationError("Les amortissements dépassent la valeur d'origine.")
+
+    derniere = fiche.ajustements_depreciation.order_by("-date_evaluation", "-pk").first()
+    if derniere and date_evaluation < derniere.date_evaluation:
+        raise ValidationError("Une évaluation ne peut être antérieure au dernier ajustement comptabilisé.")
+    solde_avant = derniere.solde_apres if derniere else ZERO
+    if solde_avant > ZERO and derniere:
+        if derniere.mode_comptable != mode_comptable:
+            raise ValidationError("Conservez le même régime comptable pour reprendre une dépréciation encore existante.")
+        if derniere.compte_depreciation_id != getattr(compte_depreciation, "pk", None):
+            raise ValidationError("Conservez le même compte 29 tant que son solde de dépréciation n'est pas nul.")
+
+    solde_cible = max(ZERO, valeur_comptable - valeur_actuelle)
+    ecart = solde_cible - solde_avant
+    if ecart == ZERO:
+        raise ValidationError("La valeur actuelle ne modifie pas le solde de dépréciation : aucune écriture à passer.")
+
+    mouvement = AjustementDepreciationImmobilisation.DOTATION if ecart > ZERO else AjustementDepreciationImmobilisation.REPRISE
+    montant = abs(ecart)
+    if mode_comptable not in (
+        AjustementDepreciationImmobilisation.EXPLOITATION,
+        AjustementDepreciationImmobilisation.HAO,
+    ):
+        raise ValidationError("Choisissez le régime exploitation ou HAO.")
+    prefixe_resultat = (
+        ("6914" if mouvement == AjustementDepreciationImmobilisation.DOTATION else "7914")
+        if mode_comptable == AjustementDepreciationImmobilisation.EXPLOITATION
+        else ("853" if mouvement == AjustementDepreciationImmobilisation.DOTATION else "863")
+    )
+    if not compte_depreciation or not compte_depreciation.actif or not compte_depreciation.numero.startswith("29"):
+        raise ValidationError("Choisissez un compte 29 actif pour la dépréciation.")
+    if not compte_resultat or not compte_resultat.actif or not compte_resultat.numero.startswith(prefixe_resultat):
+        raise ValidationError(f"Choisissez un compte actif commençant par {prefixe_resultat}.")
+    if journal is None or journal.type_journal != Journal.TYPE_OD:
+        raise ValidationError("Choisissez un journal OD.")
+    motif = (motif or "").strip()
+    if not motif:
+        raise ValidationError("Indiquez le motif ou la référence du dossier d'évaluation.")
+
+    axe = {"vehicule": fiche.vehicule, "section": fiche.vehicule.section} if fiche.vehicule_id else {}
+    if mouvement == AjustementDepreciationImmobilisation.DOTATION:
+        lignes = [
+            {"compte": compte_resultat, "debit": montant, "libelle": f"Dépréciation {fiche.numero} {motif}"[:200], **axe},
+            {"compte": compte_depreciation, "credit": montant},
+        ]
+    else:
+        lignes = [
+            {"compte": compte_depreciation, "debit": montant},
+            {"compte": compte_resultat, "credit": montant, "libelle": f"Reprise dépréciation {fiche.numero} {motif}"[:200], **axe},
+        ]
+    rang = fiche.ajustements_depreciation.count() + 1
+    ecriture = creer_ecriture(
+        journal, date_evaluation,
+        f"{'Dotation' if mouvement == AjustementDepreciationImmobilisation.DOTATION else 'Reprise'} dépréciation {fiche.numero}",
+        lignes, reference=f"{fiche.numero}-{date_evaluation:%Y%m%d}-DP{rang}",
+        origine=f"DP:{fiche.uid.hex}:{date_evaluation:%y%m%d}:{rang}",
+    )
+    ajustement = AjustementDepreciationImmobilisation(
+        immobilisation=fiche, date_evaluation=date_evaluation,
+        valeur_actuelle=valeur_actuelle, valeur_comptable_avant=valeur_comptable,
+        solde_avant=solde_avant, solde_apres=solde_cible, montant=montant,
+        mouvement=mouvement, mode_comptable=mode_comptable, motif=motif,
+        compte_depreciation=compte_depreciation, compte_resultat=compte_resultat,
+        journal=journal, ecriture=ecriture, cree_par=utilisateur,
+    )
+    ajustement.full_clean()
+    ajustement.save()
+    return ajustement
 
 
 def ajouter_mois(jour, nombre):
@@ -766,6 +966,8 @@ def comptabiliser_decomptabilisation(sortie, utilisateur=None):
         raise ValidationError("La sortie du patrimoine ne peut précéder la facture.")
     if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
         raise ValidationError("La sortie ne peut précéder la mise en service.")
+    if fiche.depreciations_cumulees > ZERO:
+        raise ValidationError("Reprenez les dépréciations du compte 29 avant de sortir le bien du patrimoine.")
 
     if fiche.date_mise_en_service and fiche.duree_mois and date_sortie > fiche.date_mise_en_service:
         fin_exclusive = date_fin_amortissement(fiche)
@@ -842,6 +1044,8 @@ def comptabiliser_sortie(
         raise ValidationError("Le régime comptable HAO ou courant doit être choisi explicitement.")
     if fiche.date_mise_en_service and date_sortie < fiche.date_mise_en_service:
         raise ValidationError("La sortie ne peut précéder la mise en service.")
+    if fiche.depreciations_cumulees > ZERO:
+        raise ValidationError("Reprenez les dépréciations du compte 29 avant de sortir le bien du patrimoine.")
 
     # L'amortissement doit être arrêté à la veille de la sortie (ou à la fin
     # de la durée prévue si le bien est déjà totalement amorti).

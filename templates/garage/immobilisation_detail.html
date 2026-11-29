@@ -11,6 +11,7 @@
 <dt class="col-6">Valeur d'origine</dt><dd class="col-6">{{ fiche.valeur_origine|montant }}</dd>
 <dt class="col-6">Valeur résiduelle</dt><dd class="col-6">{{ fiche.valeur_residuelle|montant }}</dd>
 <dt class="col-6">Amortissements cumulés</dt><dd class="col-6">{{ fiche.amortissements_cumules|montant }}</dd>
+<dt class="col-6">Dépréciations cumulées</dt><dd class="col-6">{{ fiche.depreciations_cumulees|montant }}</dd>
 <dt class="col-6">Valeur nette comptable</dt><dd class="col-6 fw-semibold">{{ fiche.valeur_nette_comptable|montant }}</dd>
 <dt class="col-6">Durée</dt><dd class="col-6">{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}</dd>
 <dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{{ fin_exclusive|date:"d/m/Y"|default:"—" }}</dd>
@@ -18,7 +19,25 @@
 <dt class="col-6">Emplacement</dt><dd class="col-6">{{ fiche.emplacement|default:"—" }}</dd>
 <dt class="col-6">Compte immobilisation</dt><dd class="col-6">{{ fiche.compte_immobilisation }}</dd>
 {% if fiche.ecriture_acquisition %}<dt class="col-6">Écriture d'acquisition</dt><dd class="col-6"><a href="{% url 'comptabilite:ecriture_detail' fiche.ecriture_acquisition.pk %}">{{ fiche.ecriture_acquisition.numero }}</a></dd>{% endif %}
-</dl></div></div>
+</dl>
+{% if not sortie or sortie_en_attente %}
+<div class="border-top pt-3 mt-3">
+<h2 class="h6">Évaluer la dépréciation de l'immobilisation</h2>
+<form method="post" action="{% url 'garage:immobilisation_depreciation' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Date d'évaluation</label><input class="form-control form-control-sm" type="date" name="date_evaluation" value="{{ date_evaluation_defaut|date:'Y-m-d' }}" {% if date_limite_depreciation %}max="{{ date_limite_depreciation|date:'Y-m-d' }}"{% endif %} required><div class="form-text">Les amortissements doivent être comptabilisés jusqu'à cette date.</div></div>
+<div class="mb-2"><label class="form-label small">Valeur actuelle estimée (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="valeur_actuelle" required></div>
+<div class="mb-2"><label class="form-label small">Nature de l'événement</label><select class="form-select form-select-sm" name="mode_comptable" required><option value="EXPLOITATION">Exploitation — 6914 / 7914</option><option value="HAO">Événement HAO — 853 / 863</option></select></div>
+<div class="mb-2"><label class="form-label small">Compte de dépréciation (29)</label><select class="form-select form-select-sm" name="compte_depreciation" required><option value="">—</option>{% for c in comptes_29 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Compte de résultat</label><select class="form-select form-select-sm" name="compte_resultat" required><option value="">— Choisir selon dotation ou reprise —</option><optgroup label="Dotation exploitation — 6914">{% for c in comptes_6914 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Dotation HAO — 853">{% for c in comptes_853 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Reprise exploitation — 7914">{% for c in comptes_7914 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Reprise HAO — 863">{% for c in comptes_863 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Motif / référence du dossier d'évaluation</label><input class="form-control form-control-sm" name="motif" maxlength="200" required></div>
+<button class="btn btn-sm btn-outline-primary">Calculer et comptabiliser l'ajustement</button>
+</form>
+<p class="form-text mt-2 mb-0">Le logiciel compare la valeur actuelle à la valeur comptable après amortissements. Une hausse débite 6914 (ou 853 HAO) et crédite 29 ; une baisse débite 29 et crédite 7914 (ou 863 HAO). La valeur nette ne peut pas devenir négative. Une dépréciation encore présente doit être reprise avant la sortie du patrimoine.</p>
+</div>
+{% endif %}
+</div></div>
 <div class="col-lg-6">
 {% if sortie %}
 {% if sortie.ecriture_sortie %}
@@ -123,5 +142,11 @@
 <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Période</th><th>Écriture</th><th class="num">Montant</th></tr></thead><tbody>
 {% for d in dotations %}<tr><td>Du {{ d.date_debut|date:"d/m/Y" }} au {{ d.date_fin|date:"d/m/Y" }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.montant|montant }}</td></tr>
 {% empty %}<tr><td colspan="3" class="text-center text-muted p-3">Aucune dotation comptabilisée.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="card mt-3">
+<h2 class="h6 card-header">Historique des dépréciations</h2>
+<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Date</th><th>Mouvement</th><th>Comptes</th><th>Écriture</th><th class="num">Montant</th><th class="num">Solde 29</th></tr></thead><tbody>
+{% for d in ajustements_depreciation %}<tr><td>{{ d.date_evaluation|date:"d/m/Y" }}</td><td>{{ d.get_mouvement_display }} · {{ d.get_mode_comptable_display }}</td><td>{{ d.compte_depreciation.numero }} / {{ d.compte_resultat.numero }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.montant|montant }}</td><td class="num">{{ d.solde_apres|montant }}</td></tr>
+{% empty %}<tr><td colspan="6" class="text-center text-muted p-3">Aucun ajustement de dépréciation.</td></tr>{% endfor %}
 </tbody></table></div></div>
 {% endblock %}

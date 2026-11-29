@@ -2,6 +2,8 @@
 import datetime
 from decimal import Decimal, InvalidOperation
 
+from django.db.models import Q
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -11,10 +13,11 @@ from apps.commercial.models import Tiers
 from apps.comptabilite.models import Compte, Journal
 from apps.transport.models import Vehicule
 
-from .models_magasin import (AchatMagasin, ArticleMagasin, DotationAmortissement, Immobilisation,
-                             LigneAchatMagasin, MouvementMagasin, SortieImmobilisation,
-                             comptabiliser_decomptabilisation, comptabiliser_dotation,
-                             comptabiliser_sortie, date_fin_amortissement,
+from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciationImmobilisation,
+                             DotationAmortissement, Immobilisation, LigneAchatMagasin,
+                             MouvementMagasin, SortieImmobilisation,
+                             comptabiliser_ajustement_depreciation, comptabiliser_decomptabilisation,
+                             comptabiliser_dotation, comptabiliser_sortie, date_fin_amortissement,
                              enregistrer_cession, sortir)
 
 LIGNES_ACHAT = 6
@@ -180,6 +183,11 @@ def immobilisation_creer(request):
         "comptes_2": Compte.objects.filter(actif=True, numero__startswith="2"),
         "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28"),
         "comptes_68": Compte.objects.filter(actif=True, numero__startswith="68"),
+        "comptes_29": Compte.objects.filter(actif=True, numero__startswith="29"),
+        "comptes_6914": Compte.objects.filter(actif=True, numero__startswith="6914"),
+        "comptes_853": Compte.objects.filter(actif=True, numero__startswith="853"),
+        "comptes_7914": Compte.objects.filter(actif=True, numero__startswith="7914"),
+        "comptes_863": Compte.objects.filter(actif=True, numero__startswith="863"),
         "journaux_od": Journal.objects.filter(type_journal=Journal.TYPE_OD),
         "vehicules": Vehicule.objects.filter(actif=True),
         "aujourdhui": datetime.date.today(),
@@ -193,10 +201,11 @@ def immobilisation_detail(request, pk):
             "compte_immobilisation", "compte_amortissement", "compte_dotation",
             "journal", "vehicule", "ligne_achat", "ecriture_acquisition",
             "sortie__ecriture_vente", "sortie__ecriture_sortie", "sortie__journal_vente", "sortie__journal_sortie",
-        ).prefetch_related("dotations__ecriture"),
+        ).prefetch_related("dotations__ecriture", "ajustements_depreciation__ecriture"),
         pk=pk,
     )
     dotations = list(fiche.dotations.all())
+    ajustements = list(fiche.ajustements_depreciation.select_related("ecriture", "compte_depreciation", "compte_resultat"))
     sortie = getattr(fiche, "sortie", None)
     derniere = dotations[-1] if dotations else None
     prochaine_date = derniere.date_fin + datetime.timedelta(days=1) if derniere else fiche.date_mise_en_service
@@ -213,7 +222,10 @@ def immobilisation_detail(request, pk):
     if fin_exclusive and prochaine_date and prochaine_date >= fin_exclusive:
         prochaine_date = None
     return render(request, "garage/immobilisation_detail.html", {
-        "fiche": fiche, "dotations": dotations, "prochaine_date": prochaine_date,
+        "fiche": fiche, "dotations": dotations, "ajustements_depreciation": ajustements,
+        "date_evaluation_defaut": (dotations[-1].date_fin if dotations else fiche.date_acquisition),
+        "date_limite_depreciation": date_limite_sortie,
+        "prochaine_date": prochaine_date,
         "fin_exclusive": fin_exclusive, "sortie": sortie,
         "sortie_en_attente": sortie_en_attente, "date_limite_sortie": date_limite_sortie,
         "comptes_28": Compte.objects.filter(actif=True, numero__startswith="28"),
@@ -291,6 +303,46 @@ def immobilisation_dotation(request, pk):
         _erreur(request, exc)
     return redirect("garage:immobilisation_detail", pk=pk)
 
+
+
+@login_required
+def immobilisation_depreciation(request, pk):
+    """Évalue l'actif et comptabilise la dotation ou la reprise calculée du compte 29."""
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    fiche = get_object_or_404(Immobilisation, pk=pk)
+    try:
+        date_evaluation = datetime.date.fromisoformat(request.POST.get("date_evaluation", ""))
+        valeur_actuelle = _decimal(request.POST.get("valeur_actuelle"))
+        mode = request.POST.get("mode_comptable", "").strip()
+        compte_depreciation = _selection(
+            Compte.objects.filter(actif=True, numero__startswith="29"),
+            request.POST.get("compte_depreciation"), "le compte 29", True,
+        )
+        comptes_resultat = Compte.objects.filter(actif=True).filter(
+            Q(numero__startswith="6914") | Q(numero__startswith="7914")
+            | Q(numero__startswith="853") | Q(numero__startswith="863")
+        )
+        compte_resultat = _selection(
+            comptes_resultat, request.POST.get("compte_resultat"), "le compte de résultat", True,
+        )
+        journal = _selection(
+            Journal.objects.filter(type_journal=Journal.TYPE_OD),
+            request.POST.get("journal"), "le journal OD", True,
+        )
+        resultat = comptabiliser_ajustement_depreciation(
+            fiche, date_evaluation, valeur_actuelle, compte_depreciation,
+            compte_resultat, journal, mode_comptable=mode,
+            motif=request.POST.get("motif", ""), utilisateur=request.user,
+        )
+        messages.success(
+            request,
+            f"{resultat.get_mouvement_display()} de dépréciation {resultat.montant:,.0f} FCFA "
+            f"comptabilisée : pièce {resultat.ecriture.numero}.".replace(",", " "),
+        )
+    except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
 
 
 @login_required

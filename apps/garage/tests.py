@@ -209,6 +209,11 @@ class ImmobilisationsTests(TestCase):
         cls.compte_82 = compte("822000", "Produits des cessions corporelles")
         cls.compte_654 = compte("654000", "Valeurs comptables des cessions courantes")
         cls.compte_754 = compte("754000", "Produits des cessions courantes")
+        cls.compte_2945 = compte("2945", "Dépréciations du matériel de transport")
+        cls.compte_6914 = compte("6914", "Dotations aux dépréciations des immobilisations corporelles")
+        cls.compte_7914 = compte("7914", "Reprises des dépréciations des immobilisations corporelles")
+        cls.compte_853 = compte("853", "Dotations aux dépréciations HAO")
+        cls.compte_863 = compte("863", "Reprises des dépréciations HAO")
         cls.journal_vente = Journal.objects.filter(type_journal=Journal.TYPE_VENTE).first()
         if cls.journal_vente is None:
             cls.journal_vente = Journal.objects.create(
@@ -610,3 +615,118 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertContains(detail, "Cession facturée — sortie en attente")
         self.assertContains(detail, "Comptabiliser la sortie OD")
+
+
+    def test_depreciation_exploitation_et_reprise_sur_la_meme_date(self):
+        from .models_magasin import comptabiliser_ajustement_depreciation, comptabiliser_dotation
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        dotation = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("30000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Expertise fictive — perte de valeur",
+        )
+        self.assertEqual(dotation.mouvement, "DOTATION")
+        self.assertEqual(dotation.montant, Decimal("30000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=dotation.ecriture, compte=self.compte_6914).debit, Decimal("30000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=dotation.ecriture, compte=self.compte_2945).credit, Decimal("30000"))
+        self.assertEqual(dotation.ecriture.total_debit, dotation.ecriture.total_credit)
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("10000"),
+            self.compte_2945, self.compte_7914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Révision de l'expertise",
+        )
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("20000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_7914).credit, Decimal("20000"))
+        self.assertEqual(reprise.solde_apres, Decimal("10000"))
+        self.assertEqual(fiche.depreciations_cumulees, Decimal("10000"))
+        self.assertEqual(fiche.valeur_nette_comptable, valeur_comptable - Decimal("10000"))
+
+    def test_depreciation_hao_utilise_853_et_reprise_863(self):
+        from .models_magasin import comptabiliser_ajustement_depreciation, comptabiliser_dotation
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        dotation = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("5000"),
+            self.compte_2945, self.compte_853, self.journal,
+            mode_comptable="HAO", motif="Sinistre exceptionnel fictif",
+        )
+        self.assertEqual(dotation.mouvement, "DOTATION")
+        self.assertEqual(LigneEcriture.objects.get(ecriture=dotation.ecriture, compte=self.compte_853).debit, Decimal("5000"))
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable,
+            self.compte_2945, self.compte_863, self.journal,
+            mode_comptable="HAO", motif="Disparition de la cause exceptionnelle",
+        )
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("5000"))
+        self.assertEqual(LigneEcriture.objects.get(ecriture=reprise.ecriture, compte=self.compte_863).credit, Decimal("5000"))
+        self.assertEqual(fiche.depreciations_cumulees, Decimal("0"))
+
+    def test_depreciation_refuse_si_les_dotations_ne_vont_pas_jusqua_evaluation(self):
+        from .models_magasin import comptabiliser_ajustement_depreciation
+
+        fiche = self.fiche()
+        with self.assertRaisesMessage(ValidationError, "Comptabilisez les dotations jusqu'au 31/01/2026"):
+            comptabiliser_ajustement_depreciation(
+                fiche, datetime.date(2026, 1, 31), Decimal("80000"),
+                self.compte_2945, self.compte_6914, self.journal,
+                mode_comptable="EXPLOITATION", motif="Évaluation sans dotation préalable",
+            )
+        self.assertFalse(fiche.ajustements_depreciation.exists())
+
+    def test_sortie_refusee_tant_qu_une_depreciation_reste_au_compte_29(self):
+        from .models_magasin import (
+            SortieImmobilisation, comptabiliser_ajustement_depreciation,
+            comptabiliser_dotation, comptabiliser_sortie,
+        )
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2026, 1, 31), valeur_comptable - Decimal("5000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Perte de valeur avant cession",
+        )
+        with self.assertRaisesMessage(ValidationError, "Reprenez les dépréciations du compte 29"):
+            comptabiliser_sortie(
+                fiche, SortieImmobilisation.CESSION, datetime.date(2026, 2, 1),
+                self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+                prix_cession=Decimal("100000"), compte_produit_cession=self.compte_82,
+                compte_contrepartie=self.compte_485, tiers=self.acquereur,
+                journal_vente=self.journal_vente, reference_document="FACT-CES-DEPRECIEE",
+            )
+        self.assertFalse(SortieImmobilisation.objects.filter(immobilisation=fiche).exists())
+
+    def test_ecran_depreciation_affiche_et_comptabilise_un_ajustement(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import AjustementDepreciationImmobilisation, comptabiliser_dotation
+
+        fiche = self.fiche()
+        janvier = comptabiliser_dotation(fiche, datetime.date(2026, 1, 1), datetime.date(2026, 1, 31))
+        valeur_comptable = fiche.valeur_origine - janvier.montant
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-depreciation", "depreciation@example.com", "x",
+        ))
+        detail = self.client.get(reverse("garage:immobilisation_detail", args=[fiche.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Évaluer la dépréciation de l'immobilisation")
+        reponse = self.client.post(reverse("garage:immobilisation_depreciation", args=[fiche.pk]), {
+            "date_evaluation": "2026-01-31",
+            "valeur_actuelle": str(valeur_comptable - Decimal("7000")),
+            "mode_comptable": "EXPLOITATION",
+            "compte_depreciation": self.compte_2945.pk,
+            "compte_resultat": self.compte_6914.pk,
+            "journal": self.journal.pk,
+            "motif": "Expertise de recette",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        self.assertEqual(AjustementDepreciationImmobilisation.objects.filter(immobilisation=fiche).count(), 1)
+
