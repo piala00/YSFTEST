@@ -816,8 +816,12 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
 class SortieImmobilisation(models.Model):
     """Sortie auditée d'un bien : vente (HAO/courante) ou mise au rebut."""
 
-    CESSION, REBUT = "CESSION", "REBUT"
-    TYPES = [(CESSION, "Cession / vente"), (REBUT, "Mise au rebut / destruction")]
+    CESSION, REBUT, REBUT_ASSURE = "CESSION", "REBUT", "REBUT_ASSURE"
+    TYPES = [
+        (CESSION, "Cession / vente"),
+        (REBUT, "Mise au rebut / destruction sans indemnité"),
+        (REBUT_ASSURE, "Destruction assurée — indemnité distincte"),
+    ]
     HAO, COURANTE = "HAO", "COURANTE"
     MODES = [
         (HAO, "Opération HAO — comptes 81/82"),
@@ -827,7 +831,7 @@ class SortieImmobilisation(models.Model):
     immobilisation = models.OneToOneField(
         Immobilisation, on_delete=models.PROTECT, related_name="sortie",
     )
-    type_sortie = models.CharField(max_length=10, choices=TYPES)
+    type_sortie = models.CharField(max_length=12, choices=TYPES)
     mode_comptable = models.CharField(max_length=10, choices=MODES)
     date_facture = models.DateField(null=True, blank=True)
     date_sortie = models.DateField()
@@ -864,6 +868,25 @@ class SortieImmobilisation(models.Model):
     ecriture_sortie = models.OneToOneField(
         "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
     )
+    # Une indemnité de destruction peut être reconnue après la sortie du bien.
+    date_indemnisation = models.DateField(null=True, blank=True)
+    reference_indemnisation = models.CharField(max_length=50, blank=True, default="")
+    montant_indemnite = models.DecimalField(max_digits=14, decimal_places=0, default=ZERO)
+    compte_produit_indemnite = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    compte_contrepartie_indemnite = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    tiers_assureur = models.ForeignKey(
+        "commercial.Tiers", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    journal_indemnite = models.ForeignKey(
+        "comptabilite.Journal", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    ecriture_indemnite = models.OneToOneField(
+        "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
     cree_par = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
     )
@@ -888,6 +911,13 @@ class SortieImmobilisation(models.Model):
         if self.journal_sortie_id and self.journal_sortie.type_journal != "OD":
             erreurs["journal_sortie"] = "La sortie du patrimoine doit être passée dans un journal OD."
         if self.type_sortie == self.CESSION:
+            if any((
+                self.date_indemnisation, (self.reference_indemnisation or "").strip(),
+                self.montant_indemnite, self.compte_produit_indemnite_id,
+                self.compte_contrepartie_indemnite_id, self.tiers_assureur_id,
+                self.journal_indemnite_id, self.ecriture_indemnite_id,
+            )):
+                erreurs["type_sortie"] = "Une cession ne peut porter une indemnité de destruction."
             if not self.date_facture:
                 erreurs["date_facture"] = "Indiquez la date de la facture de cession."
             elif self.date_facture < self.immobilisation.date_acquisition:
@@ -927,21 +957,65 @@ class SortieImmobilisation(models.Model):
                     erreurs["compte_tva"] = "Choisissez un compte actif de TVA collectée commençant par 443."
             elif self.compte_tva_id:
                 erreurs["compte_tva"] = "Ne renseignez un compte de TVA que si un montant de TVA est saisi."
-        elif self.type_sortie == self.REBUT:
+        elif self.type_sortie in (self.REBUT, self.REBUT_ASSURE):
             if self.date_facture:
-                erreurs["date_facture"] = "Une mise au rebut ne comporte pas de facture de cession."
+                erreurs["date_facture"] = "Une destruction ne comporte pas de facture de cession."
             prefixe_rebut = "81" if self.mode_comptable == self.HAO else "654"
             if self.mode_comptable not in (self.HAO, self.COURANTE):
-                erreurs["mode_comptable"] = "Choisissez le traitement HAO ou cession courante."
+                erreurs["mode_comptable"] = "Choisissez le traitement HAO ou courant."
             if self.prix_cession or self.montant_tva:
-                erreurs["prix_cession"] = "Une mise au rebut ne comporte ni prix de cession ni TVA."
+                erreurs["prix_cession"] = "Une destruction ne comporte ni prix de vente ni TVA."
             if not self.motif.strip():
-                erreurs["motif"] = "Indiquez le motif ou le numéro du procès-verbal de mise au rebut."
+                erreurs["motif"] = "Indiquez le motif ou le numéro du procès-verbal de destruction."
             if not self.compte_valeur_sortie_id or not self.compte_valeur_sortie.actif or not self.compte_valeur_sortie.numero.startswith(prefixe_rebut):
-                erreurs["compte_valeur_sortie"] = f"Une mise au rebut utilise un compte {prefixe_rebut} actif."
-            if any((self.compte_produit_cession_id, self.compte_contrepartie_id, self.compte_tva_id,
-                    self.tiers_id, self.journal_vente_id, self.ecriture_vente_id)):
-                erreurs["type_sortie"] = "Une mise au rebut ne doit pas contenir de facture ou de contrepartie."
+                erreurs["compte_valeur_sortie"] = f"Une destruction utilise un compte {prefixe_rebut} actif."
+            if any((
+                self.compte_produit_cession_id, self.compte_contrepartie_id, self.compte_tva_id,
+                self.tiers_id, self.journal_vente_id, self.ecriture_vente_id,
+            )):
+                erreurs["type_sortie"] = "Une destruction ne doit pas contenir de facture de vente."
+
+            champs_indemnite = (
+                self.date_indemnisation, (self.reference_indemnisation or "").strip(),
+                self.montant_indemnite, self.compte_produit_indemnite_id,
+                self.compte_contrepartie_indemnite_id, self.tiers_assureur_id,
+                self.journal_indemnite_id, self.ecriture_indemnite_id,
+            )
+            if self.type_sortie == self.REBUT:
+                if any(champs_indemnite):
+                    erreurs["type_sortie"] = "Une mise au rebut non assurée ne peut porter une indemnité."
+            else:
+                if not self.reference_document.strip():
+                    erreurs["reference_document"] = "Indiquez le procès-verbal ou la référence du dossier de sinistre."
+                if self.ecriture_indemnite_id:
+                    prefixe_produit = "82" if self.mode_comptable == self.HAO else "754"
+                    prefixe_creance = "485" if self.mode_comptable == self.HAO else "414"
+                    if not self.date_indemnisation:
+                        erreurs["date_indemnisation"] = "Indiquez la date de reconnaissance de l'indemnité."
+                    elif self.date_indemnisation < self.date_sortie:
+                        erreurs["date_indemnisation"] = "L'indemnité ne peut être reconnue avant la date de destruction."
+                    if self.montant_indemnite <= ZERO:
+                        erreurs["montant_indemnite"] = "Le montant de l'indemnité doit être positif."
+                    if not (self.reference_indemnisation or "").strip():
+                        erreurs["reference_indemnisation"] = "Indiquez la référence de l'accord ou du dossier assureur."
+                    if not self.compte_produit_indemnite_id or not self.compte_produit_indemnite.actif or not self.compte_produit_indemnite.numero.startswith(prefixe_produit):
+                        erreurs["compte_produit_indemnite"] = f"Choisissez un compte actif commençant par {prefixe_produit}."
+                    if not self.compte_contrepartie_indemnite_id or not self.compte_contrepartie_indemnite.actif:
+                        erreurs["compte_contrepartie_indemnite"] = f"Choisissez le compte {prefixe_creance} ou une trésorerie classe 5."
+                    elif self.compte_contrepartie_indemnite.numero.startswith(prefixe_creance):
+                        if not self.tiers_assureur_id:
+                            erreurs["tiers_assureur"] = "Rattachez la créance à l'assureur."
+                        elif self.tiers_assureur.type_tiers != "FOURNISSEUR" or not self.tiers_assureur.actif:
+                            erreurs["tiers_assureur"] = "L'assureur doit être un tiers fournisseur actif."
+                    elif self.compte_contrepartie_indemnite.classe == 5:
+                        if self.tiers_assureur_id:
+                            erreurs["tiers_assureur"] = "Une indemnité encaissée directement ne doit pas être rattachée à un tiers."
+                    else:
+                        erreurs["compte_contrepartie_indemnite"] = f"La contrepartie doit être le compte {prefixe_creance} ou une trésorerie classe 5."
+                    if not self.journal_indemnite_id or self.journal_indemnite.type_journal != "OD":
+                        erreurs["journal_indemnite"] = "Choisissez un journal OD pour l'indemnité."
+                elif any(champs_indemnite):
+                    erreurs["indemnite_assurance"] = "Les paramètres d'indemnité doivent être enregistrés avec leur écriture comptable."
         else:
             erreurs["type_sortie"] = "Type de sortie inconnu."
         if erreurs:
@@ -1199,3 +1273,89 @@ def comptabiliser_sortie(
     sortie.full_clean()
     sortie.save()
     return sortie
+
+@transaction.atomic
+def comptabiliser_indemnite_assurance(
+    sortie, date_indemnisation, montant, compte_produit_indemnite,
+    compte_contrepartie_indemnite, journal_indemnite,
+    tiers_assureur=None, reference_indemnisation="", utilisateur=None,
+):
+    """Comptabilise séparément l'indemnité reconnue après destruction du bien.
+
+    Destruction totale : 485/82 en HAO, 414/754 pour une opération courante,
+    ou débit direct d'un compte de trésorerie. Aucune TVA n'est générée.
+    """
+    from apps.comptabilite.models import Journal
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(sortie, "pk", sortie)
+    sortie = SortieImmobilisation.objects.select_for_update().select_related(
+        "immobilisation__vehicule",
+    ).get(pk=pk)
+    if sortie.type_sortie != SortieImmobilisation.REBUT_ASSURE:
+        raise ValidationError("Une indemnité ne peut être enregistrée que sur une destruction assurée.")
+    if not sortie.ecriture_sortie_id:
+        raise ValidationError("Comptabilisez d'abord la sortie du patrimoine.")
+    if sortie.ecriture_indemnite_id:
+        raise ValidationError("L'indemnité de cette destruction est déjà comptabilisée.")
+    if date_indemnisation < sortie.date_sortie:
+        raise ValidationError("La date d'indemnisation ne peut précéder la destruction.")
+
+    montant = Decimal(str(montant or 0))
+    if montant <= ZERO:
+        raise ValidationError("Le montant de l'indemnité doit être positif.")
+    if not reference_indemnisation or not reference_indemnisation.strip():
+        raise ValidationError("Indiquez la référence de l'accord ou du dossier assureur.")
+    if sortie.mode_comptable not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
+        raise ValidationError("Le régime comptable de la destruction est invalide.")
+
+    prefixe_produit = "82" if sortie.mode_comptable == SortieImmobilisation.HAO else "754"
+    prefixe_creance = "485" if sortie.mode_comptable == SortieImmobilisation.HAO else "414"
+    if not compte_produit_indemnite or not compte_produit_indemnite.actif or not compte_produit_indemnite.numero.startswith(prefixe_produit):
+        raise ValidationError(f"Choisissez un compte de produit actif commençant par {prefixe_produit}.")
+    if not compte_contrepartie_indemnite or not compte_contrepartie_indemnite.actif:
+        raise ValidationError(f"Choisissez le compte {prefixe_creance} ou une trésorerie classe 5.")
+    if compte_contrepartie_indemnite.numero.startswith(prefixe_creance):
+        if not tiers_assureur or tiers_assureur.type_tiers != "FOURNISSEUR" or not tiers_assureur.actif:
+            raise ValidationError("Rattachez la créance au compte fournisseur actif de l'assureur.")
+    elif compte_contrepartie_indemnite.classe == 5:
+        if tiers_assureur:
+            raise ValidationError("Une indemnité encaissée directement ne doit pas être rattachée à un tiers.")
+    else:
+        raise ValidationError(f"La contrepartie doit être le compte {prefixe_creance} ou une trésorerie classe 5.")
+    if not journal_indemnite or journal_indemnite.type_journal != Journal.TYPE_OD:
+        raise ValidationError("Choisissez un journal OD pour l'indemnité.")
+
+    fiche = sortie.immobilisation
+    axe = {}
+    if fiche.vehicule_id:
+        axe = {"vehicule": fiche.vehicule, "section": fiche.vehicule.section}
+    lignes = [
+        {
+            "compte": compte_contrepartie_indemnite, "debit": montant,
+            **({"tiers": tiers_assureur} if tiers_assureur else {}),
+        },
+        {"compte": compte_produit_indemnite, "credit": montant, **axe},
+    ]
+    ecriture = creer_ecriture(
+        journal_indemnite, date_indemnisation,
+        f"Indemnité assurance destruction {fiche.numero} — {fiche.designation}",
+        lignes, reference=reference_indemnisation.strip(),
+        origine=f"IA:{fiche.uid.hex}:{date_indemnisation:%y%m%d}",
+    )
+    sortie.date_indemnisation = date_indemnisation
+    sortie.reference_indemnisation = reference_indemnisation.strip()
+    sortie.montant_indemnite = montant
+    sortie.compte_produit_indemnite = compte_produit_indemnite
+    sortie.compte_contrepartie_indemnite = compte_contrepartie_indemnite
+    sortie.tiers_assureur = tiers_assureur
+    sortie.journal_indemnite = journal_indemnite
+    sortie.ecriture_indemnite = ecriture
+    sortie.full_clean()
+    sortie.save(update_fields=[
+        "date_indemnisation", "reference_indemnisation", "montant_indemnite",
+        "compte_produit_indemnite", "compte_contrepartie_indemnite",
+        "tiers_assureur", "journal_indemnite", "ecriture_indemnite",
+    ])
+    return sortie
+
