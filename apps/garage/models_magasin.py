@@ -559,7 +559,22 @@ def comptabiliser_ajustement_depreciation(
         if derniere.compte_depreciation_id != getattr(compte_depreciation, "pk", None):
             raise ValidationError("Conservez le même compte 29 tant que son solde de dépréciation n'est pas nul.")
 
-    solde_cible = max(ZERO, valeur_comptable - valeur_actuelle)
+    # Une reprise ne peut jamais porter la VNC au-delà du plan initial
+    # d'amortissement (SYSCOHADA, Guide d'application, Application 44).
+    # Après une dépréciation, les dotations réelles sont plus faibles que celles
+    # du plan initial : le plafond doit donc être calculé indépendamment de
+    # l'historique des dépréciations, à la date d'évaluation incluse.
+    valeur_comptable_plafond = valeur_comptable
+    if fiche.date_mise_en_service and fiche.duree_mois:
+        amortissements_plan_initial = _cumul_initial_sans_depreciation(
+            fiche, date_evaluation + timedelta(days=1),
+        )
+        valeur_comptable_plafond = max(
+            fiche.valeur_residuelle,
+            fiche.valeur_origine - amortissements_plan_initial,
+        )
+    valeur_cible = min(valeur_actuelle, valeur_comptable_plafond)
+    solde_cible = max(ZERO, valeur_comptable - valeur_cible)
     ecart = solde_cible - solde_avant
     if ecart == ZERO:
         raise ValidationError("La valeur actuelle ne modifie pas le solde de dépréciation : aucune écriture à passer.")
@@ -634,6 +649,18 @@ def date_fin_amortissement(immobilisation):
 
 def _arrondir_fcfa(montant):
     return Decimal(montant).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def _cumul_initial_sans_depreciation(immobilisation, date_exclusive):
+    """Cumul du plan initial, sans tenir compte des dépréciations ni reprises."""
+    debut = immobilisation.date_mise_en_service
+    fin = date_fin_amortissement(immobilisation)
+    jours_total = (fin - debut).days
+    if jours_total <= 0:
+        raise ValidationError("La période d'amortissement doit contenir au moins un jour.")
+    jours = max(0, min((date_exclusive - debut).days, jours_total))
+    base = immobilisation.valeur_origine - immobilisation.valeur_residuelle
+    return _arrondir_fcfa(base * Decimal(jours) / Decimal(jours_total))
 
 
 def _cumul_theorique(immobilisation, date_exclusive):
