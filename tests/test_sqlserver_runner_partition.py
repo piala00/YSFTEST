@@ -17,7 +17,8 @@ class SqlServerPartitionTests(unittest.TestCase):
         attendus = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
             "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
@@ -34,6 +35,7 @@ class SqlServerPartitionTests(unittest.TestCase):
             "apps.transport.tests.SimulationPlusieursMoisTests",
             "apps.transport.tests.SimulationLongueTransactionTests",
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests",
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests",
             "apps.core.tests_base_donnees.BaseSQLiteTests",
             "apps.core.tests_base_donnees.BaseSQLServerTests",
             "apps.core.tests_administration_onglets.AdministrationOngletsTests",
