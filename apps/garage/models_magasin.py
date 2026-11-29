@@ -1249,6 +1249,115 @@ class SortieImmobilisation(models.Model):
         return self.prix_cession - self.valeur_nette_comptable
 
 
+class EchangeImmobilisation(models.Model):
+    """Échange audité : cession de l'ancien bien, acquisition du nouveau et compensation TTC."""
+
+    ancienne_sortie = models.OneToOneField(
+        "garage.SortieImmobilisation", on_delete=models.PROTECT, related_name="echange",
+    )
+    immobilisation_nouvelle = models.OneToOneField(
+        "garage.Immobilisation", on_delete=models.PROTECT, related_name="echange_entree",
+    )
+    fournisseur = models.ForeignKey("commercial.Tiers", on_delete=models.PROTECT, related_name="+")
+    compte_481 = models.ForeignKey("comptabilite.Compte", on_delete=models.PROTECT, related_name="+")
+    compte_tva_achat = models.ForeignKey(
+        "comptabilite.Compte", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    montant_tva_achat = models.DecimalField(max_digits=14, decimal_places=0, default=ZERO)
+    journal_achat = models.ForeignKey("comptabilite.Journal", on_delete=models.PROTECT, related_name="+")
+    journal_reglement = models.ForeignKey("comptabilite.Journal", on_delete=models.PROTECT, related_name="+")
+    date_reglement = models.DateField()
+    reference_facture_nouvelle = models.CharField(max_length=50)
+    reference_reglement = models.CharField(max_length=50)
+    soulte_ttc = models.DecimalField(
+        "Soulte TTC (+ à payer, - à recevoir)", max_digits=14, decimal_places=0,
+    )
+    ecriture_acquisition = models.OneToOneField(
+        "comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+",
+    )
+    ecriture_reglement = models.OneToOneField(
+        "comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+",
+    )
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date_reglement", "pk"]
+        verbose_name = "Échange d'immobilisations"
+        verbose_name_plural = "Échanges d'immobilisations"
+
+    def __str__(self):
+        return f"{self.ancienne_sortie.immobilisation.numero} → {self.immobilisation_nouvelle.numero}"
+
+    def clean(self):
+        erreurs = {}
+        if self.ancienne_sortie_id:
+            sortie = self.ancienne_sortie
+            if sortie.type_sortie != SortieImmobilisation.CESSION or not sortie.ecriture_vente_id:
+                erreurs["ancienne_sortie"] = "L'ancien bien doit être vendu et sa facture comptabilisée."
+            if (not sortie.compte_contrepartie_id
+                    or not sortie.compte_contrepartie.numero.startswith(("485", "414"))):
+                erreurs["ancienne_sortie"] = "La reprise doit être portée par une créance 485 ou 414."
+            if not sortie.tiers_id or sortie.tiers.type_tiers != "CLIENT" or not sortie.tiers.actif:
+                erreurs["ancienne_sortie"] = "L'acquéreur de l'ancien bien doit être un client actif."
+        if self.immobilisation_nouvelle_id and self.ancienne_sortie_id:
+            if self.immobilisation_nouvelle_id == self.ancienne_sortie.immobilisation_id:
+                erreurs["immobilisation_nouvelle"] = "L'ancien bien ne peut pas être repris comme nouveau bien."
+        if self.fournisseur_id and (
+            self.fournisseur.type_tiers != "FOURNISSEUR" or not self.fournisseur.actif
+        ):
+            erreurs["fournisseur"] = "Le fournisseur du nouveau bien doit être actif."
+        if self.compte_481_id and (
+            not self.compte_481.actif or not self.compte_481.numero.startswith("481")
+        ):
+            erreurs["compte_481"] = "La dette d'investissement doit utiliser un compte 481 actif."
+        if self.montant_tva_achat < ZERO:
+            erreurs["montant_tva_achat"] = "La TVA d'achat ne peut pas être négative."
+        if self.montant_tva_achat > ZERO and (
+            not self.compte_tva_achat_id or not self.compte_tva_achat.actif
+            or not self.compte_tva_achat.numero.startswith("445")
+        ):
+            erreurs["compte_tva_achat"] = "La TVA récupérable sur le nouveau bien doit utiliser un compte 445 actif."
+        if self.journal_achat_id and self.journal_achat.type_journal != "ACHAT":
+            erreurs["journal_achat"] = "L'acquisition du nouveau bien doit être passée dans un journal d'achats."
+        if self.journal_reglement_id:
+            if self.soulte_ttc != ZERO and self.journal_reglement.type_journal != "TRESORERIE":
+                erreurs["journal_reglement"] = "Une soulte non nulle doit être réglée dans un journal de trésorerie."
+            elif self.soulte_ttc == ZERO and self.journal_reglement.type_journal != "OD":
+                erreurs["journal_reglement"] = "Une compensation sans soulte doit être passée dans un journal OD."
+            if self.soulte_ttc != ZERO:
+                tresorerie = self.journal_reglement.compte_tresorerie
+                if not tresorerie or not tresorerie.actif or tresorerie.classe != 5:
+                    erreurs["journal_reglement"] = "Le journal de règlement doit être rattaché à un compte de trésorerie actif."
+        if self.ancienne_sortie_id and self.immobilisation_nouvelle_id:
+            sortie = self.ancienne_sortie
+            nouvelle = self.immobilisation_nouvelle
+            if sortie.date_facture and self.date_reglement < sortie.date_facture:
+                erreurs["date_reglement"] = "Le règlement ne peut précéder la facture de reprise."
+            if self.date_reglement < nouvelle.date_acquisition:
+                erreurs["date_reglement"] = "Le règlement ne peut précéder l'acquisition du nouveau bien."
+            soulte_attendue = (
+                nouvelle.valeur_origine + self.montant_tva_achat
+                - sortie.prix_cession - sortie.montant_tva
+            )
+            if self.soulte_ttc != soulte_attendue:
+                erreurs["soulte_ttc"] = "La soulte doit égaler le total TTC du nouveau bien moins le total TTC de la reprise."
+            if self.ecriture_acquisition_id and nouvelle.ecriture_acquisition_id != self.ecriture_acquisition_id:
+                erreurs["ecriture_acquisition"] = "L'écriture d'acquisition doit être liée à la nouvelle immobilisation."
+        if not (self.reference_facture_nouvelle or "").strip():
+            erreurs["reference_facture_nouvelle"] = "Indiquez la facture du nouveau bien."
+        if not (self.reference_reglement or "").strip():
+            erreurs["reference_reglement"] = "Indiquez la référence de compensation ou de règlement."
+        if self.ecriture_acquisition_id and not self.ecriture_acquisition.equilibree:
+            erreurs["ecriture_acquisition"] = "L'écriture d'acquisition doit être équilibrée."
+        if self.ecriture_reglement_id and not self.ecriture_reglement.equilibree:
+            erreurs["ecriture_reglement"] = "L'écriture de règlement doit être équilibrée."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
 @transaction.atomic
 def enregistrer_cession(
     immobilisation, date_facture, date_sortie, journal_sortie, compte_valeur_sortie,
@@ -1581,4 +1690,193 @@ def comptabiliser_indemnite_assurance(
         "tiers_assureur", "journal_indemnite", "ecriture_indemnite",
     ])
     return sortie
+
+
+@transaction.atomic
+def comptabiliser_echange_immobilisation(
+    immobilisation_ancienne, date_facture, date_sortie, mode_comptable,
+    prix_reprise_ht, montant_tva_reprise, compte_valeur_sortie,
+    compte_produit_cession, compte_contrepartie, compte_tva_cession,
+    tiers_acquereur, journal_vente, journal_sortie, reference_reprise,
+    designation_nouvelle, valeur_nouvelle, compte_immobilisation_nouvelle,
+    fournisseur, compte_481, journal_achat, reference_facture_nouvelle,
+    date_reglement, journal_reglement, reference_reglement,
+    montant_tva_achat=ZERO, compte_tva_achat=None,
+    date_mise_en_service=None, valeur_residuelle=ZERO, duree_mois=None,
+    mode_amortissement=Immobilisation.LINEAIRE, unite_oeuvre_libelle="",
+    unites_oeuvre_prevues=None, compte_amortissement=None, compte_dotation=None,
+    journal_amortissement=None, vehicule=None, reference_serie="", emplacement="",
+    motif="", utilisateur=None,
+):
+    """Comptabilise l'échange SYSCOHADA en trois pièces liées et une seule transaction.
+
+    Ancien bien : cession 81/82 ou 654/754, puis sortie OD (immédiate ou différée).
+    Nouveau bien : débit classe 2 et TVA récupérable explicite, crédit 481.
+    Compensation : débit 481, crédit 485/414 et soulte en trésorerie si elle existe.
+    Aucun taux de TVA n'est supposé ; la soulte est calculée sur les totaux TTC saisis.
+    """
+    from apps.commercial.models import Tiers
+    from apps.comptabilite.models import Journal
+    from apps.comptabilite.services import creer_ecriture
+
+    ancienne = Immobilisation.objects.select_for_update().select_related(
+        "compte_immobilisation", "compte_amortissement", "vehicule",
+    ).get(pk=getattr(immobilisation_ancienne, "pk", immobilisation_ancienne))
+    if SortieImmobilisation.objects.filter(immobilisation=ancienne).exists():
+        raise ValidationError("L'ancien bien a déjà une cession ou une sortie enregistrée.")
+    if date_sortie < date_facture:
+        raise ValidationError("La sortie de l'ancien bien ne peut précéder la facture de reprise.")
+    if date_reglement < date_facture:
+        raise ValidationError("Le règlement ne peut précéder la facture d'échange.")
+    if mode_comptable not in (SortieImmobilisation.HAO, SortieImmobilisation.COURANTE):
+        raise ValidationError("Choisissez le régime HAO (81/82) ou courant (654/754).")
+
+    prix_reprise_ht = Decimal(str(prix_reprise_ht or 0))
+    montant_tva_reprise = Decimal(str(montant_tva_reprise or 0))
+    valeur_nouvelle = Decimal(str(valeur_nouvelle or 0))
+    montant_tva_achat = Decimal(str(montant_tva_achat or 0))
+    valeur_residuelle = Decimal(str(valeur_residuelle or 0))
+    if prix_reprise_ht <= ZERO or valeur_nouvelle <= ZERO:
+        raise ValidationError("Le prix de reprise HT et la valeur HT du nouveau bien doivent être positifs.")
+    if montant_tva_reprise < ZERO or montant_tva_achat < ZERO:
+        raise ValidationError("Les montants de TVA ne peuvent pas être négatifs.")
+    if not (reference_reprise or "").strip():
+        raise ValidationError("Indiquez la référence de l'acte de reprise de l'ancien bien.")
+    if not (reference_facture_nouvelle or "").strip():
+        raise ValidationError("Indiquez la facture du nouveau bien.")
+    if not (reference_reglement or "").strip():
+        raise ValidationError("Indiquez la référence de compensation ou de règlement.")
+    if not (designation_nouvelle or "").strip():
+        raise ValidationError("Indiquez la désignation du nouveau bien.")
+
+    prefixe_valeur, prefixe_produit, prefixe_creance = (
+        ("81", "82", "485") if mode_comptable == SortieImmobilisation.HAO
+        else ("654", "754", "414")
+    )
+    if not compte_valeur_sortie or not compte_valeur_sortie.actif or not compte_valeur_sortie.numero.startswith(prefixe_valeur):
+        raise ValidationError(f"Choisissez un compte de sortie actif commençant par {prefixe_valeur}.")
+    if not compte_produit_cession or not compte_produit_cession.actif or not compte_produit_cession.numero.startswith(prefixe_produit):
+        raise ValidationError(f"Choisissez un compte de produit actif commençant par {prefixe_produit}.")
+    if not compte_contrepartie or not compte_contrepartie.actif or not compte_contrepartie.numero.startswith(prefixe_creance):
+        raise ValidationError(f"La reprise doit être portée par un compte {prefixe_creance} actif, et non par la trésorerie.")
+    if not tiers_acquereur or tiers_acquereur.type_tiers != Tiers.CLIENT or not tiers_acquereur.actif:
+        raise ValidationError("L'acquéreur de l'ancien bien doit être un client actif.")
+    if montant_tva_reprise > ZERO and (
+        not compte_tva_cession or not compte_tva_cession.actif or not compte_tva_cession.numero.startswith("443")
+    ):
+        raise ValidationError("Choisissez un compte 443 actif pour la TVA de reprise.")
+    if not journal_vente or journal_vente.type_journal != Journal.TYPE_VENTE:
+        raise ValidationError("Choisissez un journal de ventes.")
+    if not journal_sortie or journal_sortie.type_journal != Journal.TYPE_OD:
+        raise ValidationError("Choisissez un journal OD pour la sortie de l'ancien bien.")
+    if not fournisseur or fournisseur.type_tiers != Tiers.FOURNISSEUR or not fournisseur.actif:
+        raise ValidationError("Le vendeur du nouveau bien doit être un fournisseur actif.")
+    if not compte_481 or not compte_481.actif or not compte_481.numero.startswith("481"):
+        raise ValidationError("Choisissez un compte 481 actif pour le fournisseur d'investissements.")
+    if not journal_achat or journal_achat.type_journal != Journal.TYPE_ACHAT:
+        raise ValidationError("Choisissez un journal d'achats pour l'acquisition du nouveau bien.")
+    if not compte_immobilisation_nouvelle or not compte_immobilisation_nouvelle.actif or compte_immobilisation_nouvelle.classe != 2:
+        raise ValidationError("Le nouveau bien doit être imputé à un compte d'immobilisation actif de classe 2.")
+    if montant_tva_achat > ZERO and (
+        not compte_tva_achat or not compte_tva_achat.actif or not compte_tva_achat.numero.startswith("445")
+    ):
+        raise ValidationError("Choisissez un compte 445 actif pour la TVA récupérable du nouveau bien.")
+
+    total_reprise = prix_reprise_ht + montant_tva_reprise
+    total_nouveau = valeur_nouvelle + montant_tva_achat
+    soulte = total_nouveau - total_reprise
+    if soulte != ZERO:
+        if not journal_reglement or journal_reglement.type_journal != Journal.TYPE_TRESORERIE:
+            raise ValidationError("Une soulte à payer ou à recevoir exige un journal de trésorerie.")
+        if (
+            not journal_reglement.compte_tresorerie_id
+            or not journal_reglement.compte_tresorerie.actif
+            or journal_reglement.compte_tresorerie.classe != 5
+        ):
+            raise ValidationError("Le journal de soulte doit être rattaché à un compte de trésorerie actif.")
+    elif not journal_reglement or journal_reglement.type_journal != Journal.TYPE_OD:
+        raise ValidationError("Sans soulte, choisissez un journal OD pour compenser les comptes 481 et 485/414.")
+
+    arguments_cession = dict(
+        utilisateur=utilisateur, mode_comptable=mode_comptable,
+        prix_cession=prix_reprise_ht, montant_tva=montant_tva_reprise,
+        compte_produit_cession=compte_produit_cession,
+        compte_contrepartie=compte_contrepartie, compte_tva=compte_tva_cession,
+        tiers=tiers_acquereur, journal_vente=journal_vente,
+        reference_document=reference_reprise.strip(), motif=(motif or "").strip(),
+    )
+    if date_facture < date_sortie:
+        sortie = enregistrer_cession(
+            ancienne, date_facture, date_sortie, journal_sortie, compte_valeur_sortie,
+            **arguments_cession,
+        )
+    else:
+        sortie = comptabiliser_sortie(
+            ancienne, SortieImmobilisation.CESSION, date_sortie, journal_sortie,
+            compte_valeur_sortie, date_facture=date_facture, **arguments_cession,
+        )
+
+    nouvelle = Immobilisation(
+        designation=designation_nouvelle.strip()[:150],
+        reference_serie=(reference_serie or "").strip(),
+        emplacement=(emplacement or "").strip(),
+        date_acquisition=date_facture, date_mise_en_service=date_mise_en_service,
+        valeur_origine=valeur_nouvelle, valeur_residuelle=valeur_residuelle,
+        duree_mois=duree_mois, mode_amortissement=mode_amortissement,
+        unite_oeuvre_libelle=(unite_oeuvre_libelle or "").strip(),
+        unites_oeuvre_prevues=unites_oeuvre_prevues,
+        compte_immobilisation=compte_immobilisation_nouvelle,
+        compte_amortissement=compte_amortissement, compte_dotation=compte_dotation,
+        journal=journal_amortissement, vehicule=vehicule, cree_par=utilisateur,
+    )
+    nouvelle.full_clean()
+    nouvelle.save()
+
+    axe_nouvelle = {}
+    if vehicule is not None:
+        axe_nouvelle = {"vehicule": vehicule, "section": vehicule.section}
+    lignes_acquisition = [
+        {"compte": compte_immobilisation_nouvelle, "debit": valeur_nouvelle, **axe_nouvelle},
+    ]
+    if montant_tva_achat:
+        lignes_acquisition.append({"compte": compte_tva_achat, "debit": montant_tva_achat})
+    lignes_acquisition.append({"compte": compte_481, "credit": total_nouveau, "tiers": fournisseur})
+    ecriture_acquisition = creer_ecriture(
+        journal_achat, date_facture,
+        f"Acquisition par échange {nouvelle.numero} — {nouvelle.designation}",
+        lignes_acquisition, reference=reference_facture_nouvelle.strip(),
+        origine=f"EI:{ancienne.uid.hex}:{date_facture:%y%m%d}",
+    )
+    nouvelle.ecriture_acquisition = ecriture_acquisition
+    nouvelle.save(update_fields=["ecriture_acquisition"])
+
+    lignes_reglement = [
+        {"compte": compte_481, "debit": total_nouveau, "tiers": fournisseur},
+        {"compte": sortie.compte_contrepartie, "credit": total_reprise, "tiers": sortie.tiers},
+    ]
+    if soulte > ZERO:
+        lignes_reglement.append({"compte": journal_reglement.compte_tresorerie, "credit": soulte})
+    elif soulte < ZERO:
+        lignes_reglement.append({"compte": journal_reglement.compte_tresorerie, "debit": -soulte})
+    ecriture_reglement = creer_ecriture(
+        journal_reglement, date_reglement,
+        f"Compensation échange {ancienne.numero} / {nouvelle.numero}",
+        lignes_reglement, reference=reference_reglement.strip(),
+        origine=f"ER:{ancienne.uid.hex}:{date_reglement:%y%m%d}",
+    )
+
+    echange = EchangeImmobilisation(
+        ancienne_sortie=sortie, immobilisation_nouvelle=nouvelle,
+        fournisseur=fournisseur, compte_481=compte_481,
+        compte_tva_achat=compte_tva_achat, montant_tva_achat=montant_tva_achat,
+        journal_achat=journal_achat, journal_reglement=journal_reglement,
+        date_reglement=date_reglement,
+        reference_facture_nouvelle=reference_facture_nouvelle.strip(),
+        reference_reglement=reference_reglement.strip(), soulte_ttc=soulte,
+        ecriture_acquisition=ecriture_acquisition, ecriture_reglement=ecriture_reglement,
+        cree_par=utilisateur,
+    )
+    echange.full_clean()
+    echange.save()
+    return echange
 
