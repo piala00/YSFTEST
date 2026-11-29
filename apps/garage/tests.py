@@ -1742,3 +1742,41 @@ class ImmobilisationsTests(TestCase):
             self.client.get(reverse("garage:immobilisation_detail", args=[nouvelle.pk])),
             "incorpore un réemploi de plus-value",
         )
+
+
+    def test_un_actif_deja_affecte_n_est_plus_propose_ni_reutilisable(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import affecter_remploi_plus_value, AffectationPlusValueReinvestissement
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-remploi-unique", "remploi-unique@example.com", "x",
+        ))
+        premiere_sortie = self._sortie_plus_value()
+        premier_engagement = self._constituer_plus_value(premiere_sortie)
+        nouvelle = self._nouvelle_immobilisation_remploi("LINEAIRE")
+        premiere_affectation = affecter_remploi_plus_value(
+            premier_engagement, nouvelle, Decimal("20000"), "FACTURE-REMPLOI-UNIQUE-1",
+        )
+
+        seconde_sortie = self._sortie_plus_value()
+        second_engagement = self._constituer_plus_value(seconde_sortie)
+        detail_url = reverse("garage:immobilisation_detail", args=[seconde_sortie.immobilisation_id])
+        page = self.client.get(detail_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn(
+            f'<option value="{nouvelle.pk}">',
+            page.content.decode("utf-8"),
+        )
+
+        with self.assertRaisesMessage(ValidationError, "déjà affecté"):
+            affecter_remploi_plus_value(
+                second_engagement, nouvelle, Decimal("10000"), "FACTURE-REMPLOI-UNIQUE-2",
+            )
+        self.assertEqual(
+            AffectationPlusValueReinvestissement.objects.filter(
+                immobilisation_nouvelle=nouvelle,
+            ).count(),
+            1,
+        )
+        self.assertEqual(premiere_affectation.montant_remploye, Decimal("20000"))

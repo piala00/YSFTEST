@@ -2072,6 +2072,12 @@ class AffectationPlusValueReinvestissement(models.Model):
                 erreurs["engagement"] = "L'engagement a déjà été repris pour absence de réemploi."
             if nouvelle.pk == engagement.sortie.immobilisation_id:
                 erreurs["immobilisation_nouvelle"] = "L'ancien bien cédé ne peut pas être son propre remploi."
+            if AffectationPlusValueReinvestissement.objects.exclude(pk=self.pk).filter(
+                immobilisation_nouvelle_id=nouvelle.pk,
+            ).exists():
+                erreurs["immobilisation_nouvelle"] = (
+                    "Cet actif est déjà affecté à un autre engagement de réemploi."
+                )
             if not nouvelle.ecriture_acquisition_id:
                 erreurs["immobilisation_nouvelle"] = "Le nouvel actif doit être lié à une écriture d'acquisition."
             elif not nouvelle.ecriture_acquisition.equilibree:

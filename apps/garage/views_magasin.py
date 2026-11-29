@@ -259,6 +259,7 @@ def immobilisation_detail(request, pk):
             dotations__isnull=True,
             ajustements_depreciation__isnull=True,
             sortie__isnull=True,
+            remplois_plus_value__isnull=True,
         ).exclude(pk=fiche.pk).order_by("date_acquisition", "numero").distinct()
     derniere = dotations[-1] if dotations else None
     prochaine_date = derniere.date_fin + datetime.timedelta(days=1) if derniere else fiche.date_mise_en_service
