@@ -1538,13 +1538,24 @@ class ImmobilisationsTests(TestCase):
         from apps.core.models import Exercice
         from .models_magasin import constituer_engagement_plus_value
 
-        Exercice.objects.get_or_create(
+        # Le dossier de recette peut déjà contenir ces codes avec des bornes
+        # historiques différentes. Fixer explicitement les périodes garantit que
+        # les écritures d'acquisition et les reprises testées trouvent leur exercice.
+        Exercice.objects.update_or_create(
             code="2027",
-            defaults={"date_debut": datetime.date(2027, 1, 1), "date_fin": datetime.date(2027, 12, 31)},
+            defaults={
+                "date_debut": datetime.date(2027, 1, 1),
+                "date_fin": datetime.date(2027, 12, 31),
+                "cloture": False,
+            },
         )
-        Exercice.objects.get_or_create(
+        Exercice.objects.update_or_create(
             code="2028",
-            defaults={"date_debut": datetime.date(2028, 1, 1), "date_fin": datetime.date(2028, 12, 31)},
+            defaults={
+                "date_debut": datetime.date(2028, 1, 1),
+                "date_fin": datetime.date(2028, 12, 31),
+                "cloture": False,
+            },
         )
         return constituer_engagement_plus_value(
             sortie, datetime.date(2026, 12, 31), datetime.date(2027, 12, 31),
@@ -1665,10 +1676,14 @@ class ImmobilisationsTests(TestCase):
             Decimal("40000"),
         )
         self.assertEqual(ReprisePlusValueNonRemploi.objects.filter(engagement=engagement).count(), 1)
-        with self.assertRaisesMessage(ValidationError, "déjà reprise"):
+        with self.assertRaises(ValidationError) as contexte:
             comptabiliser_reprise_non_remploi(
                 engagement, datetime.date(2027, 12, 31), "DECISION-REPRISE-PV-002",
             )
+        self.assertTrue(
+            any("déjà reprise" in message for message in contexte.exception.messages),
+            contexte.exception.messages,
+        )
 
     def test_plus_value_reinvestissement_refuse_sans_validation_fiscale(self):
         from .models_magasin import EngagementPlusValueReinvestissement, constituer_engagement_plus_value
