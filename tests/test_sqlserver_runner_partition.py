@@ -1,6 +1,7 @@
 """Tests unitaires de l'affectation des classes au runner SQL Server."""
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 RACINE = Path(__file__).resolve().parents[1]
@@ -60,6 +61,30 @@ class SqlServerPartitionTests(unittest.TestCase):
     def test_nombre_de_shards_invalide_refuse(self):
         with self.assertRaises(ValueError):
             shard_for_class("apps.core.tests.Exemple", 0)
+
+
+    def test_profil_sql_est_lance_sur_le_shard_de_sa_classe(self):
+        classe = "apps.transport.tests.SimulationLongueTransactionTests"
+        shard_attendu = shard_for_class(classe, 2)
+        workflow = (RACINE / ".github" / "workflows" / "controle.yml").read_text(
+            encoding="utf-8"
+        )
+        debut = workflow.index(
+            "      - name: Profil SQL ciblé — simulation multi-mois"
+        )
+        fin = workflow.index(
+            "      - name: Diagnostic SQL Server apres echec", debut
+        )
+        bloc = workflow[debut:fin]
+        affectation = re.search(r"matrix\\.shard == (\\d+)", bloc)
+        self.assertIsNotNone(affectation, "le profil doit être limité à un shard explicite")
+        self.assertEqual(int(affectation.group(1)), shard_attendu)
+        self.assertIn(f"DB_NAME: ERP_ESSAI_SHARD_{shard_attendu}_PROFILE", bloc)
+        self.assertIn(
+            "apps.transport.tests.SimulationLongueTransactionTests."
+            "test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour",
+            bloc,
+        )
 
 
 class SqlServerMetricsTests(unittest.TestCase):
