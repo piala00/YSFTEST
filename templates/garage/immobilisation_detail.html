@@ -14,6 +14,7 @@
 <dt class="col-6">Dépréciations cumulées</dt><dd class="col-6">{{ fiche.depreciations_cumulees|montant }}</dd>
 <dt class="col-6">Valeur nette comptable</dt><dd class="col-6 fw-semibold">{{ fiche.valeur_nette_comptable|montant }}</dd>
 <dt class="col-6">Durée</dt><dd class="col-6">{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}</dd>
+<dt class="col-6">Mode d'amortissement</dt><dd class="col-6">{{ fiche.get_mode_amortissement_display }}</dd>
 <dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{{ fin_exclusive|date:"d/m/Y"|default:"—" }}</dd>
 <dt class="col-6">Véhicule</dt><dd class="col-6">{{ fiche.vehicule|default:"—" }}</dd>
 <dt class="col-6">Emplacement</dt><dd class="col-6">{{ fiche.emplacement|default:"—" }}</dd>
@@ -114,13 +115,14 @@
 <div class="mb-2"><label class="form-label small">Mise en service</label><input class="form-control form-control-sm" type="date" name="date_mise_en_service" value="{{ fiche.date_mise_en_service|date:'Y-m-d' }}"></div>
 <div class="mb-2"><label class="form-label small">Valeur résiduelle (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" name="valeur_residuelle" value="{{ fiche.valeur_residuelle }}"></div>
 <div class="mb-2"><label class="form-label small">Durée (mois)</label><input class="form-control form-control-sm" type="number" min="1" name="duree_mois" value="{{ fiche.duree_mois|default:'' }}"></div>
+<div class="mb-2"><label class="form-label small">Méthode d'amortissement</label><select class="form-select form-select-sm" name="mode_amortissement">{% for code, libelle in modes_amortissement %}<option value="{{ code }}" {% if code == fiche.mode_amortissement %}selected{% endif %}>{{ libelle }}</option>{% endfor %}</select><div class="form-text">Le mode est figé après la première dotation. SOFTY utilise les poids décroissants des années restant à courir.</div></div>
 <div class="mb-2"><label class="form-label small">Compte d'amortissement (28)</label><select class="form-select form-select-sm" name="compte_amortissement"><option value="">—</option>{% for c in comptes_28 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_amortissement_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
 <div class="mb-2"><label class="form-label small">Compte de dotation (68)</label><select class="form-select form-select-sm" name="compte_dotation"><option value="">—</option>{% for c in comptes_68 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_dotation_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
 <div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal"><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}" {% if j.pk == fiche.journal_id %}selected{% endif %}>{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
 <div class="mb-2"><label class="form-label small">Véhicule</label><select class="form-select form-select-sm" name="vehicule"><option value="">—</option>{% for v in vehicules %}<option value="{{ v.pk }}" {% if v.pk == fiche.vehicule_id %}selected{% endif %}>{{ v.immatriculation }}</option>{% endfor %}</select></div>
 <button class="btn btn-sm btn-primary">Enregistrer les paramètres</button>
 </form>
-<p class="form-text mt-2 mb-0">Méthode initiale : linéaire au prorata des jours calendaires. Paramètres figés après la première dotation.</p>
+{% if fiche.mode_amortissement == "SOFTY" %}<p class="form-text mt-2 mb-0">SOFTY : la base amortissable initiale reste constante ; les poids annuels décroissent de n à 1. Les dotations mensuelles sont réparties au prorata des jours de chaque année d'utilisation. Après dépréciation ou reprise, les poids restant à courir sont renormalisés.</p>{% else %}<p class="form-text mt-2 mb-0">Linéaire : répartition au prorata des jours calendaires. Paramètres figés après la première dotation.</p>{% endif %}
 </div>
 <div class="card card-body mt-3">
 <h2 class="h6">Comptabiliser une dotation</h2>
