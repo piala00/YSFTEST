@@ -653,19 +653,20 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure CI #1006 (29/11/2026) : shard 0 = 349 tests / 385.761s ;
-        # shard 1 = 506 tests / 445.507s. Connexions : ~0.18s d'ouverture et
-        # ~0.03s de fermeture cumulées par shard ; création/destruction : 13-16s / 3.5s.
-        # La simulation 61 jours prend 103.679s dans la suite et 121.842s en profil.
-        # Le profil isolé compte 13 903 atomic_enter et 13 900 savepoints : le
-        # TestCase englobant ajoutait un savepoint à chaque transaction métier.
-        # Le test long passe en TransactionTestCase ; les transactions métier
-        # restent testées, sans transaction artificielle autour des 61 jours.
+        # Mesure CI #1131 (29/11/2026) : shard 0 = 382 tests / 427.234s ;
+        # shard 1 = 509 tests / 509.521s. Connexions : 0.218s / 0.197s cumulées ;
+        # création/destruction : 19.332s / 3.860s et 20.397s / 3.745s.
+        # Le shard 1 portait aussi deux tests isolés de 30.346s (dossier réel)
+        # et 15.537s (écran de reprise Sage). Les déplacer au shard 0 projette
+        # 473.117s / 463.638s, à partir des durées mesurées, sans changer les tests.
+        # La simulation 61 jours reste au shard 0 (93.769s) ; elle utilise
+        # TransactionTestCase pour éviter un savepoint artificiel par transaction métier.
         # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
             "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
