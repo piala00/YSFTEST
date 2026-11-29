@@ -17,7 +17,8 @@ from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciatio
                              DotationAmortissement, Immobilisation, LigneAchatMagasin,
                              MouvementMagasin, SortieImmobilisation,
                              comptabiliser_ajustement_depreciation, comptabiliser_decomptabilisation,
-                             comptabiliser_dotation, comptabiliser_sortie, date_fin_amortissement,
+                             comptabiliser_dotation, comptabiliser_indemnite_assurance,
+                             comptabiliser_sortie, date_fin_amortissement,
                              enregistrer_cession, sortir)
 
 LIGNES_ACHAT = 6
@@ -201,6 +202,8 @@ def immobilisation_detail(request, pk):
             "compte_immobilisation", "compte_amortissement", "compte_dotation",
             "journal", "vehicule", "ligne_achat", "ecriture_acquisition",
             "sortie__ecriture_vente", "sortie__ecriture_sortie", "sortie__journal_vente", "sortie__journal_sortie",
+            "sortie__ecriture_indemnite", "sortie__compte_produit_indemnite",
+            "sortie__compte_contrepartie_indemnite", "sortie__tiers_assureur", "sortie__journal_indemnite",
         ).prefetch_related("dotations__ecriture", "ajustements_depreciation__ecriture"),
         pk=pk,
     )
@@ -244,6 +247,7 @@ def immobilisation_detail(request, pk):
         "comptes_443": Compte.objects.filter(actif=True, numero__startswith="443"),
         "journaux_vente": Journal.objects.filter(type_journal=Journal.TYPE_VENTE),
         "tiers_clients": Tiers.objects.filter(actif=True, type_tiers=Tiers.CLIENT),
+        "tiers_assureurs": Tiers.objects.filter(actif=True, type_tiers=Tiers.FOURNISSEUR),
         "types_sortie": SortieImmobilisation.TYPES,
         "modes_comptables": SortieImmobilisation.MODES,
     })
@@ -380,7 +384,7 @@ def immobilisation_sortie(request, pk):
                 raise ValidationError(f"Choisissez un compte actif commençant par {prefixe} ({libelle}).")
             return compte
 
-        if type_sortie == SortieImmobilisation.REBUT:
+        if type_sortie in (SortieImmobilisation.REBUT, SortieImmobilisation.REBUT_ASSURE):
             if mode == SortieImmobilisation.HAO:
                 prefixe_rebut = "81"
             elif mode == SortieImmobilisation.COURANTE:
@@ -449,12 +453,71 @@ def immobilisation_sortie(request, pk):
                 f"Comptabilisez les dotations jusqu'au {resultat.date_sortie - datetime.timedelta(days=1):%d/%m/%Y}, "
                 "puis validez la sortie OD.",
             )
+        elif type_sortie == SortieImmobilisation.REBUT_ASSURE:
+            messages.success(
+                request,
+                f"Destruction assurée enregistrée : sortie {resultat.ecriture_sortie.numero}. "
+                "Comptabilisez l'indemnité lorsque l'accord de l'assureur est reconnu.",
+            )
         else:
             messages.success(request, f"Mise au rebut enregistrée : {resultat.ecriture_sortie.numero}.")
     except (ValidationError, ValueError) as exc:
         _erreur(request, exc)
     return redirect("garage:immobilisation_detail", pk=pk)
 
+
+
+@login_required
+def immobilisation_indemnite_assurance(request, pk):
+    """Enregistre l'accord d'indemnisation après la sortie d'un bien détruit."""
+    if request.method != "POST":
+        return redirect("garage:immobilisation_detail", pk=pk)
+    sortie = get_object_or_404(
+        SortieImmobilisation.objects.select_related("immobilisation"),
+        immobilisation_id=pk,
+    )
+    try:
+        date_indemnisation = datetime.date.fromisoformat(request.POST.get("date_indemnisation", ""))
+        montant = _decimal(request.POST.get("montant_indemnite"))
+        prefixe_produit = "82" if sortie.mode_comptable == SortieImmobilisation.HAO else "754"
+        compte_produit = Compte.objects.filter(
+            pk=request.POST.get("compte_produit_indemnite") or None,
+            actif=True, numero__startswith=prefixe_produit,
+        ).first()
+        if compte_produit is None:
+            raise ValidationError(f"Choisissez un compte de produit actif commençant par {prefixe_produit}.")
+        compte_contrepartie = Compte.objects.filter(
+            pk=request.POST.get("compte_contrepartie_indemnite") or None, actif=True,
+        ).first()
+        if compte_contrepartie is None:
+            raise ValidationError("Choisissez le compte de créance ou de trésorerie de l'indemnité.")
+        tiers_assureur = None
+        if compte_contrepartie.numero.startswith("485") or compte_contrepartie.numero.startswith("414"):
+            tiers_assureur = Tiers.objects.filter(
+                pk=request.POST.get("tiers_assureur") or None,
+                actif=True, type_tiers=Tiers.FOURNISSEUR,
+            ).first()
+            if tiers_assureur is None:
+                raise ValidationError("Choisissez l'assureur dans les tiers fournisseurs actifs.")
+        journal = Journal.objects.filter(
+            pk=request.POST.get("journal_indemnite") or None, type_journal=Journal.TYPE_OD,
+        ).first()
+        if journal is None:
+            raise ValidationError("Choisissez un journal OD ouvert.")
+        resultat = comptabiliser_indemnite_assurance(
+            sortie, date_indemnisation, montant, compte_produit, compte_contrepartie,
+            journal, tiers_assureur=tiers_assureur,
+            reference_indemnisation=request.POST.get("reference_indemnisation", ""),
+            utilisateur=request.user,
+        )
+        messages.success(
+            request,
+            f"Indemnité d'assurance {resultat.montant_indemnite:,.0f} FCFA comptabilisée : "
+            f"pièce {resultat.ecriture_indemnite.numero}.".replace(",", " "),
+        )
+    except (ValidationError, ValueError) as exc:
+        _erreur(request, exc)
+    return redirect("garage:immobilisation_detail", pk=pk)
 
 
 @login_required
