@@ -753,18 +753,13 @@ def _cumul_initial_sans_depreciation(immobilisation, date_exclusive):
 
 
 def _cumul_theorique(immobilisation, date_exclusive):
-    """Cumul selon le mode choisi, recalculé après chaque dépréciation/reprise.
+    """Cumul du mode choisi, recalculé après chaque dépréciation ou reprise.
 
-    Le linéaire répartit la base au prorata des jours restants. SOFTY applique
-    les poids décroissants sur les années d'utilisation. Après un ajustement,
-    les dotations déjà passées restent figées et le plan restant est recalculé
-    sur la VNC diminuée du solde 29, sans dépasser le plan initial lors d'une reprise.
-
-    Une évaluation est enregistrée après les dotations de sa date. Le nouveau
-    plan prend donc effet le lendemain : la VNC après ajustement, diminuée de
-    la valeur résiduelle, est répartie sur les jours d'utilisation restants.
-    Les dotations antérieures restent inchangées et les reprises ne peuvent
-    jamais porter la base au-delà du coût amortissable initial.
+    Une évaluation est enregistrée après les dotations de sa date : le nouveau
+    plan prend effet le lendemain. Le linéaire répartit la VNC amortissable sur
+    les jours restants ; SOFTY conserve les poids décroissants des années
+    restant à courir, renormalisés sur la nouvelle base. Les dotations passées
+    restent figées et une reprise ne dépasse jamais le plan initial.
     """
     debut = immobilisation.date_mise_en_service
     fin = date_fin_amortissement(immobilisation)
