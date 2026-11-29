@@ -1,6 +1,6 @@
 """États du transport : recette journalière par gare, rentabilité par ligne, véhicule ou départ."""
 from collections import OrderedDict
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Q
 
@@ -120,15 +120,73 @@ def _lignes_vehicules(debut, fin):
             .select_related("ecriture__journal", "compte", "vehicule"))
 
 
+def _kilometrage_vehicules(debut, fin, vehicule_id=None):
+    """Km issus des voyages clôturés ; un compteur absent reste explicitement non mesuré."""
+    from django.db.models import Case, Count, ExpressionWrapper, F, IntegerField, Sum, When
+
+    departs = Depart.objects.filter(
+        date__range=(debut, fin), statut=Depart.CLOTURE, vehicule__isnull=False,
+    )
+    if vehicule_id is not None:
+        departs = departs.filter(vehicule_id=vehicule_id)
+    mesures = (
+        departs.annotate(
+            km_valide=Case(
+                When(
+                    km_depart__isnull=False,
+                    km_arrivee__isnull=False,
+                    km_arrivee__gte=F("km_depart"),
+                    then=ExpressionWrapper(
+                        F("km_arrivee") - F("km_depart"),
+                        output_field=IntegerField(),
+                    ),
+                ),
+                default=None,
+                output_field=IntegerField(),
+            )
+        )
+        .values("vehicule_id")
+        .annotate(
+            km_voyages=Sum("km_valide"),
+            departs_clotures=Count("pk"),
+            departs_avec_compteur=Count("km_valide"),
+        )
+    )
+    resultat = {}
+    for ligne in mesures:
+        departs_clotures = ligne["departs_clotures"]
+        departs_avec_compteur = ligne["departs_avec_compteur"]
+        resultat[ligne["vehicule_id"]] = {
+            "km_voyages": ligne["km_voyages"] or 0,
+            "departs_clotures": departs_clotures,
+            "departs_avec_compteur": departs_avec_compteur,
+            "departs_sans_compteur": departs_clotures - departs_avec_compteur,
+        }
+    return resultat
+
+
+def cout_par_kilometre(depenses, km_voyages, departs_clotures, departs_sans_compteur):
+    """Charges de classe 6 validées / km des voyages clôturés, seulement si les compteurs sont complets."""
+    if departs_clotures <= 0 or departs_sans_compteur or km_voyages <= 0:
+        return None
+    return (
+        Decimal(str(depenses or ZERO)) / Decimal(str(km_voyages))
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def balance_vehicules(debut, fin):
     """Par véhicule, sur toutes les écritures (au siège : toutes les agences) : recettes (classe 7), dépenses
     (classe 6), résultat, et détail des recettes voyageurs / colis et des principales dépenses."""
     from .models import ParametresTransport, Vehicule
 
     p = ParametresTransport.get()
-    lignes = OrderedDict((v.pk, {"vehicule": v, "voyageurs": ZERO, "colis": ZERO, "autres_recettes": ZERO, "recettes": ZERO,
-                                 "carburant": ZERO, "entretien": ZERO, "autres_depenses": ZERO, "depenses": ZERO})
-                         for v in Vehicule.objects.all())
+    kilometrages = _kilometrage_vehicules(debut, fin)
+    lignes = OrderedDict((v.pk, {
+        "vehicule": v, "voyageurs": ZERO, "colis": ZERO, "autres_recettes": ZERO, "recettes": ZERO,
+        "carburant": ZERO, "entretien": ZERO, "autres_depenses": ZERO, "depenses": ZERO,
+        "km_voyages": 0, "departs_clotures": 0, "departs_avec_compteur": 0,
+        "departs_sans_compteur": 0, "cout_km": None,
+    }) for v in Vehicule.objects.all())
     for l in _lignes_vehicules(debut, fin):
         g, numero, net = lignes[l.vehicule_id], l.compte.numero, l.credit - l.debit
         if numero.startswith("7"):
@@ -142,7 +200,11 @@ def balance_vehicules(debut, fin):
             g["depenses"] -= net
     resultat = []
     for g in lignes.values():
+        g.update(kilometrages.get(g["vehicule"].pk, {}))
         g["resultat"] = g["recettes"] - g["depenses"]
+        g["cout_km"] = cout_par_kilometre(
+            g["depenses"], g["km_voyages"], g["departs_clotures"], g["departs_sans_compteur"],
+        )
         if g["recettes"] or g["depenses"] or g["vehicule"].actif:
             resultat.append(g)
     return resultat
@@ -239,7 +301,7 @@ def rapport_journalier(jour):
 
 
 def activite_vehicule(vehicule, debut, fin):
-    """Vue d'ensemble d'un véhicule sur la période : voyages, colis, carburant, réparations."""
+    """Vue d'ensemble : carburant, garage, km des voyages clôturés et coût kilométrique comptable."""
     from apps.garage.models import OrdreReparation, PleinCarburant
 
     pleins = list(PleinCarburant.objects.filter(vehicule=vehicule, date__range=(debut, fin)).order_by("date", "pk"))
@@ -250,11 +312,30 @@ def activite_vehicule(vehicule, debut, fin):
         conso = (litres * 100 / (releves[-1].kilometrage - releves[0].kilometrage)).quantize(Decimal("0.1"))
     reparations = list(OrdreReparation.objects.filter(vehicule=vehicule, date_entree__lte=fin)
                        .exclude(statut=OrdreReparation.ANNULE).filter(models_q_sortie(debut)))
-    return {"litres": sum((p.litres for p in pleins), ZERO), "cout_carburant": sum((p.montant for p in pleins), ZERO),
-            "consommation": conso, "km": (releves[-1].kilometrage - releves[0].kilometrage) if len(releves) >= 2 else None,
-            "pleins": pleins[-10:][::-1], "reparations": reparations,
-            "jours_garage": sum((r.immobilisation_jours for r in reparations), 0),
-            "colis": Colis.objects.filter(depart__vehicule=vehicule, depart__date__range=(debut, fin)).exclude(statut=Colis.ANNULE).count()}
+    mesures = _kilometrage_vehicules(debut, fin, vehicule.pk).get(vehicule.pk, {
+        "km_voyages": 0, "departs_clotures": 0, "departs_avec_compteur": 0, "departs_sans_compteur": 0,
+    })
+    depenses_comptables = sum(
+        (l.debit - l.credit for l in _lignes_vehicules(debut, fin).filter(
+            vehicule=vehicule, compte__numero__startswith="6",
+        )),
+        ZERO,
+    )
+    return {
+        "litres": sum((p.litres for p in pleins), ZERO),
+        "cout_carburant": sum((p.montant for p in pleins), ZERO),
+        "consommation": conso,
+        "km": (releves[-1].kilometrage - releves[0].kilometrage) if len(releves) >= 2 else None,
+        "pleins": pleins[-10:][::-1],
+        "reparations": reparations,
+        "jours_garage": sum((r.immobilisation_jours for r in reparations), 0),
+        "colis": Colis.objects.filter(depart__vehicule=vehicule, depart__date__range=(debut, fin)).exclude(statut=Colis.ANNULE).count(),
+        **mesures,
+        "depenses_comptables": depenses_comptables,
+        "cout_km": cout_par_kilometre(
+            depenses_comptables, mesures["km_voyages"], mesures["departs_clotures"], mesures["departs_sans_compteur"],
+        ),
+    }
 
 
 def models_q_sortie(debut):

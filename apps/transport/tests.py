@@ -354,6 +354,54 @@ class ComptesVehiculesTests(TestCase):
         car.assurance_echeance = jour - datetime.timedelta(days=1)
         self.assertIn("Assurance expirée", car.alertes()[0])
 
+    def test_cout_km_utilise_charges_comptables_et_refuse_un_compteur_manquant(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        from . import etats
+
+        jour = datetime.date.today()
+        car = Vehicule.objects.create(
+            immatriculation="TEST-KM-01", designation="Véhicule test coût/km", nombre_places=50,
+        )
+        chauffeur = Chauffeur.objects.first()
+        ligne = Ligne.objects.first()
+        Depart.objects.create(
+            ligne=ligne, date=jour, heure=datetime.time(20, 0), vehicule=car, chauffeur=chauffeur,
+            statut=Depart.CLOTURE, km_depart=1000, km_arrivee=1250,
+        )
+        DepenseVehicule(
+            date=jour, vehicule=car, nature=DepenseVehicule.CARBURANT, montant=8000,
+            caisse=Journal.objects.get(code="CA"),
+        ).enregistrer()
+
+        activite = etats.activite_vehicule(car, jour, jour)
+        self.assertEqual(activite["km_voyages"], 250)
+        self.assertEqual(activite["departs_clotures"], 1)
+        self.assertEqual(activite["departs_avec_compteur"], 1)
+        self.assertEqual(activite["departs_sans_compteur"], 0)
+        self.assertEqual(activite["depenses_comptables"], Decimal("8000"))
+        self.assertEqual(activite["cout_km"], Decimal("32.00"))
+
+        balance = next(l for l in etats.balance_vehicules(jour, jour) if l["vehicule"] == car)
+        self.assertEqual((balance["km_voyages"], balance["cout_km"]), (250, Decimal("32.00")))
+
+        Depart.objects.create(
+            ligne=ligne, date=jour, heure=datetime.time(21, 0), vehicule=car, chauffeur=chauffeur,
+            statut=Depart.CLOTURE,
+        )
+        activite_incomplete = etats.activite_vehicule(car, jour, jour)
+        self.assertEqual(activite_incomplete["departs_sans_compteur"], 1)
+        self.assertIsNone(activite_incomplete["cout_km"])
+        balance_incomplete = next(l for l in etats.balance_vehicules(jour, jour) if l["vehicule"] == car)
+        self.assertEqual(balance_incomplete["departs_sans_compteur"], 1)
+        self.assertIsNone(balance_incomplete["cout_km"])
+
+        self.client.force_login(get_user_model().objects.create_superuser("admin-km", "", "x"))
+        page = self.client.get(reverse("transport:vehicule_fiche", args=[car.pk]) + f"?du={jour}&au={jour}")
+        self.assertContains(page, "Coût kilométrique")
+        self.assertContains(page, "voyages clôturés")
+
 
 class JourneeAgenceTests(TestCase):
     """Chaque service saisit dans son logiciel ; le rapport de la Direction et la fiche du véhicule regroupent tout."""

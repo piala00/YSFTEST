@@ -32,6 +32,17 @@
   <div class="col-md-3"><div class="card card-body h-100"><div class="text-muted">Personnel affecté</div>
     {% for e in chauffeurs %}<div>{{ e.nom }} <span class="text-muted">{{ e.poste }}</span></div>{% empty %}<span class="text-muted">aucun</span>{% endfor %}</div></div>
 </div>
+<div class="row g-3 mb-3 small">
+  <div class="col-md-4"><div class="card card-body h-100"><div class="text-muted">Km des voyages clôturés</div>
+    <div class="fs-5 fw-semibold">{{ activite.km_voyages|montant }} km</div>
+    <span class="text-muted">{{ activite.departs_avec_compteur }}/{{ activite.departs_clotures }} voyage(s) avec compteur complet</span></div></div>
+  <div class="col-md-4"><div class="card card-body h-100"><div class="text-muted">Coût kilométrique</div>
+    <div class="fs-5 fw-semibold">{% if activite.cout_km is not None %}{{ activite.cout_km|floatformat:2 }} FCFA/km{% else %}Non calculable{% endif %}</div>
+    {% if activite.departs_sans_compteur %}<span class="text-muted">{{ activite.departs_sans_compteur }} voyage(s) clôturé(s) sans compteur complet</span>{% else %}<span class="text-muted">Charges générales validées / km mesurés</span>{% endif %}</div></div>
+  <div class="col-md-4"><div class="card card-body h-100"><div class="text-muted">Charges comptables du véhicule</div>
+    <div class="fs-5 fw-semibold">{{ activite.depenses_comptables|montant }}</div>
+    <span class="text-muted">Comptes de classe 6 validés et imputés au véhicule</span></div></div>
+</div>
 <div class="row g-3">
   <div class="col-lg-4"><div class="card"><div class="card-header bg-white fw-semibold small">Fiche</div><table class="table table-sm mb-0 small"><tbody>
     <tr><th>Type</th><td>{{ vehicule.get_type_vehicule_display }} · {{ vehicule.nombre_places }} places</td></tr>

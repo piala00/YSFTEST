@@ -601,9 +601,15 @@ def balance_vehicules(request):
 
     debut, fin = _periode(request)
     lignes = etats.balance_vehicules(debut, fin)
-    totaux = {cle: sum((l[cle] for l in lignes), ZERO) for cle in ("voyageurs", "colis", "autres_recettes", "recettes",
-                                                                  "carburant", "entretien", "autres_depenses", "depenses",
-                                                                  "resultat")}
+    totaux = {cle: sum((l[cle] for l in lignes), ZERO) for cle in (
+        "voyageurs", "colis", "autres_recettes", "recettes", "carburant", "entretien",
+        "autres_depenses", "depenses", "resultat",
+    )}
+    for cle in ("km_voyages", "departs_clotures", "departs_avec_compteur", "departs_sans_compteur"):
+        totaux[cle] = sum((l[cle] for l in lignes), 0)
+    totaux["cout_km"] = etats.cout_par_kilometre(
+        totaux["depenses"], totaux["km_voyages"], totaux["departs_clotures"], totaux["departs_sans_compteur"],
+    )
     return render(request, "transport/balance_vehicules.html", {"du": debut, "au": fin, "lignes": lignes, "totaux": totaux})
 
 
