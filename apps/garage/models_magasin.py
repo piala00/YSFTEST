@@ -10,6 +10,7 @@ Un achat n'est donc jamais une charge tant qu'il est en stock ; une sortie n'est
 Comptes proposés par catégorie, modifiables par article : à valider par l'expert-comptable.
 """
 import calendar
+import copy
 import uuid
 from datetime import date, timedelta
 from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
@@ -565,6 +566,14 @@ def comptabiliser_ajustement_depreciation(
 
     pk = getattr(immobilisation, "pk", immobilisation)
     fiche = Immobilisation.objects.select_for_update().select_related("vehicule").get(pk=pk)
+    affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
+        immobilisation_nouvelle=fiche,
+    ).first()
+    if affectation_remploi and affectation_remploi.solde > ZERO:
+        raise ValidationError(
+            "Une plus-value à réinvestir est encore reprise au rythme des amortissements : "
+            "la dépréciation de ce bien exige une régularisation fiscale préalable."
+        )
     if date_evaluation < fiche.date_acquisition:
         raise ValidationError("La date d'évaluation ne peut précéder l'acquisition.")
     if date_evaluation > timezone.localdate():
@@ -1030,6 +1039,7 @@ def comptabiliser_dotation(
     )
     dotation.full_clean()
     dotation.save()
+    _comptabiliser_reprise_plus_value_dotation(dotation, utilisateur)
     return dotation
 
 
@@ -1447,6 +1457,14 @@ def comptabiliser_decomptabilisation(sortie, utilisateur=None):
     fiche = Immobilisation.objects.select_for_update().select_related(
         "compte_immobilisation", "compte_amortissement", "vehicule",
     ).get(pk=sortie.immobilisation_id)
+    affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
+        immobilisation_nouvelle_id=sortie.immobilisation_id,
+    ).first()
+    if affectation_remploi and affectation_remploi.solde > ZERO:
+        raise ValidationError(
+            "Le bien porte encore un solde de plus-value à réinvestir en compte 152. "
+            "Régularisez ce suivi avant sa sortie du patrimoine."
+        )
     date_sortie = sortie.date_sortie
     if date_sortie < sortie.date_facture:
         raise ValidationError("La sortie du patrimoine ne peut précéder la facture.")
@@ -1518,6 +1536,14 @@ def comptabiliser_sortie(
     ).get(pk=pk)
     if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
         raise ValidationError("Cette immobilisation a déjà été sortie du patrimoine.")
+    affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
+        immobilisation_nouvelle=fiche,
+    ).first()
+    if affectation_remploi and affectation_remploi.solde > ZERO:
+        raise ValidationError(
+            "Le bien porte encore un solde de plus-value à réinvestir en compte 152. "
+            "Régularisez ce suivi avant sa sortie du patrimoine."
+        )
     if date_sortie < fiche.date_acquisition:
         raise ValidationError("La date de sortie ne peut précéder l'acquisition.")
     if type_sortie == SortieImmobilisation.CESSION:
@@ -1880,3 +1906,428 @@ def comptabiliser_echange_immobilisation(
     echange.save()
     return echange
 
+
+
+class EngagementPlusValueReinvestissement(models.Model):
+    """Engagement fiscal facultatif de réemploi d'une plus-value de cession."""
+
+    sortie = models.ForeignKey(
+        SortieImmobilisation, on_delete=models.PROTECT, related_name="engagements_plus_value",
+    )
+    date_constitution = models.DateField()
+    date_limite_remploi = models.DateField()
+    montant_engage = models.DecimalField(max_digits=14, decimal_places=0)
+    reference_fiscale = models.CharField(max_length=200)
+    eligibilite_fiscale_confirmee = models.BooleanField(default=False)
+    compte_851 = models.ForeignKey("comptabilite.Compte", on_delete=models.PROTECT, related_name="+")
+    compte_152 = models.ForeignKey("comptabilite.Compte", on_delete=models.PROTECT, related_name="+")
+    compte_861 = models.ForeignKey("comptabilite.Compte", on_delete=models.PROTECT, related_name="+")
+    journal = models.ForeignKey("comptabilite.Journal", on_delete=models.PROTECT, related_name="+")
+    ecriture_constitution = models.OneToOneField(
+        "comptabilite.Ecriture", null=True, blank=True, on_delete=models.PROTECT, related_name="+",
+    )
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-date_constitution", "pk"]
+        verbose_name = "Engagement de réinvestissement de plus-value"
+        verbose_name_plural = "Engagements de réinvestissement de plus-value"
+        constraints = [
+            models.UniqueConstraint(fields=["sortie"], name="garage_pv_eng_sortie_uq"),
+        ]
+
+    def __str__(self):
+        return f"Réemploi {self.sortie.immobilisation.numero} — {self.montant_engage:,.0f} FCFA"
+
+    @property
+    def montant_affecte(self):
+        return sum(self.affectations.values_list("montant_remploye", flat=True), ZERO)
+
+    @property
+    def montant_non_remploye(self):
+        if ReprisePlusValueNonRemploi.objects.filter(engagement_id=self.pk).exists():
+            return ZERO
+        return max(ZERO, self.montant_engage - self.montant_affecte)
+
+    @property
+    def montant_repris(self):
+        reprises_amortissement = sum(
+            ReprisePlusValueAmortissement.objects.filter(
+                affectation__engagement_id=self.pk,
+            ).values_list("montant", flat=True),
+            ZERO,
+        )
+        reprise_non_remploi = ReprisePlusValueNonRemploi.objects.filter(
+            engagement_id=self.pk,
+        ).values_list("montant", flat=True).first() or ZERO
+        return reprises_amortissement + reprise_non_remploi
+
+    @property
+    def solde(self):
+        return max(ZERO, self.montant_engage - self.montant_repris)
+
+    def clean(self):
+        erreurs = {}
+        if self.sortie_id:
+            sortie = self.sortie
+            if sortie.type_sortie != SortieImmobilisation.CESSION:
+                erreurs["sortie"] = "Seule une cession d'immobilisation peut ouvrir un engagement de réemploi."
+            if not sortie.ecriture_vente_id or not sortie.ecriture_sortie_id:
+                erreurs["sortie"] = "La facture et la sortie OD doivent être comptabilisées avant l'engagement."
+            if sortie.resultat_cession <= ZERO:
+                erreurs["montant_engage"] = "La cession ne dégage aucune plus-value positive à réinvestir."
+            if self.date_constitution and sortie.date_sortie:
+                from apps.core.models import Exercice
+
+                exercice_cession = Exercice.pour_date(sortie.date_sortie)
+                exercice_constitution = Exercice.pour_date(self.date_constitution)
+                if exercice_cession.pk != exercice_constitution.pk:
+                    erreurs["date_constitution"] = "La constitution doit intervenir dans l'exercice de la cession."
+                elif self.date_constitution != exercice_cession.date_fin:
+                    erreurs["date_constitution"] = "L'engagement doit être constitué à la clôture de l'exercice de cession."
+        if self.date_constitution and self.date_limite_remploi:
+            if self.date_limite_remploi <= self.date_constitution:
+                erreurs["date_limite_remploi"] = "La date limite doit être postérieure à la clôture de constitution."
+        if self.montant_engage <= ZERO:
+            erreurs["montant_engage"] = "Le montant engagé doit être strictement positif."
+        if self.sortie_id and self.montant_engage > max(ZERO, self.sortie.resultat_cession):
+            erreurs["montant_engage"] = "Le montant engagé ne peut dépasser la plus-value comptable de la cession."
+        if not self.eligibilite_fiscale_confirmee:
+            erreurs["eligibilite_fiscale_confirmee"] = (
+                "Confirmez l'éligibilité du dispositif après validation de la législation fiscale applicable."
+            )
+        if not (self.reference_fiscale or "").strip():
+            erreurs["reference_fiscale"] = "Indiquez le texte fiscal, la décision ou l'avis qui autorise le réemploi."
+        for champ, prefixe in (("compte_851", "851"), ("compte_152", "152"), ("compte_861", "861")):
+            compte = getattr(self, champ, None)
+            if compte is None or not compte.actif or not compte.numero.startswith(prefixe):
+                erreurs[champ] = f"Choisissez un compte actif commençant par {prefixe}."
+        if self.journal_id and self.journal.type_journal != "OD":
+            erreurs["journal"] = "La provision et ses reprises doivent passer dans un journal OD."
+        if self.ecriture_constitution_id and not self.ecriture_constitution.equilibree:
+            erreurs["ecriture_constitution"] = "L'écriture de constitution doit être équilibrée."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
+class AffectationPlusValueReinvestissement(models.Model):
+    """Part de l'engagement affectée à un nouvel actif amortissable."""
+
+    engagement = models.ForeignKey(
+        EngagementPlusValueReinvestissement, on_delete=models.PROTECT, related_name="affectations",
+    )
+    immobilisation_nouvelle = models.ForeignKey(
+        Immobilisation, on_delete=models.PROTECT, related_name="remplois_plus_value",
+    )
+    date_remploi = models.DateField()
+    montant_remploye = models.DecimalField(max_digits=14, decimal_places=0)
+    reference_remploi = models.CharField(max_length=50)
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date_remploi", "pk"]
+        verbose_name = "Affectation d'une plus-value réinvestie"
+        verbose_name_plural = "Affectations de plus-values réinvesties"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["immobilisation_nouvelle"], name="garage_pv_aff_asset_uq",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.immobilisation_nouvelle.numero} — {self.montant_remploye:,.0f} FCFA"
+
+    @property
+    def montant_repris(self):
+        return sum(self.reprises.values_list("montant", flat=True), ZERO)
+
+    @property
+    def solde(self):
+        return max(ZERO, self.montant_remploye - self.montant_repris)
+
+    def clean(self):
+        erreurs = {}
+        if self.montant_remploye <= ZERO:
+            erreurs["montant_remploye"] = "Le montant réinvesti doit être strictement positif."
+        if not (self.reference_remploi or "").strip():
+            erreurs["reference_remploi"] = "Indiquez la facture ou la pièce d'acquisition du nouvel actif."
+        if self.engagement_id and self.immobilisation_nouvelle_id:
+            engagement = self.engagement
+            nouvelle = self.immobilisation_nouvelle
+            if ReprisePlusValueNonRemploi.objects.filter(engagement_id=engagement.pk).exists():
+                erreurs["engagement"] = "L'engagement a déjà été repris pour absence de réemploi."
+            if nouvelle.pk == engagement.sortie.immobilisation_id:
+                erreurs["immobilisation_nouvelle"] = "L'ancien bien cédé ne peut pas être son propre remploi."
+            if not nouvelle.ecriture_acquisition_id:
+                erreurs["immobilisation_nouvelle"] = "Le nouvel actif doit être lié à une écriture d'acquisition."
+            if nouvelle.date_remise if False else False:
+                pass
+            if not nouvelle.date_mise_en_service or not nouvelle.duree_mois:
+                erreurs["immobilisation_nouvelle"] = "Le nouvel actif doit disposer d'un plan d'amortissement complet."
+            if nouvelle.dotations.exists():
+                erreurs["immobilisation_nouvelle"] = "Affectez le remploi avant la première dotation du nouvel actif."
+            if nouvelle.ajustements_depreciation.exists():
+                erreurs["immobilisation_nouvelle"] = "Un actif déjà déprécié ne peut pas recevoir cette affectation automatique."
+            if SortieImmobilisation.objects.filter(immobilisation=nouvelle).exists():
+                erreurs["immobilisation_nouvelle"] = "Un actif déjà sorti ne peut pas recevoir un remploi."
+            if nouvelle.valeur_origine - nouvelle.valeur_residuelle < self.montant_remploye:
+                erreurs["montant_remploye"] = "Le remploi dépasse la base amortissable du nouvel actif."
+            if self.date_remploi != nouvelle.date_acquisition:
+                erreurs["date_remploi"] = "La date de remploi doit correspondre à la date d'acquisition du nouvel actif."
+            if self.date_remploi < engagement.sortie.date_sortie:
+                erreurs["date_remploi"] = "Le nouvel actif a été acquis avant la cession génératrice de la plus-value."
+            if self.date_remploi > engagement.date_limite_remploi:
+                erreurs["date_remploi"] = "L'acquisition du nouvel actif dépasse la date limite de réemploi."
+            deja_affecte = sum(
+                engagement.affectations.exclude(pk=self.pk).values_list("montant_remploye", flat=True),
+                ZERO,
+            )
+            if deja_affecte + self.montant_remploye > engagement.montant_engage:
+                erreurs["montant_remploye"] = "Les affectations cumulées dépassent l'engagement constitué."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
+class ReprisePlusValueAmortissement(models.Model):
+    """Reprise annuelle de la provision au rythme de l'écart d'amortissement."""
+
+    affectation = models.ForeignKey(
+        AffectationPlusValueReinvestissement, on_delete=models.PROTECT, related_name="reprises",
+    )
+    dotation = models.ForeignKey(
+        DotationAmortissement, on_delete=models.PROTECT, related_name="reprises_plus_value",
+    )
+    montant = models.DecimalField(max_digits=14, decimal_places=0)
+    ecriture = models.OneToOneField("comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+")
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["dotation__date_fin", "pk"]
+        verbose_name = "Reprise de plus-value par amortissement"
+        verbose_name_plural = "Reprises de plus-value par amortissement"
+        constraints = [
+            models.UniqueConstraint(fields=["dotation"], name="garage_pv_reprise_dot_uq"),
+        ]
+
+    def clean(self):
+        erreurs = {}
+        if self.montant <= ZERO:
+            erreurs["montant"] = "La reprise doit être strictement positive."
+        if self.affectation_id and self.dotation_id:
+            if self.dotation.immobilisation_id != self.affectation.immobilisation_nouvelle_id:
+                erreurs["dotation"] = "La dotation doit appartenir au nouvel actif concerné."
+        if self.ecriture_id and not self.ecriture.equilibree:
+            erreurs["ecriture"] = "L'écriture de reprise doit être équilibrée."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
+class ReprisePlusValueNonRemploi(models.Model):
+    """Reprise de la part non affectée lorsque le délai fiscal est expiré."""
+
+    engagement = models.ForeignKey(
+        EngagementPlusValueReinvestissement, on_delete=models.PROTECT, related_name="reprises_non_remploi",
+    )
+    date_reprise = models.DateField()
+    montant = models.DecimalField(max_digits=14, decimal_places=0)
+    reference = models.CharField(max_length=50)
+    ecriture = models.OneToOneField("comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+")
+    cree_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["date_reprise", "pk"]
+        verbose_name = "Reprise de plus-value non réinvestie"
+        verbose_name_plural = "Reprises de plus-values non réinvesties"
+        constraints = [
+            models.UniqueConstraint(fields=["engagement"], name="garage_pv_nonremploi_uq"),
+        ]
+
+    def clean(self):
+        erreurs = {}
+        if self.date_reprise < self.engagement.date_limite_remploi:
+            erreurs["date_reprise"] = "La reprise pour absence de réemploi ne peut précéder la date limite."
+        if self.montant <= ZERO:
+            erreurs["montant"] = "Le montant de reprise doit être strictement positif."
+        if not (self.reference or "").strip():
+            erreurs["reference"] = "Indiquez la référence de la décision de reprise."
+        if self.ecriture_id and not self.ecriture.equilibree:
+            erreurs["ecriture"] = "L'écriture de reprise doit être équilibrée."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
+@transaction.atomic
+def constituer_engagement_plus_value(
+    sortie, date_constitution, date_limite_remploi, montant_engage,
+    compte_851, compte_152, compte_861, journal, reference_fiscale,
+    eligibilite_fiscale_confirmee=False, utilisateur=None,
+):
+    """Constitue 851/152 à la clôture de l'exercice de cession, sur validation fiscale explicite."""
+    from apps.comptabilite.services import creer_ecriture
+
+    pk = getattr(sortie, "pk", sortie)
+    sortie = SortieImmobilisation.objects.select_for_update().select_related("immobilisation").get(pk=pk)
+    if EngagementPlusValueReinvestissement.objects.filter(sortie=sortie).exists():
+        raise ValidationError("Un engagement de réemploi existe déjà pour cette cession.")
+    montant = Decimal(str(montant_engage or 0))
+    engagement = EngagementPlusValueReinvestissement(
+        sortie=sortie, date_constitution=date_constitution,
+        date_limite_remploi=date_limite_remploi, montant_engage=montant,
+        reference_fiscale=(reference_fiscale or "").strip(),
+        eligibilite_fiscale_confirmee=bool(eligibilite_fiscale_confirmee),
+        compte_851=compte_851, compte_152=compte_152, compte_861=compte_861,
+        journal=journal, cree_par=utilisateur,
+    )
+    engagement.full_clean(exclude=["ecriture_constitution"])
+    ecriture = creer_ecriture(
+        journal, date_constitution,
+        f"Engagement de réemploi de plus-value {sortie.immobilisation.numero}",
+        [
+            {"compte": compte_851, "debit": montant},
+            {"compte": compte_152, "credit": montant},
+        ],
+        reference=f"PV-{sortie.immobilisation.numero}-{date_constitution:%Y%m%d}",
+        origine=f"PVRC:{sortie.immobilisation.uid.hex}:{date_constitution:%y%m%d}",
+    )
+    engagement.ecriture_constitution = ecriture
+    engagement.full_clean()
+    engagement.save()
+    return engagement
+
+
+@transaction.atomic
+def affecter_remploi_plus_value(engagement, immobilisation_nouvelle, montant_remploye, reference_remploi, utilisateur=None):
+    """Affecte une partie de l'engagement à un actif acquis dans le délai et avant sa première dotation."""
+    pk_engagement = getattr(engagement, "pk", engagement)
+    pk_immobilisation = getattr(immobilisation_nouvelle, "pk", immobilisation_nouvelle)
+    engagement = EngagementPlusValueReinvestissement.objects.select_for_update().get(pk=pk_engagement)
+    nouvelle = Immobilisation.objects.select_for_update().get(pk=pk_immobilisation)
+    affectation = AffectationPlusValueReinvestissement(
+        engagement=engagement, immobilisation_nouvelle=nouvelle,
+        date_remploi=nouvelle.date_acquisition,
+        montant_remploye=Decimal(str(montant_remploye or 0)),
+        reference_remploi=(reference_remploi or "").strip(), cree_par=utilisateur,
+    )
+    affectation.full_clean()
+    affectation.save()
+    return affectation
+
+
+@transaction.atomic
+def comptabiliser_reprise_non_remploi(engagement, date_reprise, reference, utilisateur=None):
+    """Reprend la fraction non affectée après expiration du délai fiscal saisi."""
+    from apps.comptabilite.services import creer_ecriture
+    from apps.core.models import Exercice
+
+    pk = getattr(engagement, "pk", engagement)
+    engagement = EngagementPlusValueReinvestissement.objects.select_for_update().select_related(
+        "sortie__immobilisation", "compte_152", "compte_861", "journal",
+    ).get(pk=pk)
+    if ReprisePlusValueNonRemploi.objects.filter(engagement=engagement).exists():
+        raise ValidationError("La fraction non réinvestie a déjà été reprise.")
+    if date_reprise < engagement.date_limite_remploi:
+        raise ValidationError("La date de reprise doit atteindre la date limite de réemploi.")
+    Exercice.pour_date(date_reprise)
+    montant = engagement.montant_non_remploye
+    if montant <= ZERO:
+        raise ValidationError("Aucun montant non réinvesti ne reste à reprendre.")
+    reference = (reference or "").strip()
+    if not reference:
+        raise ValidationError("Indiquez la référence de la décision de reprise.")
+    ecriture = creer_ecriture(
+        engagement.journal, date_reprise,
+        f"Reprise de plus-value non réinvestie {engagement.sortie.immobilisation.numero}",
+        [
+            {"compte": engagement.compte_152, "debit": montant},
+            {"compte": engagement.compte_861, "credit": montant},
+        ],
+        reference=reference,
+        origine=f"PVNR:{engagement.sortie.immobilisation.uid.hex}:{date_reprise:%y%m%d}",
+    )
+    reprise = ReprisePlusValueNonRemploi(
+        engagement=engagement, date_reprise=date_reprise, montant=montant,
+        reference=reference, ecriture=ecriture, cree_par=utilisateur,
+    )
+    reprise.full_clean()
+    reprise.save()
+    return reprise
+
+
+def _comptabiliser_reprise_plus_value_dotation(dotation, utilisateur=None):
+    """Reprend 152/861 selon l'écart cumulé entre amortissement normal et base réduite."""
+    from apps.comptabilite.services import creer_ecriture
+
+    allocation = AffectationPlusValueReinvestissement.objects.select_for_update().select_related(
+        "engagement__compte_152", "engagement__compte_861", "engagement__journal",
+    ).filter(immobilisation_nouvelle=dotation.immobilisation).first()
+    if allocation is None or allocation.solde <= ZERO:
+        return None
+    fiche = dotation.immobilisation
+    if fiche.ajustements_depreciation.exists():
+        raise ValidationError(
+            "Une dépréciation est en cours sur le nouvel actif : la reprise fiscale du remploi "
+            "doit être recalculée avant de poursuivre les dotations."
+        )
+    if dotation.date_debut < allocation.date_remploi:
+        raise ValidationError("La dotation précède la date d'acquisition retenue pour le remploi.")
+
+    base_reduite = fiche.valeur_origine - fiche.valeur_residuelle - allocation.montant_remploye
+    if base_reduite < ZERO:
+        raise ValidationError("Le montant réinvesti dépasse la base amortissable du nouvel actif.")
+    if fiche.mode_amortissement == Immobilisation.UNITE_OEUVRE:
+        total_unites = fiche.unites_oeuvre_prevues or ZERO
+        if total_unites <= ZERO:
+            raise ValidationError("Configurez les unités d'œuvre du nouvel actif.")
+        unites_cumulees = sum(
+            (d.unites_oeuvre_consommees or ZERO for d in fiche.dotations.all()),
+            ZERO,
+        )
+        reduced_cumul = _arrondir_fcfa(
+            base_reduite * min(unites_cumulees, total_unites) / total_unites
+        )
+    else:
+        copie = copy.copy(fiche)
+        copie.pk = None
+        copie._state.adding = True
+        copie.valeur_origine = fiche.valeur_origine - allocation.montant_remploye
+        reduced_cumul = _cumul_theorique(
+            copie, dotation.date_fin + timedelta(days=1),
+        )
+
+    amortissement_cumule = fiche.amortissements_cumules
+    cible_cumulee = max(ZERO, amortissement_cumule - reduced_cumul)
+    deja_repris = allocation.montant_repris
+    montant = min(max(ZERO, cible_cumulee - deja_repris), allocation.solde)
+    if montant <= ZERO:
+        return None
+
+    engagement = allocation.engagement
+    ecriture = creer_ecriture(
+        engagement.journal, dotation.date_fin,
+        f"Reprise de plus-value réinvestie {fiche.numero}",
+        [
+            {"compte": engagement.compte_152, "debit": montant},
+            {"compte": engagement.compte_861, "credit": montant},
+        ],
+        reference=f"{fiche.numero}-{dotation.date_fin:%Y%m%d}-PV",
+        origine=f"PVRA:{fiche.uid.hex}:{dotation.date_fin:%y%m%d}",
+    )
+    reprise = ReprisePlusValueAmortissement(
+        affectation=allocation, dotation=dotation, montant=montant,
+        ecriture=ecriture, cree_par=utilisateur,
+    )
+    reprise.full_clean()
+    reprise.save()
+    return reprise
