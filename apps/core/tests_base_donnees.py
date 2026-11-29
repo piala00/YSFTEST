@@ -139,6 +139,12 @@ from django.db import connections
 from apps.core import base_donnees as bd
 connections.settings["_m"] = {{**{reglage}, "NAME": "master"}}
 with connections["_m"].cursor() as cur:
-    cur.execute("ALTER DATABASE [{base}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE")
-    cur.execute("DROP DATABASE [{base}]")
+    # Microsoft recommande le même batch pour éviter qu'une autre connexion
+    # ne prenne l'unique session entre SINGLE_USER et DROP DATABASE.
+    cur.execute(
+        "ALTER DATABASE [{base}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+        "DROP DATABASE [{base}]"
+    )
+    while cur.nextset():
+        pass
 print(1)""")
