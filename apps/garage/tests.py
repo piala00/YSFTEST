@@ -883,6 +883,6 @@ class ImmobilisationsTests(TestCase):
         )
         self.assertEqual(juillet.montant, Decimal("10192"))
         self.assertEqual(
-            fevrier_juin.montant + juillet.montant,
-            Decimal("46034") + Decimal("10192"),
+            janvier.montant + fevrier_juin.montant + juillet.montant,
+            Decimal("56226"),
         )
