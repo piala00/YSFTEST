@@ -53,6 +53,29 @@
 {% endif %}
 {% if sortie.ecriture_vente %}<p class="small mb-1">Facture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_vente.pk %}">{{ sortie.ecriture_vente.numero }}</a></p>{% endif %}
 <p class="small mb-0">Sortie comptable : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_sortie.pk %}">{{ sortie.ecriture_sortie.numero }}</a></p>
+{% if sortie.type_sortie == "REBUT_ASSURE" %}
+<div class="border-top pt-3 mt-3">
+{% if sortie.ecriture_indemnite %}
+<h3 class="h6">Indemnité d'assurance comptabilisée</h3>
+<p class="small mb-1">Accord {{ sortie.reference_indemnisation }} du {{ sortie.date_indemnisation|date:"d/m/Y" }} : {{ sortie.montant_indemnite|montant }} FCFA</p>
+<p class="small mb-0">Écriture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_indemnite.pk %}">{{ sortie.ecriture_indemnite.numero }}</a></p>
+{% else %}
+<h3 class="h6">Indemnité d'assurance à comptabiliser</h3>
+<form method="post" action="{% url 'garage:immobilisation_indemnite_assurance' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Date de reconnaissance de l'indemnité</label><input class="form-control form-control-sm" type="date" name="date_indemnisation" min="{{ sortie.date_sortie|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Montant accordé par l'assureur (FCFA)</label><input class="form-control form-control-sm" type="number" name="montant_indemnite" min="1" step="1" required></div>
+<div class="mb-2"><label class="form-label small">Référence de l'accord / dossier assureur</label><input class="form-control form-control-sm" name="reference_indemnisation" maxlength="50" required></div>
+<div class="mb-2"><label class="form-label small">Compte de produit d'indemnité (82 ou 754)</label><select class="form-select form-select-sm" name="compte_produit_indemnite" required><option value="">—</option><optgroup label="HAO — 82">{% for c in comptes_82 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Courant — 754">{% for c in comptes_754 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Compte de contrepartie (485 / 414 ou trésorerie classe 5)</label><select class="form-select form-select-sm" name="compte_contrepartie_indemnite" required><option value="">—</option><optgroup label="Créances HAO — 485">{% for c in comptes_485 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Créances courantes — 414">{% for c in comptes_414 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Trésorerie — classe 5">{% for c in comptes_5 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Assureur (obligatoire avec une créance 485/414)</label><select class="form-select form-select-sm" name="tiers_assureur"><option value="">— Encaissement direct ou choisir l'assureur —</option>{% for t in tiers_assureurs %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.nom }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal_indemnite" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<button class="btn btn-sm btn-primary">Comptabiliser l'indemnité</button>
+</form>
+<p class="form-text mt-2 mb-0">Destruction totale : débit 485 ou trésorerie, crédit 82 en HAO (414/754 pour une sortie courante). Aucune TVA n'est présumée. Pour un sinistre partiel réparé avec maintien du bien en service, utilisez le traitement distinct des indemnités 7582.</p>
+{% endif %}
+</div>
+{% endif %}
 </div>
 {% else %}
 <div class="card card-body border-warning">
@@ -114,11 +137,11 @@
 <h2 class="h6">Cession ou mise au rebut</h2>
 <form method="post" action="{% url 'garage:immobilisation_sortie' fiche.pk %}">
 {% csrf_token %}
-<div class="mb-2"><label class="form-label small">Type de sortie</label><select class="form-select form-select-sm" name="type_sortie" required><option value="CESSION">Cession / vente</option><option value="REBUT">Mise au rebut / destruction</option></select></div>
+<div class="mb-2"><label class="form-label small">Type de sortie</label><select class="form-select form-select-sm" name="type_sortie" required><option value="CESSION">Cession / vente</option><option value="REBUT">Mise au rebut / destruction sans indemnité</option><option value="REBUT_ASSURE">Destruction assurée — indemnité distincte</option></select></div>
 <div class="mb-2"><label class="form-label small">Date de facture (cession uniquement)</label><input class="form-control form-control-sm" type="date" name="date_facture"><div class="form-text">Laissez vide pour une facture à la date de sortie. Une date antérieure enregistre la facture maintenant et diffère la pièce OD de sortie.</div></div>
 <div class="mb-2"><label class="form-label small">Date prévue de sortie du patrimoine</label><input class="form-control form-control-sm" type="date" name="date_sortie" required></div>
 <div class="mb-2"><label class="form-label small">Régime comptable de la sortie</label><select class="form-select form-select-sm" name="mode_comptable" required><option value="" selected disabled>— Choisir le régime —</option><option value="HAO">Non courante / HAO : comptes 81 / 82</option><option value="COURANTE">Courante et récurrente : comptes 654 / 754</option></select><div class="form-text">Pour un transporteur, les sorties fréquentes et récurrentes peuvent relever des comptes 654/754. Le choix doit être validé par la comptabilité ; il détermine aussi le compte de créance 414 ou 485.</div></div>
-<div class="mb-2"><label class="form-label small">Référence facture / acte de cession</label><input class="form-control form-control-sm" name="reference_document" maxlength="50"></div>
+<div class="mb-2"><label class="form-label small">Référence facture / acte / procès-verbal de destruction</label><input class="form-control form-control-sm" name="reference_document" maxlength="50"></div>
 <div class="row g-2">
 <div class="col-md-6"><label class="form-label small">Prix de cession HT (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="prix_cession" value="0"></div>
 <div class="col-md-6"><label class="form-label small">TVA facturée (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="montant_tva" value="0"></div>
