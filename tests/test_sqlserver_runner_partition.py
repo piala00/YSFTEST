@@ -1,7 +1,6 @@
 """Tests unitaires de l'affectation des classes au runner SQL Server."""
 import importlib.util
 from pathlib import Path
-import re
 import unittest
 
 RACINE = Path(__file__).resolve().parents[1]
@@ -76,9 +75,7 @@ class SqlServerPartitionTests(unittest.TestCase):
             "      - name: Diagnostic SQL Server apres echec", debut
         )
         bloc = workflow[debut:fin]
-        affectation = re.search(r"matrix\\.shard == (\\d+)", bloc)
-        self.assertIsNotNone(affectation, "le profil doit être limité à un shard explicite")
-        self.assertEqual(int(affectation.group(1)), shard_attendu)
+        self.assertIn(f"matrix.shard == {shard_attendu}", bloc)
         self.assertIn(f"DB_NAME: ERP_ESSAI_SHARD_{shard_attendu}_PROFILE", bloc)
         self.assertIn(
             "apps.transport.tests.SimulationLongueTransactionTests."
