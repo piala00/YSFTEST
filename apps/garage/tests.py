@@ -1002,3 +1002,144 @@ class ImmobilisationsTests(TestCase):
             janvier.montant + fevrier_juin.montant + juillet.montant,
             Decimal("56226"),
         )
+
+
+
+    def test_softy_annuites_conformes_au_guide_syscohada_application_13(self):
+        from .models_magasin import calculer_dotation
+
+        fiche = self.fiche(
+            valeur_origine=Decimal("550000"),
+            valeur_residuelle=Decimal("50000"),
+            duree_mois=60,
+            mode_amortissement="SOFTY",
+        )
+        periodes = [
+            (datetime.date(2026, 1, 1), datetime.date(2026, 12, 31)),
+            (datetime.date(2027, 1, 1), datetime.date(2027, 12, 31)),
+            (datetime.date(2028, 1, 1), datetime.date(2028, 12, 31)),
+            (datetime.date(2029, 1, 1), datetime.date(2029, 12, 31)),
+            (datetime.date(2030, 1, 1), datetime.date(2030, 12, 31)),
+        ]
+        montants = [calculer_dotation(fiche, debut, fin) for debut, fin in periodes]
+        self.assertEqual(
+            montants,
+            [
+                Decimal("166667"), Decimal("133333"), Decimal("100000"),
+                Decimal("66667"), Decimal("33333"),
+            ],
+        )
+        self.assertEqual(sum(montants, Decimal("0")), Decimal("500000"))
+
+    def test_softy_dotations_mensuelles_totalisent_exactement_l_annuite(self):
+        from .models_magasin import ajouter_mois, calculer_dotation
+
+        fiche = self.fiche(
+            valeur_origine=Decimal("550000"),
+            valeur_residuelle=Decimal("50000"),
+            duree_mois=60,
+            mode_amortissement="SOFTY",
+        )
+        debut = datetime.date(2026, 1, 1)
+        montants = []
+        for _ in range(12):
+            fin_exclusive = ajouter_mois(debut, 1)
+            montants.append(calculer_dotation(fiche, debut, fin_exclusive - datetime.timedelta(days=1)))
+            debut = fin_exclusive
+        self.assertEqual(sum(montants, Decimal("0")), Decimal("166667"))
+
+    def test_softy_recalcule_apres_depreciation_et_plafonne_la_reprise(self):
+        from .models_magasin import (
+            comptabiliser_ajustement_depreciation, comptabiliser_dotation,
+        )
+
+        fiche = self.fiche(
+            date_acquisition=datetime.date(2021, 1, 1),
+            date_mise_en_service=datetime.date(2021, 1, 1),
+            valeur_origine=Decimal("550000"),
+            valeur_residuelle=Decimal("50000"),
+            duree_mois=60,
+            mode_amortissement="SOFTY",
+        )
+        annee_1 = comptabiliser_dotation(
+            fiche, datetime.date(2021, 1, 1), datetime.date(2021, 12, 31),
+        )
+        self.assertEqual(annee_1.montant, Decimal("166667"))
+        depreciation = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2021, 12, 31), Decimal("300000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Dépréciation SOFTY de recette",
+        )
+        self.assertEqual(depreciation.montant, Decimal("83333"))
+
+        annee_2 = comptabiliser_dotation(
+            fiche, datetime.date(2022, 1, 1), datetime.date(2022, 12, 31),
+        )
+        annee_3 = comptabiliser_dotation(
+            fiche, datetime.date(2023, 1, 1), datetime.date(2023, 12, 31),
+        )
+        self.assertEqual((annee_2.montant, annee_3.montant), (Decimal("100000"), Decimal("75000")))
+
+        reprise = comptabiliser_ajustement_depreciation(
+            fiche, datetime.date(2023, 12, 31), Decimal("200000"),
+            self.compte_2945, self.compte_7914, self.journal,
+            mode_comptable="EXPLOITATION", motif="Reprise SOFTY plafonnée au plan initial",
+        )
+        self.assertEqual(reprise.mouvement, "REPRISE")
+        self.assertEqual(reprise.montant, Decimal("25000"))
+        self.assertEqual(reprise.solde_apres, Decimal("58333"))
+
+        annee_4 = comptabiliser_dotation(
+            fiche, datetime.date(2024, 1, 1), datetime.date(2024, 12, 31),
+        )
+        self.assertEqual(annee_4.montant, Decimal("66667"))
+
+    def test_softy_refuse_une_duree_non_entierement_en_annees(self):
+        with self.assertRaisesMessage(ValidationError, "multiple de 12 mois"):
+            self.fiche(duree_mois=30, mode_amortissement="SOFTY")
+
+    def test_ecran_configure_et_fige_le_mode_softy_apres_premiere_dotation(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import comptabiliser_dotation
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-softy", "softy@example.com", "x",
+        ))
+        fiche = self.fiche(
+            date_acquisition=datetime.date(2021, 1, 1),
+            date_mise_en_service=datetime.date(2021, 1, 1),
+            duree_mois=60,
+        )
+        creation = self.client.get(reverse("garage:immobilisation_creer"))
+        self.assertEqual(creation.status_code, 200)
+        self.assertContains(creation, "SOFTY")
+
+        url = reverse("garage:immobilisation_detail", args=[fiche.pk])
+        configuration = {
+            "date_mise_en_service": "2021-01-01",
+            "valeur_residuelle": "0",
+            "duree_mois": "60",
+            "mode_amortissement": "SOFTY",
+            "compte_amortissement": self.compte_amort.pk,
+            "compte_dotation": self.compte_dotation.pk,
+            "journal": self.journal.pk,
+            "vehicule": "",
+            "reference_serie": "",
+            "emplacement": "",
+        }
+        reponse = self.client.post(
+            reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration,
+        )
+        self.assertEqual(reponse.status_code, 302)
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.mode_amortissement, "SOFTY")
+        self.assertContains(self.client.get(url), "Dégressif à taux décroissant")
+
+        comptabiliser_dotation(
+            fiche, datetime.date(2021, 1, 1), datetime.date(2021, 12, 31),
+        )
+        configuration["mode_amortissement"] = "LINEAIRE"
+        self.client.post(reverse("garage:immobilisation_configurer", args=[fiche.pk]), configuration)
+        fiche.refresh_from_db()
+        self.assertEqual(fiche.mode_amortissement, "SOFTY")
