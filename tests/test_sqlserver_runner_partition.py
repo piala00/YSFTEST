@@ -17,8 +17,8 @@ class SqlServerPartitionTests(unittest.TestCase):
         attendus = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
-            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
             "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
@@ -206,6 +206,59 @@ class SqlServerMetricsTests(unittest.TestCase):
         self.assertEqual(evenements, [
             ("atomic_scope", "transaction_classe ExempleTests", 2.5, True, True)
         ])
+
+
+
+class SqlServerDropBatchTests(unittest.TestCase):
+    def _creation(self, azure=False):
+        appels = []
+
+        class Curseur:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def execute(self, sql):
+                appels.append(sql)
+
+        class Operations:
+            @staticmethod
+            def quote_name(name):
+                return f"[{name}]"
+
+        class Connexion:
+            to_azure_sql_db = azure
+            ops = Operations()
+
+        class Creation:
+            connection = Connexion()
+
+            def cursor(self):
+                return Curseur()
+
+            def _destroy_test_db(self, test_database_name, verbosity):
+                raise AssertionError("La méthode originale ne doit plus être appelée")
+
+        return Creation, appels
+
+    def test_alter_et_drop_sont_envoyes_dans_un_seul_batch(self):
+        Creation, appels = self._creation()
+        self.assertTrue(MODULE.patch_sqlserver_drop_batch(Creation))
+        Creation()._destroy_test_db("test_ERP_ESSAI", 0)
+        self.assertEqual(len(appels), 1)
+        self.assertEqual(
+            appels[0],
+            "ALTER DATABASE [test_ERP_ESSAI] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+            "DROP DATABASE [test_ERP_ESSAI]",
+        )
+
+    def test_azure_sql_conserve_le_drop_seul(self):
+        Creation, appels = self._creation(azure=True)
+        self.assertTrue(MODULE.patch_sqlserver_drop_batch(Creation))
+        Creation()._destroy_test_db("test_ERP_ESSAI", 0)
+        self.assertEqual(appels, ["DROP DATABASE [test_ERP_ESSAI]"])
 
 
 if __name__ == "__main__":

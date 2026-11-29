@@ -647,26 +647,63 @@ def instrument_database_activity():
     return reporter
 
 
+def patch_sqlserver_drop_batch(database_creation_class=None):
+    """Applique le SINGLE_USER + DROP DATABASE dans un seul batch SQL Server.
+
+    mssql-django 2.0.0 exécute ces deux instructions par deux appels
+    cursor.execute(). Microsoft recommande un batch unique pour empêcher
+    une autre session de prendre la connexion SINGLE_USER entre les deux.
+    Ce patch ne concerne que le runner de tests SQL Server.
+    """
+    if database_creation_class is None:
+        if os.environ.get("DB_ENGINE", "").lower() != "mssql":
+            return False
+        from mssql.creation import DatabaseCreation
+        database_creation_class = DatabaseCreation
+
+    original = database_creation_class._destroy_test_db
+    if getattr(original, "_erp_same_batch", False):
+        return False
+
+    @wraps(original)
+    def destroy_test_db(self, test_database_name, verbosity):
+        database = self.connection.ops.quote_name(test_database_name)
+        with self.cursor() as cursor:
+            if self.connection.to_azure_sql_db:
+                # Azure SQL ne prend pas en charge SINGLE_USER.
+                cursor.execute(f"DROP DATABASE {database}")
+            else:
+                cursor.execute(
+                    f"ALTER DATABASE {database} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+                    f"DROP DATABASE {database}"
+                )
+
+    destroy_test_db._erp_same_batch = True
+    database_creation_class._destroy_test_db = destroy_test_db
+    if database_creation_class.__module__ == "mssql.creation":
+        print("[SQL-DB-DROP-BATCH] backend=mssql-django same_batch=1", flush=True)
+    return True
+
+
 def shard_for_class(key, count):
     """Affectation stable d'une classe entière, ajustée avec les durées CI observées."""
     if count < 1:
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure CI #1131 (29/11/2026) : shard 0 = 382 tests / 427.234s ;
-        # shard 1 = 509 tests / 509.521s. Connexions : 0.218s / 0.197s cumulées ;
-        # création/destruction : 19.332s / 3.860s et 20.397s / 3.745s.
-        # Le shard 1 portait aussi deux tests isolés de 30.346s (dossier réel)
-        # et 15.537s (écran de reprise Sage). Les déplacer au shard 0 projette
-        # 473.117s / 463.638s, à partir des durées mesurées, sans changer les tests.
-        # La simulation 61 jours reste au shard 0 (93.769s) ; elle utilise
+        # Mesure réelle CI #1135 (29/11/2026) : shard 0 = 386 tests / 457.990s ;
+        # shard 1 = 505 tests / 374.803s. Le shard 0 porte DossierGenereReelTests
+        # (28.190s) et EcranRepriseTests (15.526s), soit 43.716s cumulées.
+        # Les remettre au shard 1 projette 414.274s / 418.519s sur ces durées ;
+        # la prochaine CI doit confirmer cette projection, les temps SQL variant selon le runner.
+        # La simulation 61 jours reste au shard 0 (88.694s) ; elle utilise
         # TransactionTestCase pour éviter un savepoint artificiel par transaction métier.
         # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
-            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
             "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
@@ -724,6 +761,9 @@ def main():
     instrument_tests()
     instrument_database_lifecycle()
     instrument_database_activity()
+    if os.environ.get("DB_ENGINE", "").lower() == "mssql":
+        if not patch_sqlserver_drop_batch():
+            raise RuntimeError("Le correctif de destruction SQL Server n'a pas été appliqué")
     partition_suite()
     # Preserve explicit Django test labels/options for targeted diagnosis.
     # The default invocation still runs the complete assigned CI shard.
