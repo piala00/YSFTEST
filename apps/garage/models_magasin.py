@@ -637,14 +637,60 @@ def _arrondir_fcfa(montant):
 
 
 def _cumul_theorique(immobilisation, date_exclusive):
+    """Cumul linéaire prorata temporis, recalculé après chaque dépréciation/reprise.
+
+    Une évaluation est enregistrée après les dotations de sa date. Le nouveau
+    plan prend donc effet le lendemain : la VNC après ajustement, diminuée de
+    la valeur résiduelle, est répartie sur les jours d'utilisation restants.
+    Les dotations antérieures restent inchangées et les reprises ne peuvent
+    jamais porter la base au-delà du coût amortissable initial.
+    """
     debut = immobilisation.date_mise_en_service
     fin = date_fin_amortissement(immobilisation)
     jours_total = (fin - debut).days
     if jours_total <= 0:
         raise ValidationError("La période d'amortissement doit contenir au moins un jour.")
-    jours = max(0, min((date_exclusive - debut).days, jours_total))
+
+    limite = min(max(date_exclusive, debut), fin)
     base = immobilisation.valeur_origine - immobilisation.valeur_residuelle
-    return _arrondir_fcfa(base * Decimal(jours) / Decimal(jours_total))
+    cumul = ZERO
+    debut_segment = debut
+
+    def cumul_segment(base_segment, debut_segment, limite_segment):
+        jours_restants = (fin - debut_segment).days
+        if jours_restants <= 0:
+            return ZERO
+        jours_ecoules = max(0, min((min(limite_segment, fin) - debut_segment).days, jours_restants))
+        if jours_ecoules <= 0 or base_segment <= ZERO:
+            return ZERO
+        return _arrondir_fcfa(
+            base_segment * Decimal(jours_ecoules) / Decimal(jours_restants)
+        )
+
+    # Une immobilisation non encore persistée n'a pas d'historique d'ajustements.
+    if immobilisation.pk:
+        ajustements = immobilisation.ajustements_depreciation.order_by(
+            "date_evaluation", "pk"
+        ).values_list("date_evaluation", "solde_apres")
+    else:
+        ajustements = ()
+
+    for date_evaluation, solde_apres in ajustements:
+        debut_nouveau_plan = min(fin, max(debut_segment, date_evaluation + timedelta(days=1)))
+        # Si la date demandée précède cet ajustement, conserver l'ancien plan.
+        if limite <= debut_nouveau_plan:
+            return cumul + cumul_segment(base, debut_segment, limite)
+
+        cumul += cumul_segment(base, debut_segment, debut_nouveau_plan)
+        # Les dotations cumulées jusqu'à l'évaluation sont figées. Le solde
+        # 29 restant diminue la VNC qui sera amortie sur la durée restante.
+        vnc_apres_ajustement = max(
+            ZERO, immobilisation.valeur_origine - cumul - solde_apres
+        )
+        base = max(ZERO, vnc_apres_ajustement - immobilisation.valeur_residuelle)
+        debut_segment = debut_nouveau_plan
+
+    return cumul + cumul_segment(base, debut_segment, limite)
 
 
 def calculer_dotation(immobilisation, date_debut, date_fin):
