@@ -284,6 +284,12 @@ def sortir(article, quantite, vehicule=None, motif="", date=None, ordre=None, ut
 class Immobilisation(models.Model):
     """Fiche d'un bien durable, liée à son achat lorsque celui-ci vient du magasin."""
 
+    LINEAIRE, SOFTY = "LINEAIRE", "SOFTY"
+    MODES_AMORTISSEMENT = [
+        (LINEAIRE, "Linéaire au prorata des jours"),
+        (SOFTY, "Dégressif à taux décroissant (SOFTY)"),
+    ]
+
     uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     site_origine = models.CharField(max_length=10, blank=True, editable=False)
     numero = models.CharField(max_length=30, unique=True, blank=True)
@@ -295,6 +301,9 @@ class Immobilisation(models.Model):
     valeur_origine = models.DecimalField("Valeur d'origine (FCFA)", max_digits=14, decimal_places=0)
     valeur_residuelle = models.DecimalField("Valeur résiduelle (FCFA)", max_digits=14, decimal_places=0, default=ZERO)
     duree_mois = models.PositiveIntegerField("Durée d'utilisation (mois)", null=True, blank=True)
+    mode_amortissement = models.CharField(
+        "Mode d'amortissement", max_length=10, choices=MODES_AMORTISSEMENT, default=LINEAIRE,
+    )
     compte_immobilisation = models.ForeignKey(
         "comptabilite.Compte", on_delete=models.PROTECT, related_name="+",
         verbose_name="Compte d'immobilisation (classe 2)",
@@ -351,6 +360,13 @@ class Immobilisation(models.Model):
             erreurs["date_mise_en_service"] = "La mise en service ne peut précéder l'acquisition."
         if self.duree_mois is not None and self.duree_mois <= 0:
             erreurs["duree_mois"] = "La durée doit être strictement positive."
+        if self.mode_amortissement not in dict(self.MODES_AMORTISSEMENT):
+            erreurs["mode_amortissement"] = "Choisissez un mode d'amortissement reconnu."
+        if (self.mode_amortissement == self.SOFTY and self.duree_mois
+                and self.duree_mois % 12):
+            erreurs["duree_mois"] = (
+                "La méthode SOFTY exige une durée entière en années (multiple de 12 mois)."
+            )
         if self.compte_immobilisation_id and (not self.compte_immobilisation.actif or self.compte_immobilisation.classe != 2):
             erreurs["compte_immobilisation"] = "Le compte d'immobilisation doit être actif et appartenir à la classe 2."
         if self.compte_amortissement_id and (not self.compte_amortissement.actif or not self.compte_amortissement.numero.startswith("28")):
@@ -362,6 +378,7 @@ class Immobilisation(models.Model):
         configuration = any((
             self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
             self.compte_dotation_id, self.journal_id,
+            self.mode_amortissement != self.LINEAIRE,
         ))
         if configuration and not all((
             self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
@@ -656,20 +673,92 @@ def _arrondir_fcfa(montant):
     return Decimal(montant).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
 
 
+def _cumul_softy_segment(immobilisation, base_segment, debut_segment, limite_segment):
+    """Cumul SOFTY sur un segment, avec poids restants renormalisés après ajustement.
+
+    Le plan initial applique les poids n, n-1, ..., 1 à la base amortissable
+    constante (Guide SYSCOHADA, Application 13). Pour permettre les dotations
+    mensuelles, l'annuité de chaque année d'utilisation est répartie au prorata
+    des jours de cette année. Après une dépréciation/reprise, la base restante
+    est répartie selon les poids SOFTY restant à courir.
+    """
+    debut = immobilisation.date_mise_en_service
+    fin = date_fin_amortissement(immobilisation)
+    nombre_annees = immobilisation.duree_mois // 12
+    base_segment = Decimal(base_segment)
+    limite = min(max(limite_segment, debut_segment), fin)
+    if (nombre_annees <= 0 or base_segment <= ZERO
+            or debut_segment >= fin or limite <= debut_segment):
+        return ZERO
+
+    periodes = []
+    annee_courante = None
+    for rang in range(1, nombre_annees + 1):
+        debut_annee = ajouter_mois(debut, 12 * (rang - 1))
+        fin_annee = ajouter_mois(debut, 12 * rang)
+        periodes.append((rang, debut_annee, fin_annee))
+        if debut_annee <= debut_segment < fin_annee:
+            annee_courante = rang
+    if annee_courante is None:
+        return ZERO
+
+    _, debut_annee, fin_annee = periodes[annee_courante - 1]
+    jours_annee = (fin_annee - debut_annee).days
+    jours_restants = (fin_annee - debut_segment).days
+    if jours_annee <= 0 or jours_restants <= 0:
+        return ZERO
+
+    poids_courant = Decimal(nombre_annees - annee_courante + 1)
+    poids_courant_restant = (
+        poids_courant * Decimal(jours_restants) / Decimal(jours_annee)
+    )
+    denominateur = poids_courant_restant + sum(
+        (Decimal(nombre_annees - rang + 1)
+         for rang in range(annee_courante + 1, nombre_annees + 1)),
+        ZERO,
+    )
+    if denominateur <= ZERO:
+        return ZERO
+
+    cumul = ZERO
+    for rang, debut_annee, fin_annee in periodes[annee_courante - 1:]:
+        debut_periode = max(debut_segment, debut_annee)
+        fin_periode = min(limite, fin_annee)
+        if fin_periode <= debut_periode:
+            continue
+        jours_ecoules = (fin_periode - debut_periode).days
+        if rang == annee_courante:
+            allocation = base_segment * poids_courant_restant / denominateur
+            fraction = Decimal(jours_ecoules) / Decimal(jours_restants)
+        else:
+            poids = Decimal(nombre_annees - rang + 1)
+            allocation = base_segment * poids / denominateur
+            fraction = Decimal(jours_ecoules) / Decimal((fin_annee - debut_annee).days)
+        cumul += allocation * fraction
+    return _arrondir_fcfa(cumul)
+
+
 def _cumul_initial_sans_depreciation(immobilisation, date_exclusive):
     """Cumul du plan initial, sans tenir compte des dépréciations ni reprises."""
     debut = immobilisation.date_mise_en_service
     fin = date_fin_amortissement(immobilisation)
+    base = immobilisation.valeur_origine - immobilisation.valeur_residuelle
+    if immobilisation.mode_amortissement == immobilisation.SOFTY:
+        return _cumul_softy_segment(immobilisation, base, debut, date_exclusive)
     jours_total = (fin - debut).days
     if jours_total <= 0:
         raise ValidationError("La période d'amortissement doit contenir au moins un jour.")
     jours = max(0, min((date_exclusive - debut).days, jours_total))
-    base = immobilisation.valeur_origine - immobilisation.valeur_residuelle
     return _arrondir_fcfa(base * Decimal(jours) / Decimal(jours_total))
 
 
 def _cumul_theorique(immobilisation, date_exclusive):
-    """Cumul linéaire prorata temporis, recalculé après chaque dépréciation/reprise.
+    """Cumul selon le mode choisi, recalculé après chaque dépréciation/reprise.
+
+    Le linéaire répartit la base au prorata des jours restants. SOFTY applique
+    les poids décroissants sur les années d'utilisation. Après un ajustement,
+    les dotations déjà passées restent figées et le plan restant est recalculé
+    sur la VNC diminuée du solde 29, sans dépasser le plan initial lors d'une reprise.
 
     Une évaluation est enregistrée après les dotations de sa date. Le nouveau
     plan prend donc effet le lendemain : la VNC après ajustement, diminuée de
@@ -689,6 +778,10 @@ def _cumul_theorique(immobilisation, date_exclusive):
     debut_segment = debut
 
     def cumul_segment(base_segment, debut_segment, limite_segment):
+        if immobilisation.mode_amortissement == immobilisation.SOFTY:
+            return _cumul_softy_segment(
+                immobilisation, base_segment, debut_segment, limite_segment,
+            )
         jours_restants = (fin - debut_segment).days
         if jours_restants <= 0:
             return ZERO
@@ -726,7 +819,7 @@ def _cumul_theorique(immobilisation, date_exclusive):
 
 
 def calculer_dotation(immobilisation, date_debut, date_fin):
-    """Calcule le linéaire au prorata des jours calendaires, sans créer d'écriture."""
+    """Calcule la dotation du mode retenu, sans créer d'écriture comptable."""
     if not date_debut or not date_fin or date_fin < date_debut:
         raise ValidationError("Indiquez une période valide.")
     if not immobilisation.date_mise_en_service or not immobilisation.duree_mois:
