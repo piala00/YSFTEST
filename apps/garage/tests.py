@@ -227,6 +227,9 @@ class ImmobilisationsTests(TestCase):
             code="ACHETEUR-COURANT", nom="Acheteur courant", type_tiers=Tiers.CLIENT,
             compte_collectif=cls.compte_414,
         )
+        cls.assureur = Tiers.objects.create(
+            code="ASSUREUR-IMM", nom="Assureur matériel fictif", type_tiers=Tiers.FOURNISSEUR,
+        )
 
     def fiche(self, **modifications):
         from .models_magasin import Immobilisation
@@ -425,6 +428,119 @@ class ImmobilisationsTests(TestCase):
                          Decimal("120000"))
         self.assertEqual(LigneEcriture.objects.get(ecriture=sortie.ecriture_sortie, compte=self.compte_immo).credit,
                          Decimal("120000"))
+
+    def test_destruction_assuree_indemnite_ulterieure_82_485(self):
+        from .models_magasin import (
+            SortieImmobilisation, comptabiliser_indemnite_assurance, comptabiliser_sortie,
+        )
+
+        fiche = self.fiche()
+        sortie = comptabiliser_sortie(
+            fiche, SortieImmobilisation.REBUT_ASSURE, datetime.date(2026, 1, 1),
+            self.journal, self.compte_81, mode_comptable=SortieImmobilisation.HAO,
+            motif="Accident — véhicule irréparable", reference_document="PV-SIN-001",
+        )
+        self.assertIsNotNone(sortie.ecriture_sortie_id)
+        self.assertIsNone(sortie.ecriture_indemnite_id)
+        self.assertEqual(sortie.ecriture_sortie.total_debit, sortie.ecriture_sortie.total_credit)
+
+        with self.assertRaisesMessage(ValidationError, "ne peut précéder"):
+            comptabiliser_indemnite_assurance(
+                sortie, datetime.date(2025, 12, 31), Decimal("60000"),
+                self.compte_82, self.compte_485, self.journal,
+                tiers_assureur=self.assureur, reference_indemnisation="ACCORD-ASS-001",
+            )
+        sortie.refresh_from_db()
+        self.assertIsNone(sortie.ecriture_indemnite_id)
+
+        sortie = comptabiliser_indemnite_assurance(
+            sortie, datetime.date(2026, 1, 15), Decimal("60000"),
+            self.compte_82, self.compte_485, self.journal,
+            tiers_assureur=self.assureur, reference_indemnisation="ACCORD-ASS-001",
+        )
+        self.assertEqual(sortie.ecriture_indemnite.date, datetime.date(2026, 1, 15))
+        self.assertEqual(sortie.ecriture_indemnite.total_debit, Decimal("60000"))
+        self.assertEqual(sortie.ecriture_indemnite.total_credit, Decimal("60000"))
+        ligne_creance = LigneEcriture.objects.get(
+            ecriture=sortie.ecriture_indemnite, compte=self.compte_485,
+        )
+        self.assertEqual(ligne_creance.debit, Decimal("60000"))
+        self.assertEqual(ligne_creance.tiers, self.assureur)
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=sortie.ecriture_indemnite, compte=self.compte_82).credit,
+            Decimal("60000"),
+        )
+        self.assertEqual(sortie.ecriture_indemnite.lignes.count(), 2)
+        with self.assertRaisesMessage(ValidationError, "déjà comptabilisée"):
+            comptabiliser_indemnite_assurance(
+                sortie, datetime.date(2026, 1, 16), Decimal("60000"),
+                self.compte_82, self.compte_485, self.journal,
+                tiers_assureur=self.assureur, reference_indemnisation="ACCORD-ASS-002",
+            )
+
+    def test_destruction_assuree_courante_utilise_414_754(self):
+        from .models_magasin import SortieImmobilisation, comptabiliser_indemnite_assurance, comptabiliser_sortie
+
+        fiche = self.fiche()
+        sortie = comptabiliser_sortie(
+            fiche, SortieImmobilisation.REBUT_ASSURE, datetime.date(2026, 1, 1),
+            self.journal, self.compte_654, mode_comptable=SortieImmobilisation.COURANTE,
+            motif="Destruction assurée", reference_document="PV-SIN-COURANT",
+        )
+        sortie = comptabiliser_indemnite_assurance(
+            sortie, datetime.date(2026, 1, 10), Decimal("45000"),
+            self.compte_754, self.compte_414, self.journal,
+            tiers_assureur=self.assureur, reference_indemnisation="ACCORD-ASS-COURANT",
+        )
+        ligne = LigneEcriture.objects.get(
+            ecriture=sortie.ecriture_indemnite, compte=self.compte_414,
+        )
+        self.assertEqual(ligne.debit, Decimal("45000"))
+        self.assertEqual(ligne.tiers, self.assureur)
+        self.assertEqual(
+            LigneEcriture.objects.get(ecriture=sortie.ecriture_indemnite, compte=self.compte_754).credit,
+            Decimal("45000"),
+        )
+
+    def test_ecran_destruction_assuree_comptabilise_indemnite_apres_sortie(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from .models_magasin import SortieImmobilisation
+
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "admin-assurance", "assurance@example.com", "x",
+        ))
+        fiche = self.fiche()
+        sortie_url = reverse("garage:immobilisation_sortie", args=[fiche.pk])
+        self.client.post(sortie_url, {
+            "type_sortie": SortieImmobilisation.REBUT_ASSURE,
+            "mode_comptable": SortieImmobilisation.HAO,
+            "date_sortie": "2026-01-01",
+            "journal_sortie": self.journal.pk,
+            "compte_valeur_sortie": self.compte_81.pk,
+            "reference_document": "PV-SIN-UI",
+            "motif": "Destruction totale assurée",
+        })
+        sortie = SortieImmobilisation.objects.get(immobilisation=fiche)
+        self.assertIsNotNone(sortie.ecriture_sortie_id)
+        detail_url = reverse("garage:immobilisation_detail", args=[fiche.pk])
+        self.assertContains(self.client.get(detail_url), "Indemnité d'assurance à comptabiliser")
+        response = self.client.post(
+            reverse("garage:immobilisation_indemnite_assurance", args=[fiche.pk]),
+            {
+                "date_indemnisation": "2026-01-15",
+                "montant_indemnite": "60000",
+                "reference_indemnisation": "ACCORD-ASS-UI",
+                "compte_produit_indemnite": self.compte_82.pk,
+                "compte_contrepartie_indemnite": self.compte_485.pk,
+                "tiers_assureur": self.assureur.pk,
+                "journal_indemnite": self.journal.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        sortie.refresh_from_db()
+        self.assertIsNotNone(sortie.ecriture_indemnite_id)
+        self.assertEqual(sortie.montant_indemnite, Decimal("60000"))
 
     def test_sortie_refusee_si_amortissement_non_arrete_a_la_veille(self):
         from .models_magasin import SortieImmobilisation, comptabiliser_sortie
