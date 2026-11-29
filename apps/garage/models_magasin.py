@@ -12,7 +12,7 @@ Comptes proposés par catégorie, modifiables par article : à valider par l'exp
 import calendar
 import uuid
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -284,10 +284,11 @@ def sortir(article, quantite, vehicule=None, motif="", date=None, ordre=None, ut
 class Immobilisation(models.Model):
     """Fiche d'un bien durable, liée à son achat lorsque celui-ci vient du magasin."""
 
-    LINEAIRE, SOFTY = "LINEAIRE", "SOFTY"
+    LINEAIRE, SOFTY, UNITE_OEUVRE = "LINEAIRE", "SOFTY", "UNITE_OEUVRE"
     MODES_AMORTISSEMENT = [
         (LINEAIRE, "Linéaire au prorata des jours"),
         (SOFTY, "Dégressif à taux décroissant (SOFTY)"),
+        (UNITE_OEUVRE, "Unités d'œuvre / unités de production"),
     ]
 
     uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
@@ -302,7 +303,11 @@ class Immobilisation(models.Model):
     valeur_residuelle = models.DecimalField("Valeur résiduelle (FCFA)", max_digits=14, decimal_places=0, default=ZERO)
     duree_mois = models.PositiveIntegerField("Durée d'utilisation (mois)", null=True, blank=True)
     mode_amortissement = models.CharField(
-        "Mode d'amortissement", max_length=10, choices=MODES_AMORTISSEMENT, default=LINEAIRE,
+        "Mode d'amortissement", max_length=16, choices=MODES_AMORTISSEMENT, default=LINEAIRE,
+    )
+    unite_oeuvre_libelle = models.CharField("Unité d'œuvre", max_length=30, blank=True)
+    unites_oeuvre_prevues = models.DecimalField(
+        "Total d'unités d'œuvre prévues", max_digits=18, decimal_places=3, null=True, blank=True,
     )
     compte_immobilisation = models.ForeignKey(
         "comptabilite.Compte", on_delete=models.PROTECT, related_name="+",
@@ -367,6 +372,13 @@ class Immobilisation(models.Model):
             erreurs["duree_mois"] = (
                 "La méthode SOFTY exige une durée entière en années (multiple de 12 mois)."
             )
+        if self.mode_amortissement == self.UNITE_OEUVRE:
+            if not self.unite_oeuvre_libelle.strip():
+                erreurs["unite_oeuvre_libelle"] = "Indiquez le libellé de l'unité d'œuvre (km, heure, unité produite…)."
+            if self.unites_oeuvre_prevues is None or self.unites_oeuvre_prevues <= ZERO:
+                erreurs["unites_oeuvre_prevues"] = "Le total d'unités d'œuvre prévues doit être strictement positif."
+        elif self.unite_oeuvre_libelle or self.unites_oeuvre_prevues is not None:
+            erreurs["mode_amortissement"] = "Les paramètres d'unités d'œuvre ne s'appliquent qu'à cette méthode."
         if self.compte_immobilisation_id and (not self.compte_immobilisation.actif or self.compte_immobilisation.classe != 2):
             erreurs["compte_immobilisation"] = "Le compte d'immobilisation doit être actif et appartenir à la classe 2."
         if self.compte_amortissement_id and (not self.compte_amortissement.actif or not self.compte_amortissement.numero.startswith("28")):
@@ -379,6 +391,7 @@ class Immobilisation(models.Model):
             self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
             self.compte_dotation_id, self.journal_id,
             self.mode_amortissement != self.LINEAIRE,
+            self.unite_oeuvre_libelle, self.unites_oeuvre_prevues,
         ))
         if configuration and not all((
             self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
@@ -401,6 +414,16 @@ class Immobilisation(models.Model):
         return derniere.solde_apres if derniere else ZERO
 
     @property
+    def unites_oeuvre_cumulees(self):
+        return sum((d.unites_oeuvre_consommees or ZERO for d in self.dotations.all()), ZERO)
+
+    @property
+    def unites_oeuvre_restantes(self):
+        if self.mode_amortissement != self.UNITE_OEUVRE or self.unites_oeuvre_prevues is None:
+            return None
+        return max(ZERO, self.unites_oeuvre_prevues - self.unites_oeuvre_cumulees)
+
+    @property
     def valeur_nette_comptable(self):
         return max(ZERO, self.valeur_origine - self.amortissements_cumules - self.depreciations_cumulees)
 
@@ -410,6 +433,9 @@ class DotationAmortissement(models.Model):
     date_debut = models.DateField()
     date_fin = models.DateField("Fin de période (incluse)")
     montant = models.DecimalField(max_digits=14, decimal_places=0)
+    unites_oeuvre_consommees = models.DecimalField(
+        "Unités d'œuvre consommées", max_digits=18, decimal_places=3, null=True, blank=True,
+    )
     ecriture = models.OneToOneField("comptabilite.Ecriture", on_delete=models.PROTECT, related_name="+")
     cree_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     cree_le = models.DateTimeField(auto_now_add=True)
@@ -424,6 +450,18 @@ class DotationAmortissement(models.Model):
                 name="garage_immob_periode_uq",
             ),
         ]
+
+    def clean(self):
+        erreurs = {}
+        if self.immobilisation_id:
+            mode = self.immobilisation.mode_amortissement
+            if mode == Immobilisation.UNITE_OEUVRE:
+                if self.unites_oeuvre_consommees is None or self.unites_oeuvre_consommees <= ZERO:
+                    erreurs["unites_oeuvre_consommees"] = "Les unités consommées doivent être strictement positives."
+            elif self.unites_oeuvre_consommees is not None:
+                erreurs["unites_oeuvre_consommees"] = "Les unités consommées ne concernent que la méthode par unités d'œuvre."
+        if erreurs:
+            raise ValidationError(erreurs)
 
     def __str__(self):
         return f"{self.immobilisation.numero} — {self.date_debut:%d/%m/%Y} au {self.date_fin:%d/%m/%Y}"
@@ -743,6 +781,16 @@ def _cumul_initial_sans_depreciation(immobilisation, date_exclusive):
     debut = immobilisation.date_mise_en_service
     fin = date_fin_amortissement(immobilisation)
     base = immobilisation.valeur_origine - immobilisation.valeur_residuelle
+    if immobilisation.mode_amortissement == immobilisation.UNITE_OEUVRE:
+        total = immobilisation.unites_oeuvre_prevues or ZERO
+        if total <= ZERO:
+            return ZERO
+        consommees = sum(
+            (d.unites_oeuvre_consommees or ZERO
+             for d in immobilisation.dotations.filter(date_fin__lt=date_exclusive)),
+            ZERO,
+        )
+        return _arrondir_fcfa(base * min(consommees, total) / total)
     if immobilisation.mode_amortissement == immobilisation.SOFTY:
         return _cumul_softy_segment(immobilisation, base, debut, date_exclusive)
     jours_total = (fin - debut).days
@@ -761,6 +809,11 @@ def _cumul_theorique(immobilisation, date_exclusive):
     restant à courir, renormalisés sur la nouvelle base. Les dotations passées
     restent figées et une reprise ne dépasse jamais le plan initial.
     """
+    if immobilisation.mode_amortissement == immobilisation.UNITE_OEUVRE:
+        return sum(
+            (d.montant for d in immobilisation.dotations.filter(date_fin__lt=date_exclusive)),
+            ZERO,
+        )
     debut = immobilisation.date_mise_en_service
     fin = date_fin_amortissement(immobilisation)
     jours_total = (fin - debut).days
@@ -813,7 +866,76 @@ def _cumul_theorique(immobilisation, date_exclusive):
     return cumul + cumul_segment(base, debut_segment, limite)
 
 
-def calculer_dotation(immobilisation, date_debut, date_fin):
+def _calculer_dotation_unites_oeuvre(immobilisation, date_debut, unites_oeuvre_consommees):
+    """Répartit la base sur les unités réellement consommées, sans prorata temporis."""
+    try:
+        consommees = Decimal(str(unites_oeuvre_consommees))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("Indiquez un nombre valide d'unités d'œuvre consommées.")
+    if consommees <= ZERO:
+        raise ValidationError("Les unités d'œuvre consommées doivent être strictement positives.")
+    if consommees != consommees.quantize(Decimal("0.001")):
+        raise ValidationError("Les unités d'œuvre sont saisies avec au maximum trois décimales.")
+
+    total = immobilisation.unites_oeuvre_prevues or ZERO
+    if total <= ZERO:
+        raise ValidationError("Configurez le total d'unités d'œuvre prévues.")
+    if immobilisation.pk:
+        dotations = list(
+            immobilisation.dotations.filter(date_fin__lt=date_debut).order_by("date_fin", "pk")
+        )
+        ajustements = list(
+            immobilisation.ajustements_depreciation.filter(date_evaluation__lt=date_debut)
+            .order_by("date_evaluation", "pk")
+        )
+    else:
+        dotations, ajustements = [], []
+
+    unites_avant = sum((d.unites_oeuvre_consommees or ZERO for d in dotations), ZERO)
+    amortissements_avant = sum((d.montant for d in dotations), ZERO)
+    if unites_avant + consommees > total:
+        raise ValidationError("Les unités consommées dépassent le total prévu.")
+
+    derniere_evaluation = ajustements[-1] if ajustements else None
+    if derniere_evaluation:
+        dotations_reference = [
+            d for d in dotations if d.date_fin <= derniere_evaluation.date_evaluation
+        ]
+        unites_reference = sum(
+            (d.unites_oeuvre_consommees or ZERO for d in dotations_reference), ZERO,
+        )
+        amortissements_reference = sum((d.montant for d in dotations_reference), ZERO)
+        solde_depreciation = derniere_evaluation.solde_apres
+    else:
+        unites_reference = ZERO
+        amortissements_reference = ZERO
+        solde_depreciation = ZERO
+
+    unites_restantes_reference = total - unites_reference
+    if unites_restantes_reference <= ZERO:
+        raise ValidationError("Toutes les unités d'œuvre prévues ont déjà été consommées.")
+    unites_deja_depuis_reference = unites_avant - unites_reference
+    if unites_deja_depuis_reference + consommees > unites_restantes_reference:
+        raise ValidationError("Les unités consommées dépassent le total restant après le dernier ajustement.")
+
+    base_reference = max(
+        ZERO,
+        immobilisation.valeur_origine - amortissements_reference
+        - solde_depreciation - immobilisation.valeur_residuelle,
+    )
+    amortissements_depuis_reference = amortissements_avant - amortissements_reference
+    restant_a_amortir = max(ZERO, base_reference - amortissements_depuis_reference)
+    if unites_deja_depuis_reference + consommees == unites_restantes_reference:
+        montant = restant_a_amortir
+    else:
+        montant = _arrondir_fcfa(base_reference * consommees / unites_restantes_reference)
+        montant = min(montant, restant_a_amortir)
+    return max(ZERO, montant)
+
+
+def calculer_dotation(
+    immobilisation, date_debut, date_fin, unites_oeuvre_consommees=None,
+):
     """Calcule la dotation du mode retenu, sans créer d'écriture comptable."""
     if not date_debut or not date_fin or date_fin < date_debut:
         raise ValidationError("Indiquez une période valide.")
@@ -824,6 +946,14 @@ def calculer_dotation(immobilisation, date_debut, date_fin):
         raise ValidationError("La période précède la mise en service.")
     if date_fin >= fin_exclusive:
         raise ValidationError("La période dépasse la fin d'amortissement.")
+    if immobilisation.mode_amortissement == immobilisation.UNITE_OEUVRE:
+        if unites_oeuvre_consommees is None:
+            raise ValidationError("Indiquez les unités d'œuvre consommées pour cette période.")
+        return _calculer_dotation_unites_oeuvre(
+            immobilisation, date_debut, unites_oeuvre_consommees,
+        )
+    if unites_oeuvre_consommees is not None:
+        raise ValidationError("Ne renseignez des unités consommées que pour la méthode par unités d'œuvre.")
     cumul_avant = _cumul_theorique(immobilisation, date_debut)
     cumul_apres = _cumul_theorique(immobilisation, date_fin + timedelta(days=1))
     return max(ZERO, cumul_apres - cumul_avant)
@@ -848,7 +978,9 @@ def enregistrer_acquisition(ligne, date_acquisition, montant, compte, ecriture, 
 
 
 @transaction.atomic
-def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=None):
+def comptabiliser_dotation(
+    immobilisation, date_debut, date_fin, utilisateur=None, unites_oeuvre_consommees=None,
+):
     """Passe une dotation unique, consécutive et équilibrée dans le journal OD choisi."""
     from apps.comptabilite.models import Journal
     from apps.comptabilite.services import creer_ecriture
@@ -878,7 +1010,9 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
         raise ValidationError(f"La prochaine période doit commencer le {attendu:%d/%m/%Y}.")
     if fiche.dotations.filter(date_debut__lte=date_fin, date_fin__gte=date_debut).exists():
         raise ValidationError("Une dotation existe déjà sur cette période.")
-    montant = calculer_dotation(fiche, date_debut, date_fin)
+    montant = calculer_dotation(
+        fiche, date_debut, date_fin, unites_oeuvre_consommees=unites_oeuvre_consommees,
+    )
     if montant <= ZERO:
         raise ValidationError("La dotation calculée est nulle ; aucune écriture n'a été créée.")
     ligne_charge = {"compte": fiche.compte_dotation, "debit": montant}
@@ -893,7 +1027,8 @@ def comptabiliser_dotation(immobilisation, date_debut, date_fin, utilisateur=Non
     )
     dotation = DotationAmortissement(
         immobilisation=fiche, date_debut=date_debut, date_fin=date_fin,
-        montant=montant, ecriture=ecriture, cree_par=utilisateur,
+        montant=montant, unites_oeuvre_consommees=unites_oeuvre_consommees,
+        ecriture=ecriture, cree_par=utilisateur,
     )
     dotation.full_clean()
     dotation.save()
