@@ -95,7 +95,7 @@ class CopieCodeInstallateurTests(unittest.TestCase):
 
     def test_desinstallation_attend_arret_reel_du_service_avant_retrait(self):
         debut = SOURCE.index("[UninstallRun]")
-        fin = SOURCE.index("\\n[Messages]", debut)
+        fin = SOURCE.index("\n[Messages]", debut)
         section = SOURCE[debut:fin]
 
         arret = section.index('Parameters: "stopwait"')
