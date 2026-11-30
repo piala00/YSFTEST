@@ -70,7 +70,7 @@ class LigneReparationForm(BootstrapMixin, forms.ModelForm):
 class PneuForm(BootstrapMixin, forms.ModelForm):
     class Meta:
         model = Pneu
-        fields = ("numero_serie", "marque", "modele", "dimension", "article", "date_achat", "prix_achat")
+        fields = ("numero_serie", "marque", "modele", "dimension", "article", "date_achat", "prix_achat", "seuil_remplacement_mm")
         widgets = {"date_achat": DateInput()}
 
     def __init__(self, *args, **kwargs):
@@ -98,3 +98,14 @@ class ActionPneuForm(BootstrapMixin, forms.Form):
     date = forms.DateField(widget=DateInput())
     kilometrage = forms.IntegerField(min_value=0, required=False, label="Compteur (km)")
     motif = forms.CharField(required=False, max_length=150)
+
+
+
+class ControleUsurePneuForm(BootstrapMixin, forms.Form):
+    date = forms.DateField(widget=DateInput(), label="Date du contrôle")
+    kilometrage = forms.IntegerField(min_value=0, label="Compteur du véhicule (km)")
+    profondeur_mm = forms.DecimalField(
+        min_value=Decimal("0.0"), max_value=Decimal("99.9"), max_digits=4, decimal_places=1,
+        label="Profondeur restante (mm)",
+    )
+    motif = forms.CharField(required=False, max_length=150, label="Observation")

@@ -261,4 +261,4 @@ from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciatio
                              EngagementPlusValueReinvestissement, Immobilisation, LigneAchatMagasin,
                              MouvementMagasin, ReprisePlusValueAmortissement,
                              ReprisePlusValueNonRemploi, SortieImmobilisation)  # noqa: E402,F401
-from .models_pneus import MouvementPneu, Pneu  # noqa: E402,F401
+from .models_pneus import ControleUsurePneu, MouvementPneu, Pneu  # noqa: E402,F401

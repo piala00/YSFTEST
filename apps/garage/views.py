@@ -5,14 +5,15 @@ from decimal import Decimal
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
 from apps.comptabilite.models import Journal
 from apps.transport.models import Vehicule
 
-from .forms import (ActionPneuForm, LigneReparationForm, MontagePneuForm, OrdreForm, PneuForm, PleinForm)
-from .models import OrdreReparation, Pneu, PleinCarburant
+from .forms import (ActionPneuForm, ControleUsurePneuForm, LigneReparationForm, MontagePneuForm, OrdreForm, PneuForm, PleinForm)
+from .models import ControleUsurePneu, OrdreReparation, Pneu, PleinCarburant
 
 ZERO = Decimal("0")
 
@@ -141,11 +142,20 @@ def pneus(request):
         except (ValidationError, ValueError) as exc:
             _erreur(request, exc)
     statut = request.GET.get("statut", "")
-    qs = Pneu.objects.select_related("article", "vehicule")
+    alerte = request.GET.get("alerte", "")
+    controles = ControleUsurePneu.objects.select_related("vehicule").order_by("-date", "-pk")
+    qs = Pneu.objects.select_related("article", "vehicule").prefetch_related(
+        Prefetch("controles_usure", queryset=controles, to_attr="_controles_usure_prefetch")
+    )
     if statut in dict(Pneu.STATUTS):
         qs = qs.filter(statut=statut)
+    pneus_liste = list(qs[:500])
+    alertes = sum(1 for pneu in pneus_liste if pneu.alerte_remplacement)
+    if alerte == "1":
+        pneus_liste = [pneu for pneu in pneus_liste if pneu.alerte_remplacement]
     return render(request, "garage/pneus.html", {
-        "pneus": qs[:500], "form": form, "statut": statut, "statuts": Pneu.STATUTS,
+        "pneus": pneus_liste, "form": form, "statut": statut, "statuts": Pneu.STATUTS,
+        "alerte": alerte, "alertes_remplacement": alertes,
     })
 
 
@@ -158,6 +168,10 @@ def pneu_detail(request, pk):
     )
     action_form = ActionPneuForm(
         request.POST if action in ("demonter", "reformer") else None, initial={"date": timezone.localdate()},
+    )
+    controle_usure_form = ControleUsurePneuForm(
+        request.POST if action == "controle_usure" else None,
+        initial={"date": timezone.localdate(), "kilometrage": pneu.kilometrage_pose},
     )
     if request.method == "POST":
         try:
@@ -185,11 +199,31 @@ def pneu_detail(request, pk):
                 )
                 messages.success(request, f"Pneu {pneu.numero} réformé.")
                 return redirect("garage:pneu_detail", pk=pneu.pk)
+            if action == "controle_usure" and controle_usure_form.is_valid():
+                controle = pneu.enregistrer_controle_usure(
+                    date=controle_usure_form.cleaned_data["date"],
+                    kilometrage=controle_usure_form.cleaned_data["kilometrage"],
+                    profondeur_mm=controle_usure_form.cleaned_data["profondeur_mm"],
+                    motif=controle_usure_form.cleaned_data["motif"], utilisateur=request.user,
+                )
+                if controle.alerte_remplacement:
+                    messages.warning(
+                        request,
+                        f"Remplacement à prévoir : {controle.profondeur_mm} mm, seuil {controle.seuil_applique_mm} mm.",
+                    )
+                else:
+                    messages.success(request, f"Contrôle enregistré : {controle.profondeur_mm} mm.")
+                return redirect("garage:pneu_detail", pk=pneu.pk)
         except (ValidationError, ValueError) as exc:
             _erreur(request, exc)
     pneu.refresh_from_db()
+    pneu._controles_usure_prefetch = list(
+        pneu.controles_usure.select_related("vehicule", "cree_par").order_by("-date", "-pk")
+    )
     return render(request, "garage/pneu_detail.html", {
         "pneu": pneu,
         "historique": pneu.mouvements.select_related("vehicule", "ecriture", "cree_par").all(),
+        "controles_usure": pneu._controles_usure_prefetch,
         "montage_form": montage_form, "action_form": action_form,
+        "controle_usure_form": controle_usure_form,
     })

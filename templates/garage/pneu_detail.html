@@ -11,6 +11,7 @@
   <div class="col-md-3"><strong>Véhicule actuel</strong><br>{{ pneu.vehicule|default:"—" }}</div>
   <div class="col-md-3"><strong>Position</strong><br>{{ pneu.get_position_display|default:"—" }}</div>
   <div class="col-md-3"><strong>Km cumulés clôturés</strong><br>{{ pneu.kilometrage_cumule }} km</div>
+  <div class="col-md-3"><strong>Seuil interne de remplacement</strong><br>{{ pneu.seuil_remplacement_mm }} mm</div>
   <div class="col-md-3"><strong>Coût d'achat</strong><br>{{ pneu.prix_achat|montant }} FCFA</div>
 </div></div>
 {% if pneu.statut == "STOCK" or pneu.statut == "USAGE" %}
@@ -21,6 +22,20 @@
   </form>
 </div>{% endif %}
 {% if pneu.statut == "MONTE" %}
+<div class="card card-body mb-3 {% if pneu.alerte_remplacement %}border-danger{% else %}border-info{% endif %}">
+  <h2 class="h6">Contrôle de profondeur de sculpture</h2>
+  {% if pneu.dernier_controle_usure %}
+    <p class="small mb-2">Dernier relevé : <strong>{{ pneu.dernier_controle_usure.profondeur_mm }} mm</strong> le {{ pneu.dernier_controle_usure.date|date:"d/m/Y" }} à {{ pneu.dernier_controle_usure.kilometrage }} km.
+      Seuil appliqué : {{ pneu.dernier_controle_usure.seuil_applique_mm }} mm.
+      {% if pneu.alerte_remplacement %}<span class="badge text-bg-danger">Remplacement à prévoir</span>{% else %}<span class="badge text-bg-success">Conforme au seuil interne</span>{% endif %}
+    </p>
+  {% else %}<p class="small text-muted">Aucun relevé d'usure. Effectuez un premier contrôle.</p>{% endif %}
+  <form method="post" class="row g-2 align-items-end">{% csrf_token %}
+    {% for f in controle_usure_form %}<div class="col-md-3"><label class="form-label small mb-0" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}{% for error in f.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}
+    <div class="col-md-2"><button class="btn btn-sm btn-outline-primary" name="action" value="controle_usure">Enregistrer le contrôle</button></div>
+  </form>
+  <div class="form-text">Le seuil est un paramètre opérationnel de l'entreprise, non une affirmation de limite réglementaire. Un relevé ne crée aucune écriture comptable.</div>
+</div>
 <div class="card card-body mb-3"><h2 class="h6">Démonter le pneu</h2>
   <form method="post" class="row g-2 align-items-end">{% csrf_token %}
     {% for f in action_form %}<div class="col-md-3"><label class="form-label small mb-0" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}{% for error in f.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}
@@ -35,6 +50,14 @@
     <div class="form-text">Un pneu neuf est sorti du stock et passé en charge. Un pneu déjà utilisé n'est pas comptabilisé une seconde fois.</div>
   </form>
 </div>{% endif %}
+<div class="card mb-3"><h2 class="h6 card-header mb-0">Historique des contrôles d'usure</h2>
+  <table class="table table-sm mb-0 small"><thead><tr><th>Date</th><th>Véhicule</th><th>Position</th><th class="num">Compteur</th><th class="num">Profondeur</th><th class="num">Seuil</th><th>Résultat</th><th>Observation</th></tr></thead>
+    <tbody>{% for c in controles_usure %}<tr><td>{{ c.date|date:"d/m/Y" }}</td><td>{{ c.vehicule }}</td><td>{{ c.get_position_display }}</td>
+      <td class="num">{{ c.kilometrage }}</td><td class="num">{{ c.profondeur_mm }} mm</td><td class="num">{{ c.seuil_applique_mm }} mm</td>
+      <td>{% if c.alerte_remplacement %}<span class="badge text-bg-danger">Remplacement</span>{% else %}<span class="badge text-bg-success">Aucune alerte</span>{% endif %}</td><td>{{ c.motif }}</td></tr>
+    {% empty %}<tr><td colspan="8" class="text-muted text-center p-3">Aucun contrôle d'usure enregistré.</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
 <div class="card"><h2 class="h6 card-header mb-0">Historique des mouvements</h2>
   <table class="table table-sm mb-0 small"><thead><tr><th>Date</th><th>Mouvement</th><th>Véhicule</th><th>Position</th><th class="num">Compteur</th><th>Motif</th><th>Écriture</th></tr></thead>
   <tbody>{% for m in historique %}<tr><td>{{ m.date|date:"d/m/Y" }}</td><td>{{ m.get_type_display }}</td><td>{{ m.vehicule|default:"—" }}</td>

@@ -1,5 +1,6 @@
 """Tests du cycle de vie des pneus et de la réservation du stock."""
 import datetime
+from decimal import Decimal
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -12,7 +13,7 @@ from django.urls import reverse
 
 from apps.commercial.models import Tiers
 from apps.core.models import Exercice
-from apps.garage.models import MouvementPneu, Pneu
+from apps.garage.models import ControleUsurePneu, MouvementPneu, Pneu
 from apps.garage.models_magasin import AchatMagasin, ArticleMagasin, LigneAchatMagasin, MouvementMagasin, sortir
 from apps.transport.models import Vehicule
 
@@ -119,6 +120,87 @@ class PneusTests(TestCase):
         self.assertEqual(reponse.status_code, 200)
         self.assertContains(reponse, pneu.numero_serie)
         self.assertContains(reponse, "Entrée en stock")
+        pneu.monter(self.vehicule, "AV_G", date=self.date, kilometrage=100000)
+        pneu.enregistrer_controle_usure(
+            date=self.date + datetime.timedelta(days=2), kilometrage=100200,
+            profondeur_mm=Decimal("2.5"), motif="Contrôle périodique",
+        )
+        alertes = self.client.get(reverse("garage:pneus") + "?alerte=1")
+        self.assertEqual(alertes.status_code, 200)
+        self.assertContains(alertes, "Remplacement à prévoir")
+        detail = self.client.get(reverse("garage:pneu_detail", args=[pneu.pk]))
+        self.assertContains(detail, "Contrôle de profondeur de sculpture")
+        self.assertContains(detail, "2.5")
+        self.assertContains(detail, "Remplacement à prévoir")
+
+
+    def test_controle_usure_declenche_alerte_sans_nouvelle_sortie_comptable(self):
+        pneu = self.creer_pneu("USURE-ALERTE")
+        pneu.monter(self.vehicule, "AV_G", date=self.date, kilometrage=100000)
+        sorties_avant = MouvementMagasin.objects.filter(
+            article=self.article, sens=MouvementMagasin.SORTIE,
+        ).count()
+        mouvements_avant = pneu.mouvements.count()
+        controle = pneu.enregistrer_controle_usure(
+            date=self.date + datetime.timedelta(days=5), kilometrage=100250,
+            profondeur_mm=Decimal("2.5"), motif="Contrôle périodique",
+        )
+        pneu.refresh_from_db()
+        self.assertTrue(controle.alerte_remplacement)
+        self.assertTrue(pneu.alerte_remplacement)
+        self.assertEqual(controle.seuil_applique_mm, Decimal("3.0"))
+        self.assertEqual(controle.profondeur_mm, Decimal("2.5"))
+        self.assertEqual(MouvementMagasin.objects.filter(
+            article=self.article, sens=MouvementMagasin.SORTIE,
+        ).count(), sorties_avant)
+        self.assertEqual(pneu.mouvements.count(), mouvements_avant)
+        self.assertEqual(ArticleMagasin.objects.get(pk=self.article.pk).quantite, Decimal("2"))
+
+    def test_controle_usure_historise_le_seuil_applique(self):
+        pneu = self.creer_pneu("USURE-SEUIL")
+        pneu.monter(self.vehicule, "AV_G", date=self.date, kilometrage=100000)
+        premier = pneu.enregistrer_controle_usure(
+            date=self.date + datetime.timedelta(days=2), kilometrage=100100,
+            profondeur_mm=Decimal("4.5"),
+        )
+        self.assertFalse(premier.alerte_remplacement)
+        pneu.seuil_remplacement_mm = Decimal("5.0")
+        pneu.save(update_fields=["seuil_remplacement_mm"])
+        second = pneu.enregistrer_controle_usure(
+            date=self.date + datetime.timedelta(days=4), kilometrage=100200,
+            profondeur_mm=Decimal("4.5"),
+        )
+        self.assertEqual(premier.seuil_applique_mm, Decimal("3.0"))
+        self.assertFalse(premier.alerte_remplacement)
+        self.assertEqual(second.seuil_applique_mm, Decimal("5.0"))
+        self.assertTrue(second.alerte_remplacement)
+
+    def test_controle_usure_refuse_compteur_et_date_regressifs(self):
+        pneu = self.creer_pneu("USURE-REGRESSION")
+        pneu.monter(self.vehicule, "AV_G", date=self.date, kilometrage=100000)
+        pneu.enregistrer_controle_usure(
+            date=self.date + datetime.timedelta(days=5), kilometrage=100500,
+            profondeur_mm=Decimal("4.0"),
+        )
+        with self.assertRaisesMessage(ValidationError, "inférieur au dernier contrôle"):
+            pneu.enregistrer_controle_usure(
+                date=self.date + datetime.timedelta(days=6), kilometrage=100499,
+                profondeur_mm=Decimal("3.8"),
+            )
+        with self.assertRaisesMessage(ValidationError, "ne peut précéder le dernier relevé"):
+            pneu.enregistrer_controle_usure(
+                date=self.date + datetime.timedelta(days=4), kilometrage=100600,
+                profondeur_mm=Decimal("3.7"),
+            )
+        self.assertEqual(ControleUsurePneu.objects.filter(pneu=pneu).count(), 1)
+
+    def test_controle_usure_refuse_pneu_non_monte(self):
+        pneu = self.creer_pneu("USURE-STOCK")
+        with self.assertRaisesMessage(ValidationError, "exige un pneu actuellement monté"):
+            pneu.enregistrer_controle_usure(
+                date=self.date, kilometrage=0, profondeur_mm=Decimal("6.0"),
+            )
+        self.assertFalse(ControleUsurePneu.objects.filter(pneu=pneu).exists())
 
 
 @skipUnlessDBFeature("has_select_for_update")
