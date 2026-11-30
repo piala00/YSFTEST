@@ -1,4 +1,5 @@
 """Budgets (société ou plan analytique) et état budget / réel."""
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
@@ -109,3 +110,100 @@ def budget_reel(request, pk):
                       "" if l["taux"] is None else l["taux"]] for l in r["lignes"] + r["hors_budget"]])
     return render(request, "analytique/budget_reel.html", {
         **p, **r, "b": b, "vue": vue, "titre_axe": pa.titre_axe(b.axe) if b.axe else "Société entière"})
+
+
+@login_required
+def comparaison_budgets(request):
+    """Compare des budgets du même exercice et du même axe, sans créer d'écriture comptable."""
+    exercices = Exercice.objects.all().order_by("-date_debut")
+    axes = [(code, titre) for code, titre, _ in pa.axes()]
+    axe_filtre = request.GET.get("axe", "__tous__")
+    exercice_id = request.GET.get("exercice", "")
+    disponibles = Budget.objects.select_related("exercice").order_by("-exercice__date_debut", "axe", "nom")
+
+    if exercice_id:
+        try:
+            exercice_id = str(int(exercice_id))
+            disponibles = disponibles.filter(exercice_id=exercice_id)
+        except (TypeError, ValueError):
+            messages.error(request, "Exercice incorrect.")
+            exercice_id = ""
+    if axe_filtre != "__tous__":
+        if axe_filtre and pa.titre_axe(axe_filtre) is None:
+            messages.error(request, "Plan analytique inconnu.")
+            axe_filtre = "__tous__"
+        else:
+            disponibles = disponibles.filter(axe=axe_filtre)
+
+    ids = request.GET.getlist("budget")
+    ids_selectionnes = [str(pk) for pk in ids]
+    resultat = None
+    du = request.GET.get("du", "")
+    au = request.GET.get("au", "")
+    variation_produits = request.GET.get("variation_produits", "0")
+    variation_charges = request.GET.get("variation_charges", "0")
+
+    if ids:
+        try:
+            ids_numeriques = [int(pk) for pk in ids]
+            if len(set(ids_numeriques)) != len(ids_numeriques):
+                raise ValidationError("Un même budget ne peut pas être sélectionné plusieurs fois.")
+            selection = list(
+                Budget.objects.select_related("exercice").prefetch_related("lignes").filter(pk__in=ids_numeriques)
+            )
+            if len(selection) != len(ids_numeriques):
+                raise ValidationError("Un ou plusieurs budgets sélectionnés n'existent plus.")
+            selection.sort(key=lambda b: ids_numeriques.index(b.pk))
+            exercice = selection[0].exercice
+            try:
+                date_debut = date.fromisoformat(du) if du else exercice.date_debut
+                date_fin = date.fromisoformat(au) if au else exercice.date_fin
+            except ValueError:
+                raise ValidationError("Dates de comparaison incorrectes.")
+            resultat = service.comparer_scenarios(
+                selection, date_debut, date_fin,
+                _decimal(variation_produits), _decimal(variation_charges),
+            )
+            du, au = date_debut, date_fin
+            if request.GET.get("export") == "csv":
+                entetes = [
+                    "Scénario", "Période", "Budget produits", "Réel produits", "Budget charges", "Réel charges",
+                    "Résultat budget", "Résultat réel", "Écart réel - budget", "Résultat budget sensible",
+                    "Écart réel - budget sensible",
+                ]
+                lignes_csv = []
+                for scenario in resultat["scenarios"]:
+                    for ligne in scenario["mois"]:
+                        lignes_csv.append([
+                            scenario["budget"].nom, ligne["mois"].isoformat(),
+                            ligne["budget_produits"], ligne["reel_produits"],
+                            ligne["budget_charges"], ligne["reel_charges"],
+                            ligne["budget_resultat"], ligne["reel_resultat"], ligne["ecart_resultat"],
+                            ligne["budget_resultat_sensible"], ligne["ecart_resultat_sensible"],
+                        ])
+                    total = scenario["total"]
+                    lignes_csv.append([
+                        scenario["budget"].nom, "Cumul",
+                        total["budget_produits"], total["reel_produits"],
+                        total["budget_charges"], total["reel_charges"],
+                        total["budget_resultat"], total["reel_resultat"], total["ecart_resultat"],
+                        total["budget_resultat_sensible"], total["ecart_resultat_sensible"],
+                    ])
+                return _csv("comparaison-scenarios-budget", entetes, lignes_csv)
+        except (ValidationError, InvalidOperation, ValueError) as exc:
+            for message in getattr(exc, "messages", [str(exc)]):
+                messages.error(request, message)
+
+    return render(request, "analytique/budget_comparaison.html", {
+        "exercices": exercices,
+        "axes": axes,
+        "budgets_disponibles": disponibles,
+        "exercice_selectionne": exercice_id,
+        "axe_selectionne": axe_filtre,
+        "ids_selectionnes": ids_selectionnes,
+        "du": du,
+        "au": au,
+        "variation_produits": variation_produits,
+        "variation_charges": variation_charges,
+        "resultat": resultat,
+    })

@@ -25,4 +25,5 @@ urlpatterns = [
     path("budgets/", views_budget.budgets, name="budgets"),
     path("budgets/<int:pk>/", views_budget.budget, name="budget"),
     path("budgets/<int:pk>/reel/", views_budget.budget_reel, name="budget_reel"),
+    path("budgets/comparaison/", views_budget.comparaison_budgets, name="budget_comparaison"),
 ]

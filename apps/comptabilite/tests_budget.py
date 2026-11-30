@@ -1,6 +1,7 @@
 """Budgets et état budget / réel (société entière et par élément d'un plan analytique)."""
 import datetime
 from decimal import Decimal
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -11,7 +12,7 @@ from django.urls import reverse
 from apps.core.models import Exercice
 
 from . import budget as service
-from .models import Budget, Compte, Journal, LigneBudget
+from .models import Budget, Compte, Ecriture, Journal, LigneBudget
 from .services import creer_ecriture
 
 D = Decimal
@@ -112,3 +113,80 @@ class BudgetReelTests(TestCase):
         self.assertEqual(b.lignes.count(), 2)                                    # validé : plus de modification
         csv = self.client.get(reverse("analytique:budget_reel", args=[b.pk]) + "?du=2030-01-01&au=2030-01-31&export=csv")
         self.assertIn("Hors budget", csv.content.decode("utf-8"))
+
+
+    def test_comparaison_scenarios_mensuel_cumule_sensibilite_sans_ecriture(self):
+        scenario_a = Budget.objects.create(exercice=self.ex, nom="Plan prudent")
+        scenario_b = Budget.objects.create(exercice=self.ex, nom="Plan croissance")
+        self.ligne(scenario_a, "62", 12000)
+        self.ligne(scenario_a, "70", 60000)
+        self.ligne(scenario_b, "62", 24000)
+        self.ligne(scenario_b, "70", 84000)
+        nombre_ecritures = Ecriture.objects.count()
+
+        comparaison = service.comparer_scenarios(
+            [scenario_a, scenario_b],
+            datetime.date(2030, 1, 1),
+            datetime.date(2030, 2, 28),
+            variation_produits=10,
+            variation_charges=20,
+        )
+
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)  # une simulation ne comptabilise rien
+        prudent, croissance = comparaison["scenarios"]
+        janvier = prudent["mois"][0]
+        fevrier = prudent["mois"][1]
+        self.assertEqual(
+            (janvier["budget_produits"], janvier["reel_produits"], janvier["budget_charges"], janvier["reel_charges"]),
+            (D(5000), D(6000), D(1000), D(1300)),
+        )
+        self.assertEqual((janvier["budget_resultat"], janvier["reel_resultat"], janvier["ecart_resultat"]),
+                         (D(4000), D(4700), D(700)))
+        self.assertEqual((janvier["budget_resultat_sensible"], janvier["ecart_resultat_sensible"]),
+                         (D(4300), D(400)))
+        self.assertEqual((fevrier["reel_resultat"], fevrier["cumul"]["budget_resultat"],
+                          fevrier["cumul"]["reel_resultat"], fevrier["cumul"]["ecart_resultat"]),
+                         (D(-1100), D(8000), D(3600), D(-4400)))
+        self.assertEqual((croissance["mois"][0]["budget_resultat"],
+                          croissance["mois"][0]["budget_resultat_sensible"],
+                          croissance["mois"][0]["ecart_resultat_sensible"]),
+                         (D(5000), D(5300), D(-600)))
+
+    def test_comparaison_refuse_axes_ou_exercices_melanges(self):
+        societe = Budget.objects.create(exercice=self.ex, nom="Société A")
+        vehicules = Budget.objects.create(exercice=self.ex, nom="Véhicules A", axe="vehicules")
+        precedent = Budget.objects.create(exercice=self.ex_prec, nom="Société N-1")
+        debut, fin = datetime.date(2030, 1, 1), datetime.date(2030, 12, 31)
+        with self.assertRaises(ValidationError):
+            service.comparer_scenarios([societe, vehicules], debut, fin)
+        with self.assertRaises(ValidationError):
+            service.comparer_scenarios([societe, precedent], debut, fin)
+        with self.assertRaises(ValidationError):
+            service.comparer_scenarios(
+                [societe, Budget.objects.create(exercice=self.ex, nom="Société B")],
+                datetime.date(2029, 1, 1), fin,
+            )
+
+    def test_ecran_comparaison_et_export_csv(self):
+        self.client.force_login(get_user_model().objects.create_superuser("comparateur", "", "Chef-2030x"))
+        scenario_a = Budget.objects.create(exercice=self.ex, nom="Prudent")
+        scenario_b = Budget.objects.create(exercice=self.ex, nom="Croissance")
+        self.ligne(scenario_a, "62", 12000)
+        self.ligne(scenario_a, "70", 60000)
+        self.ligne(scenario_b, "62", 24000)
+        self.ligne(scenario_b, "70", 84000)
+        query = urlencode([
+            ("exercice", str(self.ex.pk)), ("axe", ""),
+            ("budget", str(scenario_a.pk)), ("budget", str(scenario_b.pk)),
+            ("du", "2030-01-01"), ("au", "2030-02-28"),
+            ("variation_produits", "10"), ("variation_charges", "20"),
+        ])
+        url = reverse("analytique:budget_comparaison") + "?" + query
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Prudent")
+        self.assertContains(page, "Croissance")
+        self.assertContains(page, "Résultat cumulé")
+        export = self.client.get(url + "&export=csv")
+        self.assertEqual(export.status_code, 200)
+        self.assertIn("Cumul", export.content.decode("utf-8"))

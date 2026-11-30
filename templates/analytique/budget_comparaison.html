@@ -1,0 +1,85 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Comparaison des scénarios budgétaires{% endblock %}
+{% block content %}
+<div class="page-title"><h1>Comparaison des scénarios budgétaires</h1></div>
+<p class="small text-muted">Comparez des budgets du même exercice et du même plan analytique. Le réel provient des écritures générales validées. Les sensibilités sont temporaires : elles ne modifient aucun budget enregistré et ne créent aucune écriture.</p>
+
+<form method="get" class="card p-3 mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small" for="exercice">Exercice</label>
+      <select class="form-select form-select-sm" id="exercice" name="exercice">
+        <option value="">Tous les exercices</option>
+        {% for e in exercices %}<option value="{{ e.pk }}" {% if exercice_selectionne == e.pk|stringformat:"s" %}selected{% endif %}>{{ e }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small" for="axe">Plan analytique</label>
+      <select class="form-select form-select-sm" id="axe" name="axe">
+        <option value="__tous__" {% if axe_selectionne == "__tous__" %}selected{% endif %}>Tous les plans</option>
+        <option value="" {% if axe_selectionne == "" %}selected{% endif %}>Société entière</option>
+        {% for code, titre in axes %}<option value="{{ code }}" {% if axe_selectionne == code %}selected{% endif %}>{{ titre }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="col-md-6">
+      <label class="form-label small" for="budgets">Budgets à comparer (sélection multiple)</label>
+      <select class="form-select form-select-sm" id="budgets" name="budget" multiple size="5">
+        {% for b in budgets_disponibles %}
+          <option value="{{ b.pk }}" {% if b.pk|stringformat:"s" in ids_selectionnes %}selected{% endif %}>{{ b.nom }} — {{ b.exercice.code }} — {{ b.axe|default:"Société" }} — {{ b.get_statut_display }}</option>
+        {% empty %}<option disabled>Aucun budget pour ces filtres</option>{% endfor %}
+      </select>
+      <div class="form-text">Maintenez Ctrl (Windows) ou Cmd (macOS) pour sélectionner plusieurs budgets.</div>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small" for="du">Du</label>
+      <input class="form-control form-control-sm" type="date" id="du" name="du" value="{{ du|date:'Y-m-d' }}">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small" for="au">Au</label>
+      <input class="form-control form-control-sm" type="date" id="au" name="au" value="{{ au|date:'Y-m-d' }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small" for="variation_produits">Sensibilité produits (%)</label>
+      <input class="form-control form-control-sm" type="number" min="-100" max="100" step="0.01" id="variation_produits" name="variation_produits" value="{{ variation_produits }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small" for="variation_charges">Sensibilité charges (%)</label>
+      <input class="form-control form-control-sm" type="number" min="-100" max="100" step="0.01" id="variation_charges" name="variation_charges" value="{{ variation_charges }}">
+    </div>
+    <div class="col-md-2 d-flex gap-2">
+      <button class="btn btn-sm btn-primary" type="submit">Comparer</button>
+      <button class="btn btn-sm btn-outline-secondary" type="submit" name="export" value="csv">CSV</button>
+    </div>
+  </div>
+</form>
+
+{% if resultat %}
+  <p class="small text-muted">Période {{ resultat.debut|date:"d/m/Y" }} au {{ resultat.fin|date:"d/m/Y" }}. Le budget est pris par mois entier, conformément à l'état budget/réel ; le réel suit les dates exactes sélectionnées. Sensibilité appliquée au budget : produits {{ resultat.variation_produits }} %, charges {{ resultat.variation_charges }} %.</p>
+  {% for scenario in resultat.scenarios %}
+    <section class="card mb-3 p-3">
+      <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+        <div><h2 class="h5 mb-1">{{ scenario.budget.nom }}</h2><div class="small text-muted">{{ scenario.budget.exercice }} · {{ scenario.budget.axe|default:"Société entière" }} · {{ scenario.budget.get_statut_display }}</div></div>
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'analytique:budget' scenario.budget.pk %}">Ouvrir le budget</a>
+      </div>
+      <div class="table-responsive mt-3">
+        <table class="table table-sm table-hover small mb-3">
+          <thead><tr><th>Mois</th><th class="text-end">Produits budget</th><th class="text-end">Produits réels</th><th class="text-end">Charges budget</th><th class="text-end">Charges réelles</th><th class="text-end">Résultat budget</th><th class="text-end">Résultat réel</th><th class="text-end">Écart</th></tr></thead>
+          <tbody>{% for m in scenario.mois %}
+            <tr><td>{{ m.mois|date:"F Y" }}</td><td class="text-end">{{ m.budget_produits|montant }}</td><td class="text-end">{{ m.reel_produits|montant }}</td><td class="text-end">{{ m.budget_charges|montant }}</td><td class="text-end">{{ m.reel_charges|montant }}</td><td class="text-end">{{ m.budget_resultat|montant }}</td><td class="text-end">{{ m.reel_resultat|montant }}</td><td class="text-end">{{ m.ecart_resultat|montant }}</td></tr>
+          {% endfor %}</tbody>
+        </table>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-bordered small mb-0">
+          <thead><tr><th>Cumul à fin de mois</th><th class="text-end">Résultat budget</th><th class="text-end">Résultat réel</th><th class="text-end">Écart cumulé</th><th class="text-end">Budget ajusté</th><th class="text-end">Écart après sensibilité</th></tr></thead>
+          <tbody>{% for m in scenario.mois %}
+            <tr><td>{{ m.mois|date:"F Y" }}</td><td class="text-end">{{ m.cumul.budget_resultat|montant }}</td><td class="text-end">{{ m.cumul.reel_resultat|montant }}</td><td class="text-end">{{ m.cumul.ecart_resultat|montant }}</td><td class="text-end">{{ m.cumul.budget_resultat_sensible|montant }}</td><td class="text-end">{{ m.cumul.ecart_resultat_sensible|montant }}</td></tr>
+          {% endfor %}</tbody>
+          <tfoot><tr class="total"><th>Total de la période</th><th class="text-end">{{ scenario.total.budget_resultat|montant }}</th><th class="text-end">{{ scenario.total.reel_resultat|montant }}</th><th class="text-end">{{ scenario.total.ecart_resultat|montant }}</th><th class="text-end">{{ scenario.total.budget_resultat_sensible|montant }}</th><th class="text-end">{{ scenario.total.ecart_resultat_sensible|montant }}</th></tr></tfoot>
+        </table>
+      </div>
+    </section>
+  {% endfor %}
+{% endif %}
+<p><a href="{% url 'analytique:budgets' %}">← Retour aux budgets</a></p>
+{% endblock %}
