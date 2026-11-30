@@ -136,7 +136,7 @@ Ces totaux portent sur les lignes de ce document. Les deux balances âgées et l
 **Priorités proposées** (rien n'est commencé sans accord) :
 1. ~~Budget, avec un état budget / réel par plan~~ — fait le 27/10/2026.
 2. ~~Trésorerie projetée~~ — fait le 27/10/2026.
-3. Vendeur sur les documents de vente, avec un état des ventes par commercial.
+3. Représentant sur les documents de vente et commissions par commercial — implémentation publiée le 30/11/2026 ; validation CI en cours (saisie, reprise de la fiche client, détail, impression, recherche et tri).
 4. Canal de vente (guichet, Mobile Money, en ligne) comme plan analytique.
 5. Liste unique des contrôles de clôture et des anomalies.
 6. Extension des exports Excel (.xlsx) aux autres états — partiellement couverte (axes/éléments analytiques et comparaison des scénarios).
