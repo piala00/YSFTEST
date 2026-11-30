@@ -305,7 +305,7 @@ def rapport_journalier(jour):
     # Caisses et banques : entrées et sorties de la journée
     caisses = []
     for j in Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False):
-        lignes = LigneEcriture.objects.filter(compte=j.compte_tresorerie, ecriture__date=jour,
+        lignes = LigneEcriture.objects.filter(compte=j.compte_tresorerie, ecriture__journal=j, ecriture__date=jour,
                                               ecriture__statut=Ecriture.STATUT_VALIDEE, ecriture__site_origine="")
         entrees, sorties = sum((l.debit for l in lignes), ZERO), sum((l.credit for l in lignes), ZERO)
         if entrees or sorties:
@@ -372,7 +372,7 @@ def rapport_agence_a4(jour, site=""):
     from collections import defaultdict
     from datetime import datetime, time, timedelta
 
-    from django.db.models import Prefetch
+    from django.db.models import Prefetch, Q
     from django.utils import timezone
 
     from apps.comptabilite.models import Ecriture, Journal, LigneEcriture
@@ -461,28 +461,38 @@ def rapport_agence_a4(jour, site=""):
                          .order_by("depart__parti_le", "billet__numero"))]
 
     # B. Trésorerie : lignes des comptes de trésorerie de la journée
-    journaux = Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False).select_related(
-        "compte_tresorerie")
-    comptes = OrderedDict()
-    for j in journaux.order_by("compte_tresorerie__numero", "code"):
-        c = comptes.setdefault(j.compte_tresorerie_id, {"compte": j.compte_tresorerie, "journaux": []})
-        c["journaux"].append(j.code)
+    journaux = list(
+        Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False)
+        .select_related("compte_tresorerie").order_by("compte_tresorerie__numero", "code")
+    )
+    # Le journal identifie la caisse physique. Deux journaux peuvent partager
+    # le même compte général 57 : leurs mouvements et soldes doivent rester séparés.
+    comptes = OrderedDict(
+        (j.pk, {"journal": j, "compte": j.compte_tresorerie, "journaux": j.code}) for j in journaux
+    )
     colis_comptes = {num(p.compte_colis_a_transporter), num(p.compte_contre_remboursement), num(p.compte_colis), num(p.compte_fret)}
 
     def especes(compte):
         return compte.numero.startswith("57")
 
-    lignes = (LigneEcriture.objects.filter(compte_id__in=comptes, ecriture__date=jour, ecriture__site_origine=site,
-                                           ecriture__statut=Ecriture.STATUT_VALIDEE)
-              .select_related("compte", "ecriture", "ecriture__journal").order_by("ecriture__numero", "pk"))
+    filtre_caisses = Q()
+    for journal_id, caisse in comptes.items():
+        filtre_caisses |= Q(ecriture__journal_id=journal_id, compte_id=caisse["journal"].compte_tresorerie_id)
+    lignes = (
+        LigneEcriture.objects.filter(
+            filtre_caisses, ecriture__date=jour, ecriture__site_origine=site,
+            ecriture__statut=Ecriture.STATUT_VALIDEE,
+        ).select_related("compte", "ecriture", "ecriture__journal").order_by("ecriture__numero", "pk")
+        if comptes else LigneEcriture.objects.none()
+    )
     autres_lignes = defaultdict(list)
     for l in LigneEcriture.objects.filter(ecriture__in={l.ecriture_id for l in lignes}).select_related("compte", "vehicule"):
         autres_lignes[l.ecriture_id].append(l)
     totaux = defaultdict(lambda: {"especes": ZERO, "electronique": ZERO})
-    colis, sorties, par_compte = [], [], defaultdict(lambda: defaultdict(lambda: ZERO))
+    colis, sorties, par_journal = [], [], defaultdict(lambda: defaultdict(lambda: ZERO))
     for l in lignes:
         e, entree = l.ecriture, l.debit - l.credit
-        autres = [o for o in autres_lignes[e.pk] if o.compte_id not in comptes]
+        autres = [o for o in autres_lignes[e.pk] if o.compte_id != e.journal.compte_tresorerie_id]
         numeros = {o.compte.numero for o in autres}
         if e.libelle.startswith("Écart de caisse"):
             nature = "ecart"
@@ -507,11 +517,11 @@ def rapport_agence_a4(jour, site=""):
         moyen = "especes" if especes(l.compte) else "electronique"
         totaux[nature][moyen] += entree if nature in ("billets", "colis", "autres_entrees") else -entree
         if nature == "transfert":                     # entre caisses, banque, siège : ni recette ni dépense
-            par_compte[l.compte_id]["transferts"] += entree
+            par_journal[e.journal_id]["transferts"] += entree
         elif entree > 0:
-            par_compte[l.compte_id]["entrees"] += entree
+            par_journal[e.journal_id]["entrees"] += entree
         else:
-            par_compte[l.compte_id]["sorties"] -= entree
+            par_journal[e.journal_id]["sorties"] -= entree
         if nature == "colis":
             from .models import Colis as ColisModele
 
@@ -535,18 +545,32 @@ def rapport_agence_a4(jour, site=""):
                      for m in ("especes", "electronique")}
 
     # Situation par caisse / banque / Mobile Money
+    ouvertures = defaultdict(lambda: ZERO)
+    if comptes:
+        filtre_ouverture = Q()
+        for journal_id, caisse in comptes.items():
+            filtre_ouverture |= Q(ecriture__journal_id=journal_id, compte_id=caisse["journal"].compte_tresorerie_id)
+        avant = LigneEcriture.objects.filter(
+            filtre_ouverture, ecriture__date__lt=jour, ecriture__site_origine=site,
+            ecriture__statut=Ecriture.STATUT_VALIDEE,
+        ).select_related("ecriture").only("compte_id", "debit", "credit", "ecriture__journal_id")
+        for ligne in avant:
+            ouvertures[ligne.ecriture.journal_id] += ligne.debit - ligne.credit
+
     caisses = []
-    for cid, c in comptes.items():
-        avant = LigneEcriture.objects.filter(compte_id=cid, ecriture__date__lt=jour, ecriture__site_origine=site,
-                                             ecriture__statut=Ecriture.STATUT_VALIDEE)
-        ouverture = sum((x.debit - x.credit for x in avant), ZERO)
-        m = par_compte.get(cid, {})
+    for journal_id, c in comptes.items():
+        journal = c["journal"]
+        ouverture = ouvertures[journal_id]
+        m = par_journal.get(journal_id, {})
         entrees, sorties_c, transferts = m.get("entrees", ZERO), m.get("sorties", ZERO), m.get("transferts", ZERO)
         if not (ouverture or entrees or sorties_c or transferts):
             continue
-        caisses.append({"compte": c["compte"], "journaux": ", ".join(c["journaux"]), "especes": especes(c["compte"]),
-                        "ouverture": ouverture, "entrees": entrees, "sorties": sorties_c, "transferts": transferts,
-                        "solde": ouverture + entrees - sorties_c + transferts})
+        caisses.append({
+            "journal": journal, "compte": c["compte"], "journaux": c["journaux"],
+            "especes": especes(c["compte"]), "ouverture": ouverture,
+            "entrees": entrees, "sorties": sorties_c, "transferts": transferts,
+            "solde": ouverture + entrees - sorties_c + transferts,
+        })
     total_caisses = {k: sum((c[k] for c in caisses), ZERO) for k in ("ouverture", "entrees", "sorties", "transferts", "solde")}
     especes_caisses = [c for c in caisses if c["especes"]]
     total_sorties = sum((s["montant"] for s in sorties), ZERO)

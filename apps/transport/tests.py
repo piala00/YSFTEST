@@ -831,6 +831,62 @@ class RapportJournalierA4Tests(TestCase):
         self.assertEqual((c["ouverture_especes"], c["transferts_especes"], c["solde_especes"]), (6000, -4000, 6000))
         self.assertEqual(r["total_caisses"]["entrees"], 25000)                       # le versement n'est pas une recette
 
+    def test_caisses_partageant_un_compte_restent_distinctes(self):
+        from . import etats
+        from .models_caisse import TransfertFonds, anomalies_du_jour, solde_tresorerie
+        from apps.comptabilite.services import creer_ecriture
+
+        billetterie = Journal.objects.get(code="CA")
+        courrier = Journal.objects.create(
+            code="CA2", intitule="Caisse courrier", type_journal=Journal.TYPE_TRESORERIE,
+            compte_tresorerie=billetterie.compte_tresorerie,
+        )
+        banque = Journal.objects.get(code="BQ")
+        parametres = ParametresTransport.get()
+
+        creer_ecriture(
+            billetterie, self.jour, "Encaissement caisse billetterie",
+            [{"compte": billetterie.compte_tresorerie, "debit": 10000},
+             {"compte": parametres.compte_billets, "credit": 10000}],
+        )
+        creer_ecriture(
+            courrier, self.jour, "Encaissement caisse courrier",
+            [{"compte": courrier.compte_tresorerie, "debit": 3000},
+             {"compte": parametres.compte_billets, "credit": 3000}],
+        )
+        creer_ecriture(
+            courrier, self.jour, "Sortie caisse courrier",
+            [{"compte": parametres.compte_pieces, "debit": 4000},
+             {"compte": courrier.compte_tresorerie, "credit": 4000}],
+        )
+
+        rapport = etats.rapport_agence_a4(self.jour)
+        par_journal = {ligne["journal"].code: ligne for ligne in rapport["caisses"]}
+        self.assertEqual(
+            (par_journal["CA"]["entrees"], par_journal["CA"]["sorties"], par_journal["CA"]["solde"]),
+            (10000, 0, 10000),
+        )
+        self.assertEqual(
+            (par_journal["CA2"]["entrees"], par_journal["CA2"]["sorties"], par_journal["CA2"]["solde"]),
+            (3000, 4000, -1000),
+        )
+        self.assertEqual(rapport["total_caisses"]["entrees"], 13000)
+        self.assertEqual(rapport["total_caisses"]["sorties"], 4000)
+        self.assertIn("CA2", [ligne["journal"].code for ligne in rapport["caisses_negatives"]])
+
+        rapport_simple = etats.rapport_journalier(self.jour)
+        par_journal_simple = {ligne["journal"].code: ligne for ligne in rapport_simple["caisses"]}
+        self.assertEqual(par_journal_simple["CA"]["entrees"], 10000)
+        self.assertEqual(par_journal_simple["CA2"]["entrees"], 3000)
+        self.assertEqual(solde_tresorerie(billetterie.compte_tresorerie, self.jour, journal=billetterie), 10000)
+        self.assertEqual(solde_tresorerie(courrier.compte_tresorerie, self.jour, journal=courrier), -1000)
+
+        with self.assertRaisesMessage(ValidationError, "Caisse CA2 n'a que -1 000 FCFA en espèces"):
+            TransfertFonds(origine=courrier, destination=banque, montant=1000).envoyer()
+        bloquants, _ = anomalies_du_jour(self.jour)
+        self.assertTrue(any("Caisse CA2 négative" in message for message in bloquants))
+
+
     def test_page_a4_portrait(self):
         from django.contrib.auth import get_user_model
         from django.urls import reverse
