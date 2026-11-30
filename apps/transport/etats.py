@@ -372,11 +372,12 @@ def rapport_agence_a4(jour, site=""):
     from collections import defaultdict
     from datetime import datetime, time, timedelta
 
+    from django.db.models import Prefetch
     from django.utils import timezone
 
     from apps.comptabilite.models import Ecriture, Journal, LigneEcriture
 
-    from .models import GAMMES, ParametresTransport, Troncon
+    from .models import ChangementGamme, GAMMES, ParametresTransport, Troncon
 
     p = ParametresTransport.get()
 
@@ -395,7 +396,21 @@ def rapport_agence_a4(jour, site=""):
             parti_le__gte=debut_jour,
             parti_le__lt=fin_jour,
         )
-        .select_related("vehicule", "ligne")
+        .select_related("vehicule", "ligne__gare_depart", "ligne__gare_arrivee")
+        .prefetch_related(
+            Prefetch(
+                "troncons",
+                queryset=Troncon.objects.filter(statut=Troncon.EFFECTUE)
+                .select_related("gare_depart", "gare_arrivee", "billet")
+                .order_by("gare_depart__ville", "gare_arrivee__ville", "-part"),
+                to_attr="troncons_effectues_rapport",
+            ),
+            Prefetch(
+                "vehicule__changements_gamme",
+                queryset=ChangementGamme.objects.order_by("-debut", "-pk"),
+                to_attr="historique_gamme_rapport",
+            ),
+        )
         .order_by("parti_le", "numero")
     )
     departs_ids = [d.pk for d in departs]
@@ -406,8 +421,7 @@ def rapport_agence_a4(jour, site=""):
     rapprochement = {"ce_jour": ZERO, "avant": ZERO, "ailleurs": ZERO, "apres": ZERO}
     for d in departs:
         groupes = OrderedDict()
-        for t in (d.troncons.filter(statut=Troncon.EFFECTUE).select_related("gare_depart", "gare_arrivee", "billet")
-                  .order_by("gare_depart__ville", "gare_arrivee__ville", "-part")):
+        for t in d.troncons_effectues_rapport:
             g = groupes.setdefault((t.gare_depart.ville, t.gare_arrivee.ville, t.part), {"places": 0})
             g["places"] += 1
             b = t.billet                                 # d'où vient l'argent de ce voyageur (rapprochement avec la caisse)
@@ -418,7 +432,15 @@ def rapport_agence_a4(jour, site=""):
             groupes[(d.ligne.gare_depart.ville, d.ligne.gare_arrivee.ville, None)] = {"places": 0}
         for (a, b, prix), g in groupes.items():
             service = libelles_gammes.get(d.ligne.gamme, d.ligne.gamme)
-            flotte = (libelles_gammes.get(d.vehicule.gamme_le(jour), "—") if d.vehicule_id else "—")
+            if d.vehicule_id:
+                historique = d.vehicule.historique_gamme_rapport
+                changement = next((c for c in historique if c.debut <= jour), None)
+                if changement is None and historique:
+                    changement = historique[-1]
+                gamme_vehicule = changement.gamme if changement else d.vehicule.gamme
+                flotte = libelles_gammes.get(gamme_vehicule, "—")
+            else:
+                flotte = "—"
             billetterie.append({
                 "depart": d, "vehicule": d.vehicule, "service": service, "flotte": flotte,
                 "remplacement": d.vehicule_remplacement, "motif_remplacement": d.motif_remplacement,

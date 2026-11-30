@@ -1427,6 +1427,37 @@ class AnomaliesRapportJournalierTests(TestCase):
         self.assertContains(page, "Classique")
         self.assertContains(page, "VIP")
 
+    def test_rapport_a4_ne_multiplie_pas_les_requetes_par_depart(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        from . import etats
+
+        jour = timezone.localdate()
+
+        def creer_depart(heure):
+            return Depart.objects.create(
+                ligne=self.ligne, date=jour, heure=datetime.time(heure), vehicule=self.car,
+                chauffeur=self.chauffeur, statut=Depart.PARTI, parti_le=timezone.now(),
+            )
+
+        creer_depart(6)
+        with CaptureQueriesContext(connection) as une_execution:
+            rapport_une = etats.rapport_agence_a4(jour)
+
+        for heure in range(7, 12):
+            creer_depart(heure)
+        with CaptureQueriesContext(connection) as plusieurs_executions:
+            rapport_plusieurs = etats.rapport_agence_a4(jour)
+
+        self.assertEqual(len(rapport_une["billetterie"]), 1)
+        self.assertEqual(len(rapport_plusieurs["billetterie"]), 6)
+        self.assertEqual(
+            len(plusieurs_executions), len(une_execution),
+            "Le nombre de requêtes SQL doit rester constant quand plusieurs départs partagent le même véhicule.",
+        )
+
 
 def timezone_maintenant():
     from django.utils import timezone
