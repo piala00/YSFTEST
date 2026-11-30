@@ -1,0 +1,74 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Retards et activité des chauffeurs{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Retards et activité des chauffeurs
+    <small class="text-muted fs-6">du {{ du|date:"d/m/Y" }} au {{ au|date:"d/m/Y" }}</small>
+  </h1>
+</div>
+{% include "comptabilite/_periode_analytique.html" %}
+<div class="row g-2 mb-3">
+  <div class="col-6 col-md-4 col-xl"><div class="card card-body py-2 h-100"><div class="small text-muted">Départs</div><div class="fs-5 fw-semibold">{{ total.departs }}</div></div></div>
+  <div class="col-6 col-md-4 col-xl"><div class="card card-body py-2 h-100"><div class="small text-muted">Réalisés</div><div class="fs-5 fw-semibold">{{ total.realises }}</div></div></div>
+  <div class="col-6 col-md-4 col-xl"><div class="card card-body py-2 h-100"><div class="small text-muted">En retard</div><div class="fs-5 fw-semibold text-danger">{{ total.retards }}</div></div></div>
+  <div class="col-6 col-md-4 col-xl"><div class="card card-body py-2 h-100"><div class="small text-muted">En avance</div><div class="fs-5 fw-semibold">{{ total.avances }}</div></div></div>
+  <div class="col-6 col-md-4 col-xl"><div class="card card-body py-2 h-100"><div class="small text-muted">Non partis</div><div class="fs-5 fw-semibold">{{ total.non_partis }}</div></div></div>
+  <div class="col-6 col-md-4 col-xl"><div class="card card-body py-2 h-100"><div class="small text-muted">Annulés</div><div class="fs-5 fw-semibold">{{ total.annules }}</div></div></div>
+</div>
+<div class="card mb-3">
+  <div class="card-header bg-white fw-semibold">Synthèse par chauffeur</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-striped mb-0">
+      <thead><tr>
+        <th>Chauffeur</th><th class="num">Départs</th><th class="num">Réalisés</th>
+        <th class="num">En retard</th><th class="num">En avance</th><th class="num">À l'heure</th>
+        <th class="num">Non partis</th><th class="num">Annulés</th><th class="num">Retard moyen (min)</th>
+      </tr></thead>
+      <tbody>
+        {% for c in chauffeurs %}
+        <tr>
+          <td>{{ c.chauffeur }}</td><td class="num">{{ c.departs }}</td><td class="num">{{ c.realises }}</td>
+          <td class="num fw-semibold {% if c.retards %}text-danger{% endif %}">{{ c.retards }}</td>
+          <td class="num">{{ c.avances }}</td><td class="num">{{ c.a_l_heure }}</td>
+          <td class="num">{{ c.non_partis }}</td><td class="num">{{ c.annules }}</td>
+          <td class="num">{% if c.retard_moyen_min is not None %}{{ c.retard_moyen_min|floatformat:2 }}{% else %}—{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-muted p-3">Aucun départ sur la période.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<div class="card">
+  <div class="card-header bg-white fw-semibold">Détail des départs</div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover mb-0">
+      <thead><tr>
+        <th>Date</th><th>N° départ</th><th>Chauffeur</th><th>Ligne</th><th>Véhicule</th>
+        <th>Heure prévue</th><th>Heure réelle</th><th class="num">Écart (min)</th><th>Situation</th>
+      </tr></thead>
+      <tbody>
+        {% for l in lignes %}
+        <tr>
+          <td>{{ l.date|date:"d/m/Y" }}</td><td>{{ l.numero }}</td><td>{{ l.chauffeur }}</td>
+          <td>{{ l.ligne }}</td><td>{{ l.vehicule|default:"—" }}</td>
+          <td>{{ l.heure_prevue|date:"H:i" }}</td>
+          <td>{% if l.heure_reelle %}{{ l.heure_reelle|date:"H:i" }}{% else %}—{% endif %}</td>
+          <td class="num">{% if l.ecart_min is not None %}{{ l.ecart_min|floatformat:2 }}{% else %}—{% endif %}</td>
+          <td>{% if l.situation == "En retard" %}<span class="text-danger fw-semibold">{{ l.situation }}</span>{% else %}{{ l.situation }}{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="text-center text-muted p-3">Aucun départ sur la période.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+<p class="small text-muted mt-2">
+  Le retard correspond à un écart strictement positif entre l'heure programmée et l'heure réelle
+  (champ « parti le »). Les écarts négatifs sont affichés comme départs en avance. Les départs
+  non partis et annulés ne sont pas inclus dans le calcul de ponctualité. Les heures sont affichées
+  dans le fuseau horaire du dossier.
+</p>
+{% endblock %}
