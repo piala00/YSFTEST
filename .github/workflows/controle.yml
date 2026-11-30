@@ -59,8 +59,8 @@ jobs:
         run: python manage.py test apps.core.tests_autorisations.AutorisationsTests.test_garage_respecte_les_droits_sur_formulaires_et_actions_embarques --noinput -v2
       - name: Tests ciblés — coût kilométrique et ponctualité chauffeurs (SQLite)
         run: python manage.py test apps.transport.tests.ComptesVehiculesTests.test_cout_km_utilise_charges_comptables_et_refuse_un_compteur_manquant apps.reporting.tests.MenusDuTransportTests.test_retards_chauffeurs --noinput -v2
-      - name: Tests ciblés — rapport journalier selon le départ réel et les requêtes (SQLite)
-        run: python manage.py test apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_utilise_le_depart_reel_et_distingue_les_flottes apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_ne_multiplie_pas_les_requetes_par_depart --noinput -v2
+      - name: Tests ciblés — rapports A4 et exports comparatifs Transport (SQLite)
+        run: python manage.py test apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_utilise_le_depart_reel_et_distingue_les_flottes apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_ne_multiplie_pas_les_requetes_par_depart apps.transport.tests.ComparaisonsTransportTests.test_exports_csv_et_xlsx_conservent_periodes_totaux_et_montants --noinput -v2
       - name: Tests ciblés — représentant sur documents de vente (SQLite)
         run: python manage.py test apps.commercial.tests.CommissionsRepresentantsTests apps.commercial.tests.RepresentantDocumentsInterfaceTests --noinput -v2
       - name: Tests (SQLite)
@@ -176,9 +176,9 @@ jobs:
       - name: Tests ciblés — coût kilométrique et ponctualité chauffeurs (SQL Server)
         if: matrix.shard == 0
         run: python -u manage.py test apps.transport.tests.ComptesVehiculesTests.test_cout_km_utilise_charges_comptables_et_refuse_un_compteur_manquant apps.reporting.tests.MenusDuTransportTests.test_retards_chauffeurs --noinput -v2
-      - name: Tests ciblés — rapport journalier selon le départ réel et les requêtes (SQL Server)
+      - name: Tests ciblés — rapports A4 et exports comparatifs Transport (SQL Server)
         if: matrix.shard == 0
-        run: python -u manage.py test apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_utilise_le_depart_reel_et_distingue_les_flottes apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_ne_multiplie_pas_les_requetes_par_depart --noinput -v2
+        run: python -u manage.py test apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_utilise_le_depart_reel_et_distingue_les_flottes apps.transport.tests.AnomaliesRapportJournalierTests.test_rapport_a4_ne_multiplie_pas_les_requetes_par_depart apps.transport.tests.ComparaisonsTransportTests.test_exports_csv_et_xlsx_conservent_periodes_totaux_et_montants --noinput -v2
       - name: Tests ciblés — profil SQL de simulation (régression)
         if: matrix.shard == 0
         run: python -u manage.py test apps.transport.tests_simulation_metier.DiagnosticSqlSimulationExecutionTests --noinput -v2
