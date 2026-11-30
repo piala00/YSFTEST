@@ -495,6 +495,9 @@ class CommissionsRepresentantsTests(BaseCommerciale):
         self.client.force_login(get_user_model().objects.create_superuser("export-representants", "", "pwd"))
         url = reverse("commercial:statistique", args=["ventes_representants"])
         filtres = {
+            # La boîte de sélection affiche les critères tant que l'utilisateur n'a pas
+            # confirmé « OK ». Le bouton d'export appartient à l'état calculé, après validation.
+            "ok": "1",
             "date_debut": debut.isoformat(),
             "date_fin": fin.isoformat(),
             "tiers": str(self.client_.pk),
