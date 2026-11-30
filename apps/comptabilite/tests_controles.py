@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from .controles import executer
-from .models import Compte, Journal
+from .models import Compte, Ecriture, Journal
 from .services import creer_ecriture
 
 DEBUT, FIN = datetime.date(2026, 1, 1), datetime.date(2026, 12, 31)
@@ -50,3 +50,57 @@ class ControlesClotureTests(TestCase):
         self.assertContains(page, "Contrôles de clôture")
         self.assertContains(page, "Conforme")
         self.assertNotContains(page, "Contrôle impossible")
+
+    def test_exports_csv_et_xlsx_conservent_periode_et_anomalies(self):
+        import csv
+        from io import BytesIO, StringIO
+
+        from openpyxl import load_workbook
+
+        od = Journal.objects.get(code="OD")
+        creer_ecriture(od, datetime.date(2026, 3, 1), "À reclasser avant clôture", [
+            {"compte": self.c["4711000"], "debit": 500},
+            {"compte": self.c["1011000"], "credit": 500},
+        ])
+        nombre_ecritures = Ecriture.objects.count()
+        self.client.force_login(get_user_model().objects.create_superuser("chef-export", "", "Chef-Export-2026x"))
+        url = reverse("comptabilite:controles_cloture")
+        page = self.client.get(url, {"du": DEBUT.isoformat(), "au": FIN.isoformat()})
+        self.assertContains(page, "Exporter CSV")
+        self.assertContains(page, "Exporter Excel")
+        html = page.content.decode("utf-8")
+        self.assertIn("du=2026-01-01", html)
+        self.assertIn("au=2026-12-31", html)
+        self.assertIn("export=csv", html)
+        self.assertIn("export=xlsx", html)
+
+        csv_reponse = self.client.get(url, {
+            "du": DEBUT.isoformat(), "au": FIN.isoformat(), "export": "csv",
+        })
+        self.assertEqual(csv_reponse.status_code, 200)
+        self.assertTrue(csv_reponse["Content-Disposition"].endswith('.csv"'))
+        lignes_csv = list(csv.reader(StringIO(csv_reponse.content.decode("utf-8-sig")), delimiter=";"))
+        self.assertEqual(lignes_csv[0], ["Groupe", "Contrôle", "Résultat", "Valeur", "Explication"])
+        anomalie_csv = next(l for l in lignes_csv[1:] if l[1] == "Compte d'attente (471) soldé")
+        self.assertEqual(anomalie_csv[2], "À corriger")
+        self.assertEqual(anomalie_csv[3], "500")
+
+        xlsx_reponse = self.client.get(url, {
+            "du": DEBUT.isoformat(), "au": FIN.isoformat(), "export": "xlsx",
+        })
+        self.assertEqual(xlsx_reponse.status_code, 200)
+        self.assertTrue(xlsx_reponse["Content-Disposition"].endswith('.xlsx"'))
+        classeur = load_workbook(BytesIO(xlsx_reponse.content), read_only=True, data_only=True)
+        self.assertEqual(classeur.sheetnames, ["Données", "Critères"])
+        donnees = list(classeur["Données"].values)
+        self.assertEqual(donnees[0], ("Groupe", "Contrôle", "Résultat", "Valeur", "Explication"))
+        anomalie_xlsx = next(l for l in donnees[1:] if l[1] == "Compte d'attente (471) soldé")
+        self.assertEqual(anomalie_xlsx[2], "À corriger")
+        self.assertEqual(anomalie_xlsx[3], "500")
+        criteres = dict(list(classeur["Critères"].values)[1:])
+        self.assertEqual(criteres["Période du"], DEBUT.isoformat())
+        self.assertEqual(criteres["Période au"], FIN.isoformat())
+        classeur.close()
+
+        # Les exports sont strictement en lecture seule : aucun mouvement comptable ajouté.
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
