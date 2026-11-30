@@ -18,6 +18,10 @@ Le seuil initial de 3,0 mm est une **politique opérationnelle interne** modifia
 - Les contrôles sont immuables ; une correction se fait par un nouveau relevé, sans effacer la trace.
 - Le seuil appliqué est copié dans le contrôle : modifier le seuil futur ne réécrit pas l'historique des alertes.
 
+## Protection des journaux
+
+Les mouvements de pneus et les relevés d'usure sont immuables au niveau des instances **et** du manager ORM Django : les appels `save()`/`delete()` sur une ligne existante ainsi que `QuerySet.update()`/`QuerySet.delete()` sont refusés. Une correction métier doit être ajoutée comme un nouvel événement ; les opérations SQL directes hors application restent du ressort des droits d'administration de la base.
+
 ## Implémentation
 - Modèle : ControleUsurePneu.
 - Migration : 0013_controles_usure_pneus.

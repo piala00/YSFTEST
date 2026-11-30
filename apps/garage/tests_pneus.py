@@ -194,6 +194,31 @@ class PneusTests(TestCase):
             )
         self.assertEqual(ControleUsurePneu.objects.filter(pneu=pneu).count(), 1)
 
+    def test_historique_et_controles_refusent_les_mutations_queryset(self):
+        pneu = self.creer_pneu("IMMUTABLE-QUERYSET")
+        pneu.monter(self.vehicule, "AV_G", date=self.date, kilometrage=100000)
+        mouvement = pneu.mouvements.get(type=MouvementPneu.POSE)
+        controle = pneu.enregistrer_controle_usure(
+            date=self.date + datetime.timedelta(days=2), kilometrage=100100,
+            profondeur_mm=Decimal("4.0"), motif="Contrôle immuable",
+        )
+
+        with self.assertRaisesMessage(ValidationError, "historique des pneus est immuable"):
+            MouvementPneu.objects.filter(pk=mouvement.pk).update(motif="altération")
+        with self.assertRaisesMessage(ValidationError, "suppression en masse"):
+            MouvementPneu.objects.filter(pk=mouvement.pk).delete()
+        with self.assertRaisesMessage(ValidationError, "historique des pneus est immuable"):
+            ControleUsurePneu.objects.filter(pk=controle.pk).update(profondeur_mm=Decimal("9.9"))
+        with self.assertRaisesMessage(ValidationError, "suppression en masse"):
+            ControleUsurePneu.objects.filter(pk=controle.pk).delete()
+
+        mouvement.refresh_from_db()
+        controle.refresh_from_db()
+        self.assertEqual(mouvement.motif, "")
+        self.assertEqual(controle.profondeur_mm, Decimal("4.0"))
+        self.assertEqual(MouvementPneu.objects.filter(pk=mouvement.pk).count(), 1)
+        self.assertEqual(ControleUsurePneu.objects.filter(pk=controle.pk).count(), 1)
+
     def test_controle_usure_refuse_pneu_non_monte(self):
         pneu = self.creer_pneu("USURE-STOCK")
         with self.assertRaisesMessage(ValidationError, "exige un pneu actuellement monté"):

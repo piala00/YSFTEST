@@ -18,6 +18,19 @@ POSITIONS = [
     ("SECOURS", "Roue de secours"),
 ]
 
+class HistoriquePneuQuerySet(models.QuerySet):
+    """Interdit les mutations/suppressions en masse qui contournent save()/delete()."""
+
+    def update(self, **kwargs):
+        raise ValidationError("L'historique des pneus est immuable ; ajoutez un nouvel événement.")
+
+    def delete(self):
+        raise ValidationError("L'historique des pneus est immuable ; aucune suppression en masse n'est autorisée.")
+
+
+class HistoriquePneuManager(models.Manager.from_queryset(HistoriquePneuQuerySet)):
+    pass
+
 
 class Pneu(models.Model):
     STOCK, USAGE, MONTE, REFORME = "STOCK", "USAGE", "MONTE", "REFORME"
@@ -349,6 +362,8 @@ class Pneu(models.Model):
 
 
 class MouvementPneu(models.Model):
+    objects = HistoriquePneuManager()
+
     RECEPTION, POSE, DEPOSE, REFORME = "RECEPTION", "POSE", "DEPOSE", "REFORME"
     TYPES = [(RECEPTION, "Entrée en stock"), (POSE, "Montage"), (DEPOSE, "Démontage"), (REFORME, "Réforme")]
 
@@ -386,6 +401,8 @@ class MouvementPneu(models.Model):
 
 
 class ControleUsurePneu(models.Model):
+    objects = HistoriquePneuManager()
+
     """Relevé d'usure immuable, avec photographie du véhicule, de la position et du seuil appliqué."""
 
     uid = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
