@@ -203,11 +203,11 @@ class BudgetReelTests(TestCase):
                                if ligne[0] == "Prudent" and ligne[1] == "Cumul au 2030-01-01")
         self.assertEqual(
             [janvier_prudent[6], janvier_prudent[7], janvier_prudent[8], janvier_prudent[9], janvier_prudent[10]],
-            ["4000", "4700", "700", "4300", "400"],
+            ["4000.00", "4700.00", "700.00", "4300.00", "400.00"],
         )
         fevrier_prudent = next(ligne for ligne in cumuls
                                if ligne[0] == "Prudent" and ligne[1] == "Cumul au 2030-02-01")
         self.assertEqual(
             [fevrier_prudent[6], fevrier_prudent[7], fevrier_prudent[8], fevrier_prudent[9], fevrier_prudent[10]],
-            ["8000", "3600", "-4400", "8600", "-5000"],
+            ["8000.00", "3600.00", "-4400.00", "8600.00", "-5000.00"],
         )
