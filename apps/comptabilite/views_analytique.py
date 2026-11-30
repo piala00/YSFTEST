@@ -46,7 +46,7 @@ def _csv(nom, entetes, lignes):
     return reponse
 
 
-def _xlsx(nom, entetes, lignes):
+def _xlsx(nom, entetes, lignes, titre_feuille="Analytique"):
     """Classeur Excel natif, avec filtres, en-têtes figés et valeurs numériques."""
     from io import BytesIO
 
@@ -57,7 +57,10 @@ def _xlsx(nom, entetes, lignes):
 
     classeur = Workbook()
     feuille = classeur.active
-    feuille.title = "Analytique"
+    nom_feuille = str(titre_feuille or "Analytique")
+    for caractere in "[]:*?/\\":
+        nom_feuille = nom_feuille.replace(caractere, " ")
+    feuille.title = nom_feuille[:31] or "Analytique"
     feuille.sheet_view.showGridLines = False
     feuille.append(entetes)
     for ligne in lignes:
