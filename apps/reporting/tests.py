@@ -397,6 +397,39 @@ class MenusDuTransportTests(TestCase):
         xlsx = self.client.get(url, {**params, "export": "xlsx"})
         self.assertEqual(xlsx.status_code, 200)
         self.assertIn("spreadsheetml", xlsx["Content-Type"])
+        self.assertIn("attachment;", xlsx["Content-Disposition"])
+
+        # Vérifier le contenu réel du classeur, pas seulement son type MIME :
+        # les écarts en minutes doivent rester des nombres Excel filtrables.
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        classeur = load_workbook(BytesIO(xlsx.content), data_only=True)
+        self.assertEqual(classeur.sheetnames, ["Données", "Critères"])
+        donnees = classeur["Données"]
+        self.assertEqual(
+            [cell.value for cell in donnees[1]],
+            ["Chauffeur", "N° départ", "Date", "Ligne", "Véhicule", "Heure prévue",
+             "Heure réelle", "Écart (min)", "Situation", "Statut"],
+        )
+        self.assertEqual(donnees.auto_filter.ref, f"A1:J{donnees.max_row}")
+        lignes_chauffeur = [
+            ligne for ligne in donnees.iter_rows(min_row=2)
+            if ligne[0].value == "Chauffeur retard test"
+        ]
+        self.assertEqual(len(lignes_chauffeur), 4)
+        retards = [ligne for ligne in lignes_chauffeur if ligne[8].value == "En retard"]
+        self.assertEqual(len(retards), 1)
+        self.assertEqual(retards[0][7].value, 12)
+        self.assertEqual(retards[0][7].data_type, "n")
+
+        criteres = {
+            ligne[0].value: ligne[1].value
+            for ligne in classeur["Critères"].iter_rows(min_row=2)
+        }
+        self.assertEqual(criteres["du"], jour.isoformat())
+        self.assertEqual(criteres["au"], jour.isoformat())
 
     def test_etats_du_transport_coherents(self):
         import datetime
