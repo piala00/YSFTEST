@@ -833,7 +833,7 @@ class RapportJournalierA4Tests(TestCase):
 
     def test_caisses_partageant_un_compte_restent_distinctes(self):
         from . import etats
-        from .models_caisse import TransfertFonds, anomalies_du_jour, solde_tresorerie
+        from .models_caisse import ClotureJournee, TransfertFonds, anomalies_du_jour, solde_tresorerie
         from apps.comptabilite.services import creer_ecriture
 
         billetterie = Journal.objects.get(code="CA")
@@ -894,8 +894,15 @@ class RapportJournalierA4Tests(TestCase):
 
         with self.assertRaisesMessage(ValidationError, "La caisse CA2 n'a que -1 000 FCFA en espèces"):
             TransfertFonds(origine=courrier, destination=banque, montant=1000, date_envoi=self.jour).envoyer()
-        bloquants, _ = anomalies_du_jour(self.jour)
-        self.assertTrue(any("Caisse CA2 (compte 5711) négative" in message for message in bloquants))
+        journaux_especes = list(Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__numero__startswith="57",
+        ).values_list("code", "compte_tresorerie__numero"))
+        self.assertIn(("CA2", "5711"), journaux_especes)
+        bloquants, _ = anomalies_du_jour(self.jour, ClotureJournee.AGENCE)
+        self.assertTrue(
+            any("Caisse CA2 (compte 5711) négative" in message for message in bloquants),
+            f"bloquants={bloquants!r}; journaux_especes={journaux_especes!r}",
+        )
 
 
     def test_page_a4_portrait(self):
