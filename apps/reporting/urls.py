@@ -16,6 +16,7 @@ urlpatterns = [
     path("", views.dashboard, name="dashboard"),
     path("etats/", views_analyses.catalogue, name="catalogue"),
     path("evolution/", views_analyses.evolution, name="evolution"),
+    path("consolidation-mensuelle/", views_analyses.consolidation_mensuelle, name="consolidation_mensuelle"),
     path("comparaison/", views_analyses.comparaison, name="comparaison"),
     path("mensuel/", views_analyses.matrice, name="matrice"),
     path("classement/", views_analyses.classement, name="classement"),
