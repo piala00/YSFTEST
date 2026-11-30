@@ -211,3 +211,27 @@ class BudgetReelTests(TestCase):
             [fevrier_prudent[6], fevrier_prudent[7], fevrier_prudent[8], fevrier_prudent[9], fevrier_prudent[10]],
             ["8000.00", "3600.00", "-4400.00", "8600.00", "-5000.00"],
         )
+
+        export_xlsx = self.client.get(url + "&export=xlsx")
+        self.assertEqual(export_xlsx.status_code, 200)
+        self.assertEqual(
+            export_xlsx["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertIn('filename="comparaison-scenarios-budget.xlsx"', export_xlsx["Content-Disposition"])
+        from openpyxl import load_workbook
+
+        classeur = load_workbook(io.BytesIO(export_xlsx.content), data_only=True)
+        feuille = classeur["Scénarios"]
+        self.assertEqual(feuille.freeze_panes, "A2")
+        self.assertEqual(feuille.max_row, 9)  # en-tête + 2 mois × 2 lignes × 2 scénarios
+        self.assertEqual(feuille.max_column, 11)
+        cumul_xlsx = next(
+            ligne for ligne in feuille.iter_rows(min_row=2, values_only=True)
+            if ligne[0] == "Prudent" and ligne[1] == "Cumul au 2030-01-01"
+        )
+        self.assertEqual(
+            tuple(Decimal(str(valeur)) for valeur in cumul_xlsx[6:11]),
+            (D("4000.00"), D("4700.00"), D("700.00"), D("4300.00"), D("400.00")),
+        )
+        classeur.close()
