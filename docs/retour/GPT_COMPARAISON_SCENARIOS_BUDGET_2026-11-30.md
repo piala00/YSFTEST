@@ -6,7 +6,7 @@
 - Séries mensuelles et cumuls progressifs, sans nouveau modèle ni migration.
 - Réel lu par le service budget/réel existant ; les montants hors budget restent inclus dans le résultat réel.
 - Sensibilité non persistée : variation indépendante des produits et des charges, de -100 % à +100 %.
-- Export CSV de la même sélection et des mêmes dates.
+- Export CSV de la même sélection et des mêmes dates, avec une ligne mensuelle et un cumul progressif après chaque mois.
 - Aucun enregistrement de simulation et aucune écriture comptable créés.
 
 ## Convention de période
