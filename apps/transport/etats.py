@@ -553,9 +553,9 @@ def rapport_agence_a4(jour, site=""):
         avant = LigneEcriture.objects.filter(
             filtre_ouverture, ecriture__date__lt=jour, ecriture__site_origine=site,
             ecriture__statut=Ecriture.STATUT_VALIDEE,
-        ).select_related("ecriture").only("compte_id", "debit", "credit", "ecriture__journal_id")
-        for ligne in avant:
-            ouvertures[ligne.ecriture.journal_id] += ligne.debit - ligne.credit
+        ).values_list("ecriture__journal_id", "debit", "credit")
+        for journal_id, debit, credit in avant:
+            ouvertures[journal_id] += debit - credit
 
     caisses = []
     for journal_id, c in comptes.items():
