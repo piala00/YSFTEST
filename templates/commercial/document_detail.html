@@ -53,6 +53,7 @@
       {% endif %}
       <label>Statut</label><span class="valeur">{{ object.statut_liste }}</span>
       {% if object.payeur %}<label>Payeur</label><span class="valeur">{{ object.payeur.code }} {{ object.payeur.nom }}</span>{% endif %}
+      {% if object.est_vente and object.representant %}<label>Représentant</label><span class="valeur">{{ object.representant }}</span>{% endif %}
       {% if object.depot %}<label>Dépôt</label><span class="valeur">{{ object.depot }}{% if object.depot_destination %} → {{ object.depot_destination }}{% endif %}</span>{% endif %}
     </div>
     <div class="piece-champs">
