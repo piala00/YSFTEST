@@ -135,6 +135,42 @@ class OrdreReparation(models.Model):
     def __str__(self):
         return f"{self.numero} {self.vehicule.immatriculation} - {self.panne}"
 
+    def _verifier_ouvert(self):
+        if self.statut != self.OUVERT or self.ecriture_id:
+            raise ValidationError("Cet ordre de réparation n'est plus en cours.")
+
+    @transaction.atomic
+    def ajouter_ligne(self, ligne):
+        """Ajoute une ligne seulement si l'ordre est encore ouvert, sous verrou."""
+        relire_piece(self, "Cet ordre de réparation", requis=True)
+        self._verifier_ouvert()
+        if ligne.pk is not None:
+            raise ValidationError("Une ligne déjà enregistrée ne peut pas être ajoutée une seconde fois.")
+        ligne.ordre = self
+        ligne.save()
+        return ligne
+
+    @transaction.atomic
+    def supprimer_ligne(self, ligne_id):
+        """Supprime une ligne sous le même verrou que celui utilisé à la clôture."""
+        relire_piece(self, "Cet ordre de réparation", requis=True)
+        self._verifier_ouvert()
+        nombre, _ = self.lignes.filter(pk=ligne_id).delete()
+        if not nombre:
+            raise ValidationError("Cette ligne de réparation n'existe plus.")
+        return nombre
+
+    @transaction.atomic
+    def annuler(self):
+        """Annule un ordre vide en sérialisant l'opération avec ajout et clôture."""
+        relire_piece(self, "Cet ordre de réparation", requis=True)
+        self._verifier_ouvert()
+        if self.lignes.exists():
+            raise ValidationError("Retirez d'abord les lignes.")
+        self.statut = self.ANNULE
+        self.save(update_fields=["statut"])
+        return self
+
     def save(self, *args, **kwargs):
         if not self.numero:
             self.numero = Sequence.piece("OR", self.date_entree.year)

@@ -86,15 +86,12 @@ def reparation(request, pk):
     if request.method == "POST":
         action = request.POST.get("action")
         try:
-            if ordre.statut != OrdreReparation.OUVERT:
-                raise ValidationError("Cet ordre n'est plus en cours.")
             if action == "ligne" and form.is_valid():
                 ligne = form.save(commit=False)
-                ligne.ordre = ordre
-                ligne.save()
+                ordre.ajouter_ligne(ligne)
                 return redirect("garage:reparation", ordre.pk)
             if action == "supprimer":
-                ordre.lignes.filter(pk=request.POST.get("ligne")).delete()
+                ordre.supprimer_ligne(request.POST.get("ligne"))
                 return redirect("garage:reparation", ordre.pk)
             if action == "cloturer":
                 ordre.cloturer(caisse=Journal.objects.filter(pk=request.POST.get("caisse")).first(),
@@ -103,10 +100,7 @@ def reparation(request, pk):
                 messages.success(request, f"Réparation terminée : {ordre.cout_comptabilise:,.0f} FCFA sur le véhicule {ordre.vehicule.immatriculation}.".replace(",", " "))
                 return redirect("garage:reparation", ordre.pk)
             if action == "annuler":
-                if ordre.lignes.exists():
-                    raise ValidationError("Retirez d'abord les lignes.")
-                ordre.statut = OrdreReparation.ANNULE
-                ordre.save(update_fields=["statut"])
+                ordre.annuler()
                 return redirect("garage:reparations")
         except (ValidationError, ValueError) as exc:
             _erreur(request, exc)

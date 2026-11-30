@@ -165,6 +165,28 @@ class ValidationGarageP0Tests(DonneesGarageP0, TestCase):
         self.assertEqual(ArticleMagasin.objects.get(code="ARTICLE-P0").quantite, 10)
         self.assertEqual((Ecriture.objects.count(), Evenement.objects.filter(type="ecriture").count()), (n+1, ne+1))
 
+    def test_ordre_cloture_refuse_modifications_apres_sortie(self):
+        ordre = self.ordre()
+        ligne = ordre.lignes.get()
+        ordre.cloturer(caisse=self.caisse, date=self.date)
+        nombre_ecritures = Ecriture.objects.count()
+
+        with self.assertRaisesMessage(ValidationError, "n'est plus en cours"):
+            ordre.ajouter_ligne(LigneReparation(
+                nature=LigneReparation.MAIN_OEUVRE_EXTERNE,
+                designation="Main d'œuvre tardive",
+                quantite=1,
+                prix_unitaire=2500,
+            ))
+        with self.assertRaisesMessage(ValidationError, "n'est plus en cours"):
+            ordre.supprimer_ligne(ligne.pk)
+        with self.assertRaisesMessage(ValidationError, "n'est plus en cours"):
+            ordre.annuler()
+
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+        self.assertEqual(ordre.lignes.count(), 1)
+        self.assertEqual(ordre.statut, OrdreReparation.CLOTURE)
+
 
 @skipUnlessDBFeature("has_select_for_update")
 class ValidationGarageConcurrenteP0Tests(DonneesGarageP0, TransactionTestCase):
@@ -217,3 +239,66 @@ class ValidationGarageConcurrenteP0Tests(DonneesGarageP0, TransactionTestCase):
         self.assertEqual(Ecriture.objects.count()-n, 1)
         self.assertEqual(ArticleMagasin.objects.get(code="ARTICLE-P0").quantite, 8)
         self.assertEqual(ordre.sorties.count(), 1)
+
+    def test_ajout_ligne_concurrent_avec_cloture_est_serialise(self):
+        ordre = self.ordre()
+        nombre_ecritures = Ecriture.objects.count()
+        barriere = Barrier(2, timeout=20)
+
+        def ajouter():
+            close_old_connections()
+            try:
+                connexion = connections["default"]
+                with connexion.cursor() as curseur:
+                    curseur.execute("SET LOCK_TIMEOUT 15000")
+                courant = OrdreReparation.objects.get(pk=ordre.pk)
+                barriere.wait()
+                try:
+                    courant.ajouter_ligne(LigneReparation(
+                        nature=LigneReparation.MAIN_OEUVRE_EXTERNE,
+                        designation="Main d'œuvre concurrente",
+                        quantite=1,
+                        prix_unitaire=2500,
+                    ))
+                    return "ajoute"
+                except ValidationError:
+                    return "refuse"
+            finally:
+                connections["default"].close()
+
+        def cloturer():
+            close_old_connections()
+            try:
+                connexion = connections["default"]
+                with connexion.cursor() as curseur:
+                    curseur.execute("SET LOCK_TIMEOUT 15000")
+                courant = OrdreReparation.objects.get(pk=ordre.pk)
+                barriere.wait()
+                courant.cloturer(
+                    caisse=Journal.objects.get(pk=self.caisse.pk),
+                    date=self.date,
+                )
+                return "cloture"
+            finally:
+                connections["default"].close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(ajouter), pool.submit(cloturer)]
+            resultats = [future.result(timeout=45) for future in futures]
+
+        self.assertEqual(resultats.count("cloture"), 1)
+        ordre.refresh_from_db()
+        self.assertEqual(ordre.statut, OrdreReparation.CLOTURE)
+        self.assertEqual(ordre.sorties.count(), 1)
+        self.assertEqual(ArticleMagasin.objects.get(code="ARTICLE-P0").quantite, 8)
+        ligne_externe = ordre.lignes.filter(nature=LigneReparation.MAIN_OEUVRE_EXTERNE)
+        if "ajoute" in resultats:
+            self.assertEqual(ligne_externe.count(), 1)
+            self.assertEqual(ordre.cout_comptabilise, 4500)
+            self.assertIsNotNone(ordre.ecriture_id)
+            self.assertEqual(Ecriture.objects.count() - nombre_ecritures, 2)
+        else:
+            self.assertEqual(ligne_externe.count(), 0)
+            self.assertEqual(ordre.cout_comptabilise, 2000)
+            self.assertIsNone(ordre.ecriture_id)
+            self.assertEqual(Ecriture.objects.count() - nombre_ecritures, 1)
