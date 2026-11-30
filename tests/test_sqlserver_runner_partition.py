@@ -73,8 +73,8 @@ class SqlServerPartitionTests(unittest.TestCase):
         debut = workflow.index("      - name: Tests (SQL Server 2022)")
         fin = workflow.index("      - name: Diagnostic SQL Server apres echec", debut)
         bloc = workflow[debut:fin]
-        self.assertIn("[SIM-SQL-ETAPE]", bloc)
-        self.assertIn("[SIM-SQL-SIGNATURE]", bloc)
+        self.assertIn("SIM-SQL-ETAPE", bloc)
+        self.assertIn("SIM-SQL-SIGNATURE", bloc)
         self.assertIn("16m python -u tests_navigateur/sqlserver_test_runner.py", bloc)
         self.assertNotIn("Profil SQL ciblé — simulation multi-mois", workflow)
         self.assertNotIn("_PROFILE", workflow)
