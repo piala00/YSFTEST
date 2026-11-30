@@ -897,10 +897,11 @@ class RapportJournalierA4Tests(TestCase):
         journaux_especes = list(Journal.objects.filter(
             type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__numero__startswith="57",
         ).values_list("code", "compte_tresorerie__numero"))
-        self.assertIn(("CA2", "5711"), journaux_especes)
+        numero_caisse = billetterie.compte_tresorerie.numero
+        self.assertIn(("CA2", numero_caisse), journaux_especes)
         bloquants, _ = anomalies_du_jour(self.jour, ClotureJournee.AGENCE)
         self.assertTrue(
-            any("Caisse CA2 (compte 5711) négative" in message for message in bloquants),
+            any(f"Caisse CA2 (compte {numero_caisse}) négative" in message for message in bloquants),
             f"bloquants={bloquants!r}; journaux_especes={journaux_especes!r}",
         )
 
