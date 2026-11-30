@@ -74,7 +74,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Achats par période | Existe | `commercial:etat_achats` | oui |
 | Marges par famille et article | Existe | statistiques familles / articles, palmarès | oui |
 | Ventes par article / par client | Existe | `reporting:ventes`, statistiques clients | oui |
-| Ventes par commercial | Absent | pas de commercial (vendeur) sur les documents | — |
+| Ventes par commercial | Partiel | état « Commissions des représentants » : base HT et commission par représentant ; tableau dédié du CA net et du nombre de pièces à compléter | oui |
 | Recouvrement et retards, créances échues | Existe | risque clients, balance âgée, échéances | oui |
 | État du stock valorisé | Existe | `commercial:etat_inventaire`, `commercial:stock` | — |
 | Rotation et ruptures | Existe | état « Rotation des stocks et ruptures » (`commercial:statistique` rotation_stocks) : stock début / fin, entrées, sorties, rotation, couverture en jours, alertes | — |
@@ -136,8 +136,8 @@ Ces totaux portent sur les lignes de ce document. Les deux balances âgées et l
 **Priorités proposées** (rien n'est commencé sans accord) :
 1. ~~Budget, avec un état budget / réel par plan~~ — fait le 27/10/2026.
 2. ~~Trésorerie projetée~~ — fait le 27/10/2026.
-3. Représentant sur les documents de vente et commissions par commercial — implémentation publiée le 30/11/2026 ; validation CI en cours (saisie, reprise de la fiche client, détail, impression, recherche et tri).
-4. Canal de vente (guichet, Mobile Money, en ligne) comme plan analytique.
+3. Représentant sur les documents de vente et commissions par commercial — validé par la CI #1195 le 30/11/2026 (saisie, reprise de la fiche client, détail, impression, recherche et tri).
+4. Canal de vente — axe analytique Transport déjà ventilé depuis les billets et colis ; ajout de « Mobile Money » comme canal indépendant du mode de règlement, validation CI en cours.
 5. Liste unique des contrôles de clôture et des anomalies.
 6. Extension des exports Excel (.xlsx) aux autres états — partiellement couverte (axes/éléments analytiques et comparaison des scénarios).
 

@@ -1,7 +1,9 @@
 """Tests unitaires de l'affectation des classes au runner SQL Server."""
 import importlib.util
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 RACINE = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -62,26 +64,37 @@ class SqlServerPartitionTests(unittest.TestCase):
             shard_for_class("apps.core.tests.Exemple", 0)
 
 
-    def test_profil_sql_est_lance_sur_le_shard_de_sa_classe(self):
+    def test_profil_sql_est_emis_par_la_suite_de_sa_classe(self):
         classe = "apps.transport.tests.SimulationLongueTransactionTests"
-        shard_attendu = shard_for_class(classe, 2)
+        self.assertEqual(shard_for_class(classe, 2), 1)
         workflow = (RACINE / ".github" / "workflows" / "controle.yml").read_text(
             encoding="utf-8"
         )
-        debut = workflow.index(
-            "      - name: Profil SQL ciblé — simulation multi-mois"
-        )
-        fin = workflow.index(
-            "      - name: Diagnostic SQL Server apres echec", debut
-        )
+        debut = workflow.index("      - name: Tests (SQL Server 2022)")
+        fin = workflow.index("      - name: Diagnostic SQL Server apres echec", debut)
         bloc = workflow[debut:fin]
-        self.assertIn(f"matrix.shard == {shard_attendu}", bloc)
-        self.assertIn(f"DB_NAME: ERP_ESSAI_SHARD_{shard_attendu}_PROFILE", bloc)
-        self.assertIn(
-            "apps.transport.tests.SimulationLongueTransactionTests."
-            "test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour",
-            bloc,
+        self.assertIn("[SIM-SQL-ETAPE]", bloc)
+        self.assertIn("[SIM-SQL-SIGNATURE]", bloc)
+        self.assertIn("16m python -u tests_navigateur/sqlserver_test_runner.py", bloc)
+        self.assertNotIn("Profil SQL ciblé — simulation multi-mois", workflow)
+        self.assertNotIn("_PROFILE", workflow)
+        self.assertEqual(
+            MODULE.TEST_PROFILE_SQL_SIMULATION,
+            classe + ".test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour",
         )
+
+    def test_profil_sql_exhaustif_est_limite_au_test_long_et_restaure_env(self):
+        variable = "SIMULATION_SQL_DIAGNOSTIC"
+        with patch.dict(os.environ, {variable: "0"}, clear=True):
+            with MODULE.profil_sql_simulation_pour_test(MODULE.TEST_PROFILE_SQL_SIMULATION):
+                self.assertEqual(os.environ.get(variable), "1")
+            self.assertEqual(os.environ.get(variable), "0")
+
+            with MODULE.profil_sql_simulation_pour_test(
+                "apps.transport.tests.TransportTests.test_autre"
+            ):
+                self.assertNotIn(variable, os.environ)
+            self.assertEqual(os.environ.get(variable), "0")
 
 
 class SqlServerMetricsTests(unittest.TestCase):

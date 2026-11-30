@@ -5,6 +5,7 @@ name and elapsed time of the last unfinished test in GitHub Actions logs.
 """
 import hashlib
 import atexit
+from contextlib import contextmanager
 from functools import wraps
 import faulthandler
 import os
@@ -20,6 +21,29 @@ from threading import Lock, local
 
 _ACTIVE_TEST = None
 _DATABASE_METRICS_REPORTER = None
+TEST_PROFILE_SQL_SIMULATION = (
+    "apps.transport.tests.SimulationLongueTransactionTests."
+    "test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour"
+)
+
+
+@contextmanager
+def profil_sql_simulation_pour_test(test_name):
+    """Active le profil SQL exhaustif uniquement pendant le test long ciblé."""
+    variable = "SIMULATION_SQL_DIAGNOSTIC"
+    presente = variable in os.environ
+    precedente = os.environ.get(variable)
+    if test_name == TEST_PROFILE_SQL_SIMULATION:
+        os.environ[variable] = "1"
+    else:
+        os.environ.pop(variable, None)
+    try:
+        yield
+    finally:
+        if presente:
+            os.environ[variable] = precedente
+        else:
+            os.environ.pop(variable, None)
 
 
 def instrument_tests():
@@ -165,7 +189,8 @@ def instrument_tests():
         print(f"[SQL-TEST-START] {test_name}", flush=True)
         arm_traceback_dump()
         try:
-            return original_run(self, result)
+            with profil_sql_simulation_pour_test(test_name):
+                return original_run(self, result)
         finally:
             cancel_traceback_dump()
             elapsed = time.monotonic() - started
@@ -697,8 +722,9 @@ def shard_for_class(key, count):
         # (37.488s) et ScenarioTroisDossiersTests (35.005s). Leurs fixtures de
         # classe sont à 0.000s ; les déplacer vers le shard 0 projette
         # 569.328s / 573.678s pour les deux suites principales.
-        # SimulationLongueTransactionTests reste sur le shard 1 : son profil
-        # SQL isolé (114.757s) est également exécuté sur ce shard.
+        # SimulationLongueTransactionTests reste sur le shard 1 : le profil SQL
+        # exhaustif est activé autour de ce test exact par timed_run, dans la
+        # même base que la suite (pas de seconde création/destruction de base).
         # Les connexions ne sont pas le goulot (98 ouvertures en 0.295s sur 0,
         # 100 en 0.318s sur 1). Création des bases : 24.339s / 24.972s.
         # Le timeout principal reste 16 minutes ; aucune classe n'est divisée.

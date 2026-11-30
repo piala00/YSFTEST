@@ -188,37 +188,28 @@ jobs:
       - name: Tests ciblés — représentant sur documents de vente (SQL Server)
         if: matrix.shard == 0
         run: python -u manage.py test apps.commercial.tests.CommissionsRepresentantsTests apps.commercial.tests.RepresentantDocumentsInterfaceTests --noinput -v2
+      - name: Tests ciblés — canal Mobile Money et analytique (SQL Server)
+        if: matrix.shard == 0
+        timeout-minutes: 4
+        run: python -u manage.py test apps.transport.tests_analytique_canal.CanalVenteAnalytiqueTests.test_mobile_money_est_un_canal_distinct_du_mode_de_reglement --noinput -v2
       - name: Tests (SQL Server 2022)
         id: sqlserver_suite
         timeout-minutes: 18
         shell: bash
         run: |
           set -euo pipefail
-          # Borne la suite meme si un subprocess ou une requete SQL reste bloque.
-          # Le code 124/137 distingue le timeout d'un echec de test ordinaire.
-          # Le journal local permet aussi de vérifier que la télémétrie est bien émise.
+          # Le profil exhaustif est activé par le runner uniquement pour
+          # SimulationLongueTransactionTests, au sein de cette suite et de cette base.
+          # Cela évite de rejouer le test et de créer/détruire une seconde base.
+          # Le délai global reste strictement à 16 minutes.
           log_file="${RUNNER_TEMP}/sqlserver-shard-${{ matrix.shard }}.log"
           timeout --verbose --signal=TERM --kill-after=30s 16m python -u tests_navigateur/sqlserver_test_runner.py 2>&1 | tee "$log_file"
           grep -q '^\[SQL-DB-SUMMARY\]' "$log_file"
           grep -q '^\[SQL-DB-TEST-TOP\]' "$log_file"
-      - name: Profil SQL ciblé — simulation multi-mois (shard 1)
-        # SimulationLongueTransactionTests est affectée au shard 1 par shard_for_class().
-        # Garder le profil sur ce shard évite un runner vide qui créerait/détruirait inutilement une base.
-        if: (failure() || steps.sqlserver_suite.outcome == 'success') && matrix.shard == 1
-        timeout-minutes: 8
-        env:
-          SIMULATION_SQL_DIAGNOSTIC: "1"
-          # Base de profil distincte : ne pas recréer immédiatement test_ERP_ESSAI_SHARD_1 après sa suppression.
-          DB_NAME: ERP_ESSAI_SHARD_1_PROFILE
-        shell: bash
-        run: |
-          set -euo pipefail
-          log_file="${RUNNER_TEMP}/sqlserver-simulation-profile.log"
-          # Le profil est exécuté après une suite SQL Server terminée (verte ou en échec).
-          # Il mesure les 61 journées et les signatures SQL sans modifier le délai de 16 min.
-          timeout --verbose --signal=TERM --kill-after=30s 7m python -u tests_navigateur/sqlserver_test_runner.py apps.transport.tests.SimulationLongueTransactionTests.test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour 2>&1 | tee "$log_file"
-          grep -q '^\[SIM-SQL-ETAPE\]' "$log_file"
-          grep -q '^\[SIM-SQL-SIGNATURE\]' "$log_file"
+          if [[ "${{ matrix.shard }}" == "1" ]]; then
+            grep -q '^\[SIM-SQL-ETAPE\]' "$log_file"
+            grep -q '^\[SIM-SQL-SIGNATURE\]' "$log_file"
+          fi
       - name: Diagnostic SQL Server apres echec ou timeout
         if: failure()
         shell: bash

@@ -6,7 +6,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.comptabilite.plan_analytique import balance_axe, axes
-from .models import Billet, Chauffeur, Colis, Depart, Gare, Ligne, Vehicule
+from .models import Billet, CANAUX_VENTE, Chauffeur, Colis, Depart, Gare, Ligne, Vehicule
 
 
 @override_settings(CONTROLE_HEURE_DEPART=False)
@@ -103,6 +103,32 @@ class CanalVenteAnalytiqueTests(TestCase):
         self.assertEqual(montants["APP"], Decimal("1500"))
         self.assertTrue(resultat["rapproche"])
 
+    def test_mobile_money_est_un_canal_distinct_du_mode_de_reglement(self):
+        depart = self.depart()
+        billet_mobile_money = Billet(
+            depart=depart, voyageur="Canal Mobile Money", prix=12000,
+            paiement=Billet.ESPECES, canal_vente="MOBILE_MONEY",
+        ).vendre()
+        billet_web_paye_par_mobile_money = Billet(
+            depart=depart, voyageur="Canal Web payé par Mobile Money", prix=8000,
+            paiement=Billet.MOBILE_MONEY, canal_vente="WEB",
+        ).vendre()
+        depart.partir()
+
+        resultat = self.balance()
+        elements = {ligne["cle"]: ligne for ligne in resultat["elements"]}
+        self.assertEqual(elements["MOBILE_MONEY"]["produits"], Decimal("12000"))
+        self.assertEqual(elements["WEB"]["produits"], Decimal("8000"))
+        self.assertEqual(dict(CANAUX_VENTE)["MOBILE_MONEY"], "Mobile Money")
+        self.assertEqual(billet_mobile_money.paiement, Billet.ESPECES)
+        self.assertEqual(billet_web_paye_par_mobile_money.paiement, Billet.MOBILE_MONEY)
+        self.assertEqual(billet_web_paye_par_mobile_money.canal_vente, "WEB")
+        self.assertTrue(resultat["rapproche"])
+        self.assertEqual(
+            resultat["total_elements"]["produits"] + resultat["non_affecte"]["produits"],
+            resultat["gl"]["produits"],
+        )
+
     def test_formulaires_exposent_le_canal_et_ancien_defaut_guichet(self):
         from apps.transport.forms import BilletForm, ColisForm
 
@@ -113,6 +139,8 @@ class CanalVenteAnalytiqueTests(TestCase):
         self.assertIn("canal_vente", ColisForm().fields)
         self.assertFalse(BilletForm().fields["canal_vente"].required)
         self.assertFalse(ColisForm().fields["canal_vente"].required)
+        self.assertEqual(dict(BilletForm().fields["canal_vente"].choices)["MOBILE_MONEY"], "Mobile Money")
+        self.assertEqual(dict(ColisForm().fields["canal_vente"].choices)["MOBILE_MONEY"], "Mobile Money")
 
     def test_serialisation_echanges_transporte_le_canal(self):
         from apps.echanges.contrats import serialiser
