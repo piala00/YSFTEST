@@ -71,7 +71,7 @@
       </div>
       <div class="table-responsive">
         <table class="table table-sm table-bordered small mb-0">
-          <thead><tr><th>Cumul à fin de mois</th><th class="text-end">Résultat budget</th><th class="text-end">Résultat réel</th><th class="text-end">Écart cumulé</th><th class="text-end">Budget ajusté</th><th class="text-end">Écart après sensibilité</th></tr></thead>
+          <thead><tr><th>Résultat cumulé à fin de mois</th><th class="text-end">Résultat budget</th><th class="text-end">Résultat réel</th><th class="text-end">Écart cumulé</th><th class="text-end">Budget ajusté</th><th class="text-end">Écart après sensibilité</th></tr></thead>
           <tbody>{% for m in scenario.mois %}
             <tr><td>{{ m.mois|date:"F Y" }}</td><td class="text-end">{{ m.cumul.budget_resultat|montant }}</td><td class="text-end">{{ m.cumul.reel_resultat|montant }}</td><td class="text-end">{{ m.cumul.ecart_resultat|montant }}</td><td class="text-end">{{ m.cumul.budget_resultat_sensible|montant }}</td><td class="text-end">{{ m.cumul.ecart_resultat_sensible|montant }}</td></tr>
           {% endfor %}</tbody>
