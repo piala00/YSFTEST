@@ -95,7 +95,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Rentabilité des lignes | Existe | plan « lignes », `transport:rentabilite` | oui |
 | Activités et services | Existe | plans « activités » et « services » | oui |
 | Rentabilité des contrats | Existe | plan « contrats » | oui |
-| Ventes par canal | Partiel | plan « points de vente » (guichets) ; pas de canal en ligne / Mobile Money séparé | — |
+| Ventes par canal | Existe | canal Mobile Money distinct du mode de règlement, billets et colis ventilés par canal (`apps.transport.tests_analytique_canal`) | — |
 | Occupation des sièges par gamme | Existe | `transport:rentabilite`, `reporting:comparaisons_transport` (remplissage) | oui |
 | Recettes courrier et colis | Existe | `transport:recette_colis`, activité « colis et fret » | oui |
 | Carburant par véhicule | Existe | `garage:consommation` | — |
@@ -116,9 +116,9 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Écart scénario / réel | Existe | `analytique:budget_comparaison` : budgets du même exercice/axe, réel GL validé, résultats mensuels et cumuls progressifs | — |
 | Simulation par mois et cumulée | Existe | commande `simulation --nombre-mois N` (BILAN-SIMULATION.md, tableau mois par mois) ; tous les états sur le dossier de simulation | oui |
 | Hypothèses et sensibilités | Existe | `analytique:budget_comparaison` : variations temporaires produits/charges de −100 % à +100 %, sans persistance ni écriture | — |
-| Anomalies et exceptions | Partiel | contrôles de la simulation, contrôle des liaisons, non-affecté | — |
+| Anomalies et exceptions | Partiel | centre unique `comptabilite:controles_cloture` (brouillard, équilibre, caisses, 58, tiers, 471, liaison, corrections, sessions et analytique), exports CSV/XLSX ; couverture des autres anomalies métier encore partielle | — |
 | Couverture analytique par plan | Existe | `analytique:plan` | oui |
-| Rapport mensuel de consolidation | Partiel | nouvel écran `reporting:consolidation_mensuelle` codé : synthèse mensuelle GL validé, détail par gare/agence, non affecté visible et rapprochement exact ; validation CI en attente | — |
+| Rapport mensuel de consolidation | Existe | `reporting:consolidation_mensuelle` : synthèse mensuelle GL validé, détail par gare/agence, non affecté visible, rapprochement exact et exports CSV/XLSX ; CI #1246 SUCCESS | — |
 
 ## 6. Bilan de l'audit
 
@@ -127,21 +127,21 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Comptabilité générale | 19 | 15 | 2 | 0 | 2 |
 | Analytique | 16 | 14 | 2 | 0 | 0 |
 | Commerce | 10 | 8 | 1 | 1 | 0 |
-| Transport | 17 | 16 | 1 | 0 | 0 |
-| Direction et scénarios | 11 | 8 | 3 | 0 | 0 |
-| **Total** | **73** | **62** | **8** | **1** | **2** |
+| Transport | 17 | 17 | 0 | 0 | 0 |
+| Direction et scénarios | 11 | 9 | 2 | 0 | 0 |
+| **Total** | **73** | **64** | **6** | **1** | **2** |
 
 Ces totaux portent sur les lignes de ce document. Les deux balances âgées et les deux échéanciers du catalogue sont regroupés en une ligne chacun.
 
 **Priorités proposées** (rien n'est commencé sans accord) :
 1. ~~Budget, avec un état budget / réel par plan~~ — fait le 27/10/2026.
 2. ~~Trésorerie projetée~~ — fait le 27/10/2026.
-3. Représentant sur les documents de vente, ventes nettes par représentant et commissions — saisie, reprise de la fiche client, détail, impression, recherche, tri et rapport des ventes publiés ; validation du nouveau rapport attendue dans la CI suivante.
-4. Canal de vente — axe analytique Transport déjà ventilé depuis les billets et colis ; ajout de « Mobile Money » comme canal indépendant du mode de règlement, validation CI en cours.
-5. Liste unique des contrôles de clôture et des anomalies.
-6. Extension des exports Excel (.xlsx) aux autres états — partiellement couverte (axes/éléments analytiques et comparaison des scénarios).
+3. ~~Représentant sur les documents de vente, ventes nettes par représentant et commissions~~ — saisie, reprise de la fiche client, détail, impression, recherche, tri et rapport ; CI #1246 SUCCESS.
+4. ~~Canal de vente~~ — axe analytique Transport ventilé depuis les billets et colis ; « Mobile Money » est un canal distinct du mode de règlement ; ciblages SQLite/SQL Server et CI #1246 SUCCESS.
+5. ~~Liste unique des contrôles de clôture et des anomalies~~ — centre `comptabilite:controles_cloture` en lecture seule, avec exports CSV/XLSX et tests SQLite/SQL Server ciblés.
+6. Extension des exports Excel (.xlsx) aux autres états — toujours partielle : statistiques commerciales, comparaison de scénarios, consolidation mensuelle et contrôles de clôture sont couverts ; les autres états restent à étendre.
 
-À ce jour, les exports CSV sont largement disponibles ; les exports XLSX existent sur certains états analytiques et la comparaison des scénarios ; l'impression PDF reste disponible via le navigateur. La couverture XLSX des autres états reste à étendre.
+À ce jour, les exports CSV sont largement disponibles. Les exports XLSX couvrent notamment les statistiques commerciales, les états analytiques, les comparaisons de scénarios, la consolidation mensuelle et les contrôles de clôture ; la couverture des autres états reste à étendre. L'impression PDF reste disponible via le navigateur.
 
 ## 7. Statistiques disponibles
 
