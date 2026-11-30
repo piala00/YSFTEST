@@ -874,7 +874,8 @@ class Document(models.Model):
         if not lignes:
             raise ValidationError("Toutes les lignes de ce document ont déjà été transformées.")
         nouveau = Document.objects.create(
-            type_document=type_cible, tiers=self.tiers, payeur=self.payeur, origine=self, date=timezone.localdate(), depot=self.depot,
+            type_document=type_cible, tiers=self.tiers, representant=self.representant, payeur=self.payeur,
+            origine=self, date=timezone.localdate(), depot=self.depot,
             reference_externe=self.reference_externe, notes=self.notes, cree_par=utilisateur,
         )
         for ligne in lignes:
