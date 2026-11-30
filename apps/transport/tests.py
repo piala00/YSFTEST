@@ -843,6 +843,13 @@ class RapportJournalierA4Tests(TestCase):
         )
         banque = Journal.objects.get(code="BQ")
         parametres = ParametresTransport.get()
+        journal_an = Journal.objects.get(code="AN")
+        compte_capital = Compte.objects.get(numero="101")
+        creer_ecriture(
+            journal_an, self.jour - datetime.timedelta(days=1), "À-nouveau caisse non ventilé",
+            [{"compte": billetterie.compte_tresorerie, "debit": 5000},
+             {"compte": compte_capital, "credit": 5000}],
+        )
 
         creer_ecriture(
             billetterie, self.jour, "Encaissement caisse billetterie",
@@ -872,6 +879,10 @@ class RapportJournalierA4Tests(TestCase):
         )
         self.assertEqual(rapport["total_caisses"]["entrees"], 13000)
         self.assertEqual(rapport["total_caisses"]["sorties"], 4000)
+        self.assertEqual(rapport["total_caisses"]["ouverture"], 5000)
+        ouverture_non_affectee = next(ligne for ligne in rapport["caisses"] if ligne.get("non_affecte"))
+        self.assertEqual((ouverture_non_affectee["journaux"], ouverture_non_affectee["ouverture"]), ("Ouverture non affectée", 5000))
+        self.assertEqual(rapport["caisse"]["ouverture_especes"], 5000)
         self.assertIn("CA2", [ligne["journal"].code for ligne in rapport["caisses_negatives"]])
 
         rapport_simple = etats.rapport_journalier(self.jour)

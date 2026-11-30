@@ -123,7 +123,7 @@ Billets payés un autre jour ou dans une autre agence compris : ce tableau n'est
 {% empty %}<tr><td colspan="6" class="vide">Aucune opération</td></tr>{% endfor %}
 <tr class="total"><td>TOTAL AGENCE</td><td class="num">{{ total_caisses.ouverture|montant }}</td><td class="num">{{ total_caisses.entrees|montant }}</td><td class="num">{{ total_caisses.sorties|montant }}</td><td class="num">{{ total_caisses.transferts|montant }}</td><td class="num">{{ total_caisses.solde|montant }}</td></tr></tbody></table>
 <p class="note">Solde fin = ouverture + entrées − sorties ± transferts. Les transferts entre caisses, vers la banque ou le siège ne sont ni des recettes ni des dépenses.
-Les fonds envoyés et pas encore reçus sont « en transit » (compte 585).</p>
+Les fonds envoyés et pas encore reçus sont « en transit » (compte 585). Si plusieurs caisses partagent un même compte, un solde d'à-nouveaux non ventilé reste visible comme « Ouverture non affectée » : il n'est jamais attribué arbitrairement à une caisse.</p>
 
 <div class="signatures"><div>Le(s) caissier(s)</div><div>Le chef d'agence</div><div>Le comptable / contrôleur</div></div>
 </body></html>

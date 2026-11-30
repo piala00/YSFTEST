@@ -546,16 +546,28 @@ def rapport_agence_a4(jour, site=""):
 
     # Situation par caisse / banque / Mobile Money
     ouvertures = defaultdict(lambda: ZERO)
-    if comptes:
-        filtre_ouverture = Q()
-        for journal_id, caisse in comptes.items():
-            filtre_ouverture |= Q(ecriture__journal_id=journal_id, compte_id=caisse["journal"].compte_tresorerie_id)
+    ouvertures_non_affectees = defaultdict(lambda: ZERO)
+    comptes_par_compte = defaultdict(list)
+    for journal_id, caisse in comptes.items():
+        comptes_par_compte[caisse["journal"].compte_tresorerie_id].append(journal_id)
+    if comptes_par_compte:
         avant = LigneEcriture.objects.filter(
-            filtre_ouverture, ecriture__date__lt=jour, ecriture__site_origine=site,
+            compte_id__in=comptes_par_compte, ecriture__date__lt=jour, ecriture__site_origine=site,
             ecriture__statut=Ecriture.STATUT_VALIDEE,
-        ).values_list("ecriture__journal_id", "debit", "credit")
-        for journal_id, debit, credit in avant:
-            ouvertures[journal_id] += debit - credit
+        ).values_list("compte_id", "ecriture__journal_id", "debit", "credit")
+        for compte_id, journal_ecriture_id, debit, credit in avant:
+            caisses_compte = comptes_par_compte[compte_id]
+            if (journal_ecriture_id in comptes
+                    and comptes[journal_ecriture_id]["journal"].compte_tresorerie_id == compte_id):
+                journal_id = journal_ecriture_id
+                ouvertures[journal_id] += debit - credit
+            elif len(caisses_compte) == 1:
+                # Dossier historique avec une seule caisse sur ce compte : attribution non ambiguë.
+                ouvertures[caisses_compte[0]] += debit - credit
+            else:
+                # Plusieurs caisses partagent le compte : un AN/OD sans journal de caisse
+                # ne peut pas être réparti arbitrairement entre elles.
+                ouvertures_non_affectees[compte_id] += debit - credit
 
     caisses = []
     for journal_id, c in comptes.items():
@@ -571,6 +583,15 @@ def rapport_agence_a4(jour, site=""):
             "entrees": entrees, "sorties": sorties_c, "transferts": transferts,
             "solde": ouverture + entrees - sorties_c + transferts,
         })
+    for compte_id, ouverture in ouvertures_non_affectees.items():
+        if ouverture:
+            compte = next(c["compte"] for c in comptes.values() if c["compte"].pk == compte_id)
+            caisses.append({
+                "journal": None, "compte": compte, "journaux": "Ouverture non affectée",
+                "especes": especes(compte), "ouverture": ouverture,
+                "entrees": ZERO, "sorties": ZERO, "transferts": ZERO,
+                "solde": ouverture, "non_affecte": True,
+            })
     total_caisses = {k: sum((c[k] for c in caisses), ZERO) for k in ("ouverture", "entrees", "sorties", "transferts", "solde")}
     especes_caisses = [c for c in caisses if c["especes"]]
     total_sorties = sum((s["montant"] for s in sorties), ZERO)
@@ -597,5 +618,5 @@ def rapport_agence_a4(jour, site=""):
             "solde_especes": sum((c["solde"] for c in especes_caisses), ZERO),
         },
         "caisses": caisses, "total_caisses": total_caisses,
-        "caisses_negatives": [c for c in caisses if c["especes"] and c["solde"] < 0],
+        "caisses_negatives": [c for c in caisses if c["especes"] and not c.get("non_affecte") and c["solde"] < 0],
     }

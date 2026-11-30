@@ -365,12 +365,18 @@ def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
 
 def solde_tresorerie(compte, jusqua, journal=None):
     """Solde d'un compte de trésorerie à une date, éventuellement isolé par journal/caisse."""
-    from apps.comptabilite.models import Ecriture, LigneEcriture
+    from apps.comptabilite.models import Ecriture, Journal, LigneEcriture
 
     lignes = LigneEcriture.objects.filter(compte=compte, ecriture__date__lte=jusqua, ecriture__site_origine="",
                                           ecriture__statut=Ecriture.STATUT_VALIDEE)
     if journal is not None:
-        lignes = lignes.filter(ecriture__journal=journal)
+        nb_caisses = Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie=compte,
+        ).count()
+        if nb_caisses > 1:
+            # Compte partagé : seules les écritures du journal identifient la caisse.
+            # Les AN/OD restent non affectés jusqu'à une ventilation explicite.
+            lignes = lignes.filter(ecriture__journal=journal)
     # Agréger côté SQL : ne pas matérialiser toutes les lignes historiques à
     # chaque contrôle de caisse (simulation multi-mois et guichet réel).
     from django.db.models import Sum
