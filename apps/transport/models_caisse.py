@@ -348,7 +348,7 @@ def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
         for j in Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__numero__startswith="57"):
             s = solde_tresorerie(j.compte_tresorerie, jour, journal=j)
             if s < 0:                                   # une caisse physique ne peut pas être négative
-                bloquants.append(f"Caisse {j.compte_tresorerie.numero} négative ({s:,.0f} FCFA) : vérifier les transferts, "
+                bloquants.append(f"Caisse {j.code} (compte {j.compte_tresorerie.numero}) négative ({s:,.0f} FCFA) : vérifier les transferts, "
                                  f"les sorties et leurs pièces avant de clôturer".replace(",", " "))
         for p, _ in ClotureJournee.PERIMETRES[:3]:
             if not ClotureJournee.objects.filter(date=jour, perimetre=p).exists():

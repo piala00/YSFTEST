@@ -881,10 +881,10 @@ class RapportJournalierA4Tests(TestCase):
         self.assertEqual(solde_tresorerie(billetterie.compte_tresorerie, self.jour, journal=billetterie), 10000)
         self.assertEqual(solde_tresorerie(courrier.compte_tresorerie, self.jour, journal=courrier), -1000)
 
-        with self.assertRaisesMessage(ValidationError, "Caisse CA2 n'a que -1 000 FCFA en espèces"):
+        with self.assertRaisesMessage(ValidationError, "La caisse CA2 n'a que -1 000 FCFA en espèces"):
             TransfertFonds(origine=courrier, destination=banque, montant=1000, date_envoi=self.jour).envoyer()
         bloquants, _ = anomalies_du_jour(self.jour)
-        self.assertTrue(any("Caisse CA2 négative" in message for message in bloquants))
+        self.assertTrue(any("Caisse CA2 (compte 5711) négative" in message for message in bloquants))
 
 
     def test_page_a4_portrait(self):
