@@ -1282,6 +1282,56 @@ class ComparaisonsTransportTests(TestCase):
             r = self.client.get(reverse("reporting:comparaisons_transport") + f"?axe={axe}")
             self.assertEqual(r.status_code, 200, axe)
             self.assertContains(r, "Écart A − B")
+            self.assertContains(r, "Excel")
+
+    def test_exports_csv_et_xlsx_conservent_periodes_totaux_et_montants(self):
+        from io import BytesIO
+        from urllib.parse import urlencode
+
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from openpyxl import load_workbook
+
+        jour = datetime.date.today()
+        depart = Depart.objects.create(
+            ligne=self.ligne, date=jour, heure=datetime.time(7),
+            vehicule=self.car, chauffeur=self.chauffeur,
+        )
+        Billet(depart=depart, voyageur="Voyageur export").vendre()
+        depart.partir()
+        self.client.force_login(get_user_model().objects.create_superuser("export-transport", "", "x"))
+        periode_b = jour - datetime.timedelta(days=1)
+        params = urlencode({
+            "axe": "agence", "gamme": "", "a_du": jour.isoformat(), "a_au": jour.isoformat(),
+            "b_du": periode_b.isoformat(), "b_au": periode_b.isoformat(),
+        })
+        url = reverse("reporting:comparaisons_transport")
+
+        csv = self.client.get(f"{url}?{params}&export=csv")
+        self.assertEqual(csv.status_code, 200)
+        self.assertEqual(csv["Content-Type"], "text/csv; charset=utf-8")
+        contenu_csv = csv.content.decode("utf-8-sig")
+        self.assertIn("Produits A", contenu_csv)
+        self.assertIn("Total", contenu_csv)
+        self.assertIn("6000", contenu_csv)
+
+        xlsx = self.client.get(f"{url}?{params}&export=xlsx")
+        self.assertEqual(xlsx.status_code, 200)
+        self.assertEqual(
+            xlsx["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        classeur = load_workbook(BytesIO(xlsx.content), read_only=True, data_only=True)
+        self.assertEqual(classeur.sheetnames, ["Données", "Critères"])
+        lignes = list(classeur["Données"].iter_rows(values_only=True))
+        self.assertEqual(lignes[-1][0], "Total")
+        self.assertEqual(lignes[-1][1], 6000)
+        self.assertEqual(lignes[-1][3], 6000)
+        criteres = list(classeur["Critères"].iter_rows(values_only=True))
+        self.assertIn(("Regroupement", "Par agence"), criteres)
+        self.assertIn(("Période A", f"{jour:%d/%m/%Y} – {jour:%d/%m/%Y}"), criteres)
+        self.assertIn(("Période B", f"{periode_b:%d/%m/%Y} – {periode_b:%d/%m/%Y}"), criteres)
+        classeur.close()
 
 
 class AnomaliesRapportJournalierTests(TestCase):

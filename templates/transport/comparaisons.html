@@ -10,6 +10,8 @@
   <div><label class="form-label small mb-0" for="c-bd">Période B du</label><input id="c-bd" type="date" name="b_du" value="{{ b_du|date:'Y-m-d' }}" class="form-control form-control-sm"></div>
   <div><label class="form-label small mb-0" for="c-ba">au</label><input id="c-ba" type="date" name="b_au" value="{{ b_au|date:'Y-m-d' }}" class="form-control form-control-sm"></div>
   <button class="btn btn-sm btn-outline-secondary">Comparer</button>
+  <a class="btn btn-sm btn-outline-success" href="{{ export_csv_url }}"><i class="bi bi-filetype-csv"></i> CSV</a>
+  <a class="btn btn-sm btn-outline-success" href="{{ export_xlsx_url }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
   <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i> Imprimer</button>
 </form>
 <div class="card"><div class="table-responsive"><table data-graphique="barres" data-colonnes="3,8" data-titre-graphique="Résultat : période A et période B" class="table table-sm table-hover mb-0 small">
