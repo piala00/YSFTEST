@@ -831,6 +831,81 @@ class RapportJournalierA4Tests(TestCase):
         self.assertEqual((c["ouverture_especes"], c["transferts_especes"], c["solde_especes"]), (6000, -4000, 6000))
         self.assertEqual(r["total_caisses"]["entrees"], 25000)                       # le versement n'est pas une recette
 
+    def test_caisses_partageant_un_compte_restent_distinctes(self):
+        from . import etats
+        from .models_caisse import ClotureJournee, TransfertFonds, anomalies_du_jour, solde_tresorerie
+        from apps.comptabilite.services import creer_ecriture
+
+        billetterie = Journal.objects.get(code="CA")
+        courrier = Journal.objects.create(
+            code="CA2", intitule="Caisse courrier", type_journal=Journal.TYPE_TRESORERIE,
+            compte_tresorerie=billetterie.compte_tresorerie,
+        )
+        banque = Journal.objects.get(code="BQ")
+        parametres = ParametresTransport.get()
+        journal_an = Journal.objects.get(code="AN")
+        compte_capital = Compte.objects.get(numero="101")
+        creer_ecriture(
+            journal_an, self.jour - datetime.timedelta(days=1), "À-nouveau caisse non ventilé",
+            [{"compte": billetterie.compte_tresorerie, "debit": 5000},
+             {"compte": compte_capital, "credit": 5000}],
+        )
+
+        creer_ecriture(
+            billetterie, self.jour, "Encaissement caisse billetterie",
+            [{"compte": billetterie.compte_tresorerie, "debit": 10000},
+             {"compte": parametres.compte_billets, "credit": 10000}],
+        )
+        creer_ecriture(
+            courrier, self.jour, "Encaissement caisse courrier",
+            [{"compte": courrier.compte_tresorerie, "debit": 3000},
+             {"compte": parametres.compte_billets, "credit": 3000}],
+        )
+        creer_ecriture(
+            courrier, self.jour, "Sortie caisse courrier",
+            [{"compte": parametres.compte_pieces, "debit": 4000},
+             {"compte": courrier.compte_tresorerie, "credit": 4000}],
+        )
+
+        rapport = etats.rapport_agence_a4(self.jour)
+        par_journal = {ligne["journal"].code: ligne for ligne in rapport["caisses"] if ligne.get("journal")}
+        self.assertEqual(
+            (par_journal["CA"]["entrees"], par_journal["CA"]["sorties"], par_journal["CA"]["solde"]),
+            (10000, 0, 10000),
+        )
+        self.assertEqual(
+            (par_journal["CA2"]["entrees"], par_journal["CA2"]["sorties"], par_journal["CA2"]["solde"]),
+            (3000, 4000, -1000),
+        )
+        self.assertEqual(rapport["total_caisses"]["entrees"], 13000)
+        self.assertEqual(rapport["total_caisses"]["sorties"], 4000)
+        self.assertEqual(rapport["total_caisses"]["ouverture"], 5000)
+        ouverture_non_affectee = next(ligne for ligne in rapport["caisses"] if ligne.get("non_affecte"))
+        self.assertEqual((ouverture_non_affectee["journaux"], ouverture_non_affectee["ouverture"]), ("Ouverture non affectée", 5000))
+        self.assertEqual(rapport["caisse"]["ouverture_especes"], 5000)
+        self.assertIn("CA2", [ligne["journal"].code for ligne in rapport["caisses_negatives"]])
+
+        rapport_simple = etats.rapport_journalier(self.jour)
+        par_journal_simple = {ligne["journal"].code: ligne for ligne in rapport_simple["caisses"]}
+        self.assertEqual(par_journal_simple["CA"]["entrees"], 10000)
+        self.assertEqual(par_journal_simple["CA2"]["entrees"], 3000)
+        self.assertEqual(solde_tresorerie(billetterie.compte_tresorerie, self.jour, journal=billetterie), 10000)
+        self.assertEqual(solde_tresorerie(courrier.compte_tresorerie, self.jour, journal=courrier), -1000)
+
+        with self.assertRaisesMessage(ValidationError, "La caisse CA2 n'a que -1 000 FCFA en espèces"):
+            TransfertFonds(origine=courrier, destination=banque, montant=1000, date_envoi=self.jour).envoyer()
+        journaux_especes = list(Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__numero__startswith="57",
+        ).values_list("code", "compte_tresorerie__numero"))
+        numero_caisse = billetterie.compte_tresorerie.numero
+        self.assertIn(("CA2", numero_caisse), journaux_especes)
+        bloquants, _ = anomalies_du_jour(self.jour, ClotureJournee.AGENCE)
+        self.assertTrue(
+            any(f"Caisse CA2 (compte {numero_caisse}) négative" in message for message in bloquants),
+            f"bloquants={bloquants!r}; journaux_especes={journaux_especes!r}",
+        )
+
+
     def test_page_a4_portrait(self):
         from django.contrib.auth import get_user_model
         from django.urls import reverse
@@ -1282,6 +1357,56 @@ class ComparaisonsTransportTests(TestCase):
             r = self.client.get(reverse("reporting:comparaisons_transport") + f"?axe={axe}")
             self.assertEqual(r.status_code, 200, axe)
             self.assertContains(r, "Écart A − B")
+            self.assertContains(r, "Excel")
+
+    def test_exports_csv_et_xlsx_conservent_periodes_totaux_et_montants(self):
+        from io import BytesIO
+        from urllib.parse import urlencode
+
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from openpyxl import load_workbook
+
+        jour = datetime.date.today()
+        depart = Depart.objects.create(
+            ligne=self.ligne, date=jour, heure=datetime.time(7),
+            vehicule=self.car, chauffeur=self.chauffeur,
+        )
+        Billet(depart=depart, voyageur="Voyageur export").vendre()
+        depart.partir()
+        self.client.force_login(get_user_model().objects.create_superuser("export-transport", "", "x"))
+        periode_b = jour - datetime.timedelta(days=1)
+        params = urlencode({
+            "axe": "agence", "gamme": "", "a_du": jour.isoformat(), "a_au": jour.isoformat(),
+            "b_du": periode_b.isoformat(), "b_au": periode_b.isoformat(),
+        })
+        url = reverse("reporting:comparaisons_transport")
+
+        csv = self.client.get(f"{url}?{params}&export=csv")
+        self.assertEqual(csv.status_code, 200)
+        self.assertEqual(csv["Content-Type"], "text/csv; charset=utf-8")
+        contenu_csv = csv.content.decode("utf-8-sig")
+        self.assertIn("Produits A", contenu_csv)
+        self.assertIn("Total", contenu_csv)
+        self.assertIn("6000", contenu_csv)
+
+        xlsx = self.client.get(f"{url}?{params}&export=xlsx")
+        self.assertEqual(xlsx.status_code, 200)
+        self.assertEqual(
+            xlsx["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        classeur = load_workbook(BytesIO(xlsx.content), read_only=True, data_only=True)
+        self.assertEqual(classeur.sheetnames, ["Données", "Critères"])
+        lignes = list(classeur["Données"].iter_rows(values_only=True))
+        self.assertEqual(lignes[-1][0], "Total")
+        self.assertEqual(lignes[-1][1], 6000)
+        self.assertEqual(lignes[-1][3], 6000)
+        criteres = list(classeur["Critères"].iter_rows(values_only=True))
+        self.assertIn(("Regroupement", "Par agence"), criteres)
+        self.assertIn(("Période A", f"{jour:%d/%m/%Y} – {jour:%d/%m/%Y}"), criteres)
+        self.assertIn(("Période B", f"{periode_b:%d/%m/%Y} – {periode_b:%d/%m/%Y}"), criteres)
+        classeur.close()
 
 
 class AnomaliesRapportJournalierTests(TestCase):
@@ -1351,6 +1476,115 @@ class AnomaliesRapportJournalierTests(TestCase):
         r = etats.rapport_agence_a4(jour)
         self.assertEqual((r["rapprochement"]["ce_jour"], r["rapprochement"]["avant"]), (6000, 6000))
         self.assertEqual(sorted(x["car"] for x in r["colis"]), ["LT 701 AN", "pas encore chargé"])
+
+    def test_rapport_a4_utilise_le_depart_reel_et_distingue_les_flottes(self):
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from . import etats
+
+        jour = timezone.localdate()
+        hier = jour - datetime.timedelta(days=1)
+
+        # Première rotation programmée la veille, mais effectivement partie aujourd'hui.
+        premiere = Depart.objects.create(ligne=self.ligne, date=hier, heure=datetime.time(7),
+                                         vehicule=self.car, chauffeur=self.chauffeur)
+        Billet(depart=premiere, voyageur="Rotation de nuit", date_vente=hier).vendre()
+
+        with override_settings(CONTROLE_HEURE_DEPART=False):
+            premiere.partir()
+            premiere.arriver()
+
+            # Le même car repart aujourd'hui ; deux rotations et deux tarifs restent distincts.
+            seconde = self.depart(heure=9)
+            Billet(depart=seconde, voyageur="Deuxième rotation", prix=7000).vendre()
+            Billet(depart=seconde, voyageur="Tarif majoré", prix=7500).vendre()
+            seconde.partir()
+
+            car_vip = Vehicule.objects.create(immatriculation="LT 702 VIP", gamme="VIP", nombre_places=30)
+            ligne_vip = Ligne.objects.create(
+                code="DLA-YDE-VIP", gare_depart=self.ligne.gare_depart, gare_arrivee=self.ligne.gare_arrivee,
+                prix_billet=12000, gamme="VIP",
+            )
+            depart_vip = Depart.objects.create(
+                ligne=ligne_vip, date=jour, heure=datetime.time(10), vehicule=car_vip, chauffeur=self.chauffeur,
+            )
+            Billet(depart=depart_vip, voyageur="Voyageuse VIP").vendre()
+            depart_vip.partir()
+
+        # Un départ planifié aujourd'hui mais horodaté demain ne doit pas entrer dans la journée réelle.
+        car_futur = Vehicule.objects.create(immatriculation="LT 703 FUT", nombre_places=30)
+        depart_futur = Depart.objects.create(
+            ligne=self.ligne, date=jour, heure=datetime.time(11), vehicule=car_futur, chauffeur=self.chauffeur,
+            statut=Depart.PARTI,
+            parti_le=timezone.make_aware(
+                datetime.datetime.combine(jour + datetime.timedelta(days=1), datetime.time(0, 5)),
+                timezone.get_current_timezone(),
+            ),
+        )
+
+        rapport = etats.rapport_agence_a4(jour)
+        par_depart = {}
+        for ligne in rapport["billetterie"]:
+            par_depart.setdefault(ligne["depart"].pk, []).append(ligne)
+
+        self.assertEqual(set(par_depart), {premiere.pk, seconde.pk, depart_vip.pk})
+        self.assertNotIn(depart_futur.pk, par_depart)
+        self.assertEqual(
+            {ligne["depart"].pk for ligne in rapport["billetterie"] if ligne["vehicule"] == self.car},
+            {premiere.pk, seconde.pk},
+        )
+        self.assertEqual(len(par_depart[seconde.pk]), 2)
+        self.assertEqual(sorted(ligne["prix"] for ligne in par_depart[seconde.pk]), [Decimal("7000"), Decimal("7500")])
+        self.assertEqual(par_depart[premiere.pk][0]["service"], "Classique")
+        self.assertEqual(par_depart[depart_vip.pk][0]["service"], "VIP")
+        self.assertEqual(par_depart[depart_vip.pk][0]["flotte"], "VIP")
+        self.assertEqual(rapport["total_billetterie"]["places"], 4)
+        self.assertEqual(rapport["total_billetterie"]["montant"], Decimal("32500"))
+        self.assertEqual(rapport["rapprochement"]["avant"], Decimal("6000"))
+        self.assertEqual(rapport["departs_sans_heure_reelle"], 0)
+
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        self.client.force_login(get_user_model().objects.create_superuser("admin-rj", "", "x"))
+        page = self.client.get(reverse("transport:rapport_journalier_imprimer") + f"?date={jour}")
+        self.assertContains(page, "Classique")
+        self.assertContains(page, "VIP")
+
+    def test_rapport_a4_ne_multiplie_pas_les_requetes_par_depart(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        from . import etats
+
+        jour = timezone.localdate()
+
+        def creer_depart(heure):
+            return Depart.objects.create(
+                ligne=self.ligne, date=jour, heure=datetime.time(heure), vehicule=self.car,
+                chauffeur=self.chauffeur, statut=Depart.PARTI, parti_le=timezone.now(),
+            )
+
+        creer_depart(6)
+        # Écarter le coût froid de l'initialisation des paramètres et des comptes :
+        # le test mesure la croissance des requêtes avec le nombre de départs.
+        etats.rapport_agence_a4(jour)
+        with CaptureQueriesContext(connection) as une_execution:
+            rapport_une = etats.rapport_agence_a4(jour)
+
+        for heure in range(7, 12):
+            creer_depart(heure)
+        with CaptureQueriesContext(connection) as plusieurs_executions:
+            rapport_plusieurs = etats.rapport_agence_a4(jour)
+
+        self.assertEqual(len(rapport_une["billetterie"]), 1)
+        self.assertEqual(len(rapport_plusieurs["billetterie"]), 6)
+        self.assertEqual(
+            len(plusieurs_executions), len(une_execution),
+            "Le nombre de requêtes SQL doit rester constant quand plusieurs départs partagent le même véhicule.",
+        )
 
 
 def timezone_maintenant():
@@ -1425,11 +1659,29 @@ class SimulationLongueTransactionTests(TransactionTestCase):
         commande = Command()
         # Ce test vérifie la borne calendaire sur 61 jours, pas le débit maximal.
         # La recette de volume dédiée conserve les 250 départs ; ici, garder un
-        # jeu représentatif minimal : 2 VIP, 2 Classique, 5 camions et les 5
-        # services de personnel, tout en conservant les 6 agences.
-        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=14, echelle=0.05, forcer=True,
+        # jeu représentatif réduit : 2 VIP, 2 Classique, 5 camions et les 6 services,
+        # tout en conservant les 6 agences.
+        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=18, echelle=0.05, forcer=True,
                      stdout=io.StringIO())
         self.assertTrue(all(ok for _, ok in commande.controles), commande.controles)
+
+        # Le jeu réduit ne doit pas perdre la couverture fonctionnelle qui
+        # justifie ce scénario de 61 jours.
+        flotte = Vehicule.objects.filter(immatriculation__startswith="SIM ")
+        cars = flotte.filter(type_vehicule=Vehicule.CAR)
+        self.assertEqual(cars.count(), 4)
+        self.assertEqual(cars.filter(gamme="VIP").count(), 2)
+        self.assertEqual(cars.filter(gamme="CLASSIQUE").count(), 2)
+        self.assertEqual(flotte.filter(type_vehicule=Vehicule.CAMION).count(), 5)
+        self.assertEqual(
+            Gare.objects.filter(code__in=("DLA", "YDE", "BFS", "BTA", "NGD", "GAR")).count(),
+            6,
+        )
+        from apps.personnel.models import Employe
+        salaries_simules = Employe.objects.filter(matricule__startswith="S")
+        self.assertEqual(salaries_simules.count(), 18)
+        services = set(salaries_simules.values_list("service", flat=True))
+        self.assertSetEqual(services, {code for code, _ in Employe.SERVICES})
         self.assertEqual([(j[0], j[-1]) for j in commande.mois],
                          [(datetime.date(2026, 1, 1), datetime.date(2026, 1, 31)), (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28)),
                           (datetime.date(2026, 3, 1), datetime.date(2026, 3, 2))])

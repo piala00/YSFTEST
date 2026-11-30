@@ -24,6 +24,7 @@
 | C18 | Impression multi-caisses | Récap de toutes les caisses + détail individuel, sommes égales aux mouvements source |
 | C19 | Solde d'ouverture et sorties | Solde fin juste ; net du jour distinct des fonds présents |
 | C20 | Partenaire/VIP/Classique | Résultat véhicule/contrat/gamme non modifié selon la caisse qui encaisse |
+| C21 | Deux journaux de caisse partagent un même compte 57 | Soldes, transferts et rapports restent ventilés par journal, sans fusion ni double comptage |
 
 ## Séquence recommandée après audit
 

@@ -111,6 +111,19 @@ const ARTICLES = JSON.parse(document.getElementById('articles-data').textContent
 const EST_VENTE = {{ est_vente|yesno:"true,false" }};
 const DOMAINE = '{{ domaine }}';
 const TIERS = JSON.parse(document.getElementById('tiers-data').textContent);
+const champTiers = document.getElementById('id_tiers');
+const champRepresentant = document.getElementById('id_representant');
+if (champTiers && champRepresentant) {
+  const representantAutomatique = { valeur: champRepresentant.value };
+  champTiers.addEventListener('change', () => {
+    const actuel = champRepresentant.value;
+    // Ne remplacer que la valeur encore automatique : une saisie manuelle reste prioritaire.
+    if (!actuel || actuel === representantAutomatique.valeur) {
+      champRepresentant.value = (TIERS[champTiers.value] || {}).representant || '';
+      representantAutomatique.valeur = champRepresentant.value;
+    }
+  });
+}
 // Prix de vente : catégorie tarifaire du client, sinon prix de la fiche article
 function prixVente(a) {
   const t = TIERS[(document.getElementById('id_tiers') || {}).value];

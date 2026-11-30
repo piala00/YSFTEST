@@ -77,6 +77,13 @@ class DocumentForm(BootstrapMixin, forms.ModelForm):
         super().__init__(*args, **kwargs)
         doc = self.instance
         doc.type_document = type_document or doc.type_document
+        if not doc.est_vente:
+            del self.fields["representant"]
+        elif doc._state.adding and doc.tiers_id and not doc.representant:
+            # La fiche client propose le commercial à la création ; la pièce reste modifiable.
+            tiers = Tiers.objects.filter(pk=doc.tiers_id, type_tiers=Tiers.CLIENT, actif=True).only("representant").first()
+            if tiers and not self.initial.get("representant"):
+                self.initial["representant"] = tiers.representant
         depots = Depot.objects.filter(actif=True)
         self.fields["depot"].queryset = depots
         self.fields["depot_destination"].queryset = depots

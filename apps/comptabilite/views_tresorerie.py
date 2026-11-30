@@ -1,5 +1,6 @@
 """Trésorerie projetée et prévisions de trésorerie."""
 import datetime
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -51,7 +52,7 @@ def tresorerie_projetee(request):
 
 @login_required
 def controles_cloture(request):
-    """Etat › Analyse et contrôles › Contrôles de clôture : toutes les vérifications avant de clôturer."""
+    """État de clôture en lecture seule, avec export fidèle des contrôles affichés."""
     from .controles import executer
     from .views_analytique import _contexte_periode
 
@@ -60,4 +61,49 @@ def controles_cloture(request):
         params["periode"] = "exercice"
         request.GET = params
     p = _contexte_periode(request)
-    return render(request, "comptabilite/controles_cloture.html", {**p, **executer(p["du"], p["au"])})
+    resultat = executer(p["du"], p["au"])
+
+    entetes = ["Groupe", "Contrôle", "Résultat", "Valeur", "Explication"]
+    libelles_statuts = {
+        "ok": "Conforme",
+        "anomalie": "À corriger",
+        "a_voir": "À voir",
+        "erreur": "Contrôle impossible",
+        "info": "Information",
+    }
+    lignes = [
+        [g["groupe"], c["titre"], libelles_statuts.get(c["statut"], c["statut"]), c["valeur"], c["detail"]]
+        for g in resultat["groupes"] for c in g["lignes"]
+    ]
+    export = request.GET.get("export")
+    nom = f"controles-cloture-{p['du']}-{p['au']}"
+    criteres = [
+        ("Écran", request.path),
+        ("Période du", p["du"].isoformat()),
+        ("Période au", p["au"].isoformat()),
+        ("Nature", "Contrôles en lecture seule"),
+    ]
+    if export == "csv":
+        from .views_analytique import _csv
+
+        def texte_csv(valeur):
+            # Les détails peuvent contenir un libellé externe ou un message d'exception.
+            # Empêcher qu'une cellule textuelle soit interprétée comme une formule par Excel.
+            if isinstance(valeur, str) and valeur.startswith(("=", "+", "-", "@", "\t", "\r")):
+                return "'" + valeur
+            return valeur
+
+        lignes_csv = [
+            [texte_csv(l[0]), texte_csv(l[1]), texte_csv(l[2]), l[3], texte_csv(l[4])]
+            for l in lignes
+        ]
+        return _csv(nom, entetes, lignes_csv)
+    if export == "xlsx":
+        from apps.reporting.exports import exporter_excel
+
+        return exporter_excel(nom, entetes, lignes, criteres)
+
+    filtres = {**p["autres_params"], "du": p["du"].isoformat(), "au": p["au"].isoformat()}
+    p["export_url"] = request.path + "?" + urlencode({**filtres, "export": "csv"})
+    p["excel_url"] = request.path + "?" + urlencode({**filtres, "export": "xlsx"})
+    return render(request, "comptabilite/controles_cloture.html", {**p, **resultat})

@@ -1,0 +1,62 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Rapport mensuel de consolidation{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Rapport mensuel de consolidation</h1>
+  <span class="text-muted">du {{ du|date:"d/m/Y" }} au {{ au|date:"d/m/Y" }}</span>
+</div>
+{% include "comptabilite/_periode_analytique.html" %}
+{% if erreur %}
+  <div class="alert alert-warning">{{ erreur }}</div>
+{% else %}
+  {% if rapproche %}
+    <div class="alert alert-success py-2 small">Rapprochement exact : les produits, charges et résultats ventilés par gare/agence, y compris le non affecté, correspondent au grand-livre général validé pour chaque mois.</div>
+  {% else %}
+    <div class="alert alert-danger py-2 small">Écart de rapprochement détecté. Vérifiez les écarts mensuels avant de valider la consolidation.</div>
+  {% endif %}
+  <div class="card mb-3">
+    <div class="card-header bg-white fw-semibold">Synthèse mensuelle — comptabilité générale</div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0" data-graphique="courbes" data-colonnes="1,2,3">
+        <thead class="table-light"><tr>
+          <th>Mois</th><th class="num">Produits</th><th class="num">Charges</th><th class="num">Résultat</th>
+          <th class="num">Trésorerie fin de mois</th><th class="num">Créances clients</th>
+          <th class="num">Dettes fournisseurs</th><th class="num">Dû propriétaires</th><th>Rapprochement</th>
+        </tr></thead>
+        <tbody>
+          {% for l in synthese %}
+          <tr>
+            <td>{{ l.mois|date:"m/Y" }}</td><td class="num">{{ l.produits|montant }}</td>
+            <td class="num">{{ l.charges|montant }}</td>
+            <td class="num fw-semibold {% if l.resultat < 0 %}text-danger{% endif %}">{{ l.resultat|montant }}</td>
+            <td class="num">{{ l.tresorerie|montant }}</td><td class="num">{{ l.clients|montant }}</td>
+            <td class="num">{{ l.fournisseurs|montant }}</td><td class="num">{{ l.proprietaires|montant }}</td>
+            <td>{% if l.rapproche %}<span class="text-success">OK</span>{% else %}<span class="text-danger">ÉCART</span>{% endif %}</td>
+          </tr>
+          {% empty %}<tr><td colspan="9" class="text-center text-muted p-3">Aucune écriture validée sur la période.</td></tr>{% endfor %}
+        </tbody>
+        {% if synthese %}
+        <tfoot><tr class="total"><td>Total période</td><td class="num">{{ totaux.produits|montant }}</td>
+          <td class="num">{{ totaux.charges|montant }}</td><td class="num">{{ totaux.resultat|montant }}</td>
+          <td colspan="5" class="small text-muted">Soldes affichés à la fin de chaque mois dans le détail.</td></tr></tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header bg-white fw-semibold">Détail mensuel par gare / agence — Non affecté inclus</div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover mb-0">
+        <thead class="table-light"><tr><th>Mois</th><th>Gare / agence</th><th class="num">Produits</th><th class="num">Charges</th><th class="num">Résultat</th></tr></thead>
+        <tbody>
+          {% for l in details %}
+          <tr><td>{{ l.mois|date:"m/Y" }}</td><td>{{ l.libelle }}</td><td class="num">{{ l.produits|montant }}</td>
+            <td class="num">{{ l.charges|montant }}</td><td class="num fw-semibold {% if l.resultat < 0 %}text-danger{% endif %}">{{ l.resultat|montant }}</td></tr>
+          {% empty %}<tr><td colspan="5" class="text-center text-muted p-3">Aucun mouvement analytique sur la période.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p class="small text-muted mt-2">Les montants financiers proviennent exclusivement des écritures générales validées. Les voyages et les ventes opérationnelles ne sont pas ajoutés une seconde fois. Les soldes de trésorerie, clients, fournisseurs et propriétaires sont des soldes cumulés à la fin de chaque mois.</p>
+{% endif %}
+{% endblock %}

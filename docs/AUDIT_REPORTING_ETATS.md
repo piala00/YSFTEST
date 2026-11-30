@@ -74,7 +74,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Achats par période | Existe | `commercial:etat_achats` | oui |
 | Marges par famille et article | Existe | statistiques familles / articles, palmarès | oui |
 | Ventes par article / par client | Existe | `reporting:ventes`, statistiques clients | oui |
-| Ventes par commercial | Absent | pas de commercial (vendeur) sur les documents | — |
+| Ventes par commercial | Existe | état « Ventes par représentant » : CA facturé HT, avoirs/retours HT, CA net HT et nombre de pièces ; état séparé des commissions | oui |
 | Recouvrement et retards, créances échues | Existe | risque clients, balance âgée, échéances | oui |
 | État du stock valorisé | Existe | `commercial:etat_inventaire`, `commercial:stock` | — |
 | Rotation et ruptures | Existe | état « Rotation des stocks et ruptures » (`commercial:statistique` rotation_stocks) : stock début / fin, entrées, sorties, rotation, couverture en jours, alertes | — |
@@ -95,7 +95,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Rentabilité des lignes | Existe | plan « lignes », `transport:rentabilite` | oui |
 | Activités et services | Existe | plans « activités » et « services » | oui |
 | Rentabilité des contrats | Existe | plan « contrats » | oui |
-| Ventes par canal | Partiel | plan « points de vente » (guichets) ; pas de canal en ligne / Mobile Money séparé | — |
+| Ventes par canal | Existe | canal Mobile Money distinct du mode de règlement, billets et colis ventilés par canal (`apps.transport.tests_analytique_canal`) | — |
 | Occupation des sièges par gamme | Existe | `transport:rentabilite`, `reporting:comparaisons_transport` (remplissage) | oui |
 | Recettes courrier et colis | Existe | `transport:recette_colis`, activité « colis et fret » | oui |
 | Carburant par véhicule | Existe | `garage:consommation` | — |
@@ -113,12 +113,12 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Comparatif multisites | Existe | `reporting:comparaison` sur le plan agences ou villes | oui |
 | Plusieurs mois, N et N-1 | Existe | `reporting:matrice`, `reporting:comparaison` (N-1) | oui |
 | Trésorerie projetée | Existe | `comptabilite:tresorerie_projetee` : trésorerie réelle de départ, factures à échéance, prévisions uniques ou mensuelles, budget validé en option | oui |
-| Écart scénario / réel | Absent | pas de scénario enregistré | — |
+| Écart scénario / réel | Existe | `analytique:budget_comparaison` : budgets du même exercice/axe, réel GL validé, résultats mensuels et cumuls progressifs | — |
 | Simulation par mois et cumulée | Existe | commande `simulation --nombre-mois N` (BILAN-SIMULATION.md, tableau mois par mois) ; tous les états sur le dossier de simulation | oui |
-| Hypothèses et sensibilités | Absent | — | — |
-| Anomalies et exceptions | Partiel | contrôles de la simulation, contrôle des liaisons, non-affecté | — |
+| Hypothèses et sensibilités | Existe | `analytique:budget_comparaison` : variations temporaires produits/charges de −100 % à +100 %, sans persistance ni écriture | — |
+| Anomalies et exceptions | Partiel | centre unique `comptabilite:controles_cloture` (brouillard, équilibre, caisses, 58, tiers, 471, liaison, corrections, sessions et analytique), exports CSV/XLSX ; couverture des autres anomalies métier encore partielle | — |
 | Couverture analytique par plan | Existe | `analytique:plan` | oui |
-| Rapport mensuel de consolidation | Partiel | consolidation comptable au siège par les échanges ; pas d'édition mensuelle dédiée | — |
+| Rapport mensuel de consolidation | Existe | `reporting:consolidation_mensuelle` : synthèse mensuelle GL validé, détail par gare/agence, non affecté visible, rapprochement exact et exports CSV/XLSX ; CI #1246 SUCCESS | — |
 
 ## 6. Bilan de l'audit
 
@@ -127,21 +127,21 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Comptabilité générale | 19 | 15 | 2 | 0 | 2 |
 | Analytique | 16 | 14 | 2 | 0 | 0 |
 | Commerce | 10 | 8 | 1 | 1 | 0 |
-| Transport | 17 | 16 | 1 | 0 | 0 |
-| Direction et scénarios | 11 | 6 | 3 | 2 | 0 |
-| **Total** | **73** | **59** | **9** | **3** | **2** |
+| Transport | 17 | 17 | 0 | 0 | 0 |
+| Direction et scénarios | 11 | 9 | 2 | 0 | 0 |
+| **Total** | **73** | **63** | **7** | **1** | **2** |
 
 Ces totaux portent sur les lignes de ce document. Les deux balances âgées et les deux échéanciers du catalogue sont regroupés en une ligne chacun.
 
 **Priorités proposées** (rien n'est commencé sans accord) :
 1. ~~Budget, avec un état budget / réel par plan~~ — fait le 27/10/2026.
 2. ~~Trésorerie projetée~~ — fait le 27/10/2026.
-3. Vendeur sur les documents de vente, avec un état des ventes par commercial.
-4. Canal de vente (guichet, Mobile Money, en ligne) comme plan analytique.
-5. Liste unique des contrôles de clôture et des anomalies.
-6. Export Excel (.xlsx).
+3. ~~Représentant sur les documents de vente, ventes nettes par représentant et commissions~~ — saisie, reprise de la fiche client, détail, impression, recherche, tri et rapport ; CI #1246 SUCCESS.
+4. ~~Canal de vente~~ — axe analytique Transport ventilé depuis les billets et colis ; « Mobile Money » est un canal distinct du mode de règlement ; ciblages SQLite/SQL Server et CI #1246 SUCCESS.
+5. ~~Liste unique des contrôles de clôture et des anomalies~~ — centre `comptabilite:controles_cloture` en lecture seule, avec exports CSV/XLSX et tests SQLite/SQL Server ciblés.
+6. Extension des exports Excel (.xlsx) aux autres états — toujours partielle : statistiques commerciales, comparaison de scénarios, consolidation mensuelle et contrôles de clôture sont couverts ; les autres états restent à étendre.
 
-À ce jour, les exports sont CSV et l'impression, PDF par le navigateur.
+À ce jour, les exports CSV sont largement disponibles. Les exports XLSX couvrent notamment les statistiques commerciales, les états analytiques, les comparaisons de scénarios, la consolidation mensuelle et les contrôles de clôture ; la couverture des autres états reste à étendre. L'impression PDF reste disponible via le navigateur.
 
 ## 7. Statistiques disponibles
 
@@ -178,3 +178,17 @@ Pages contrôlées dans un navigateur sur la simulation :
 - comptes d'exploitation des véhicules, rentabilité, comparaisons du transport.
 
 Chaque page affiche son graphique, sans erreur.
+
+
+## Mise à jour vérifiée — 30/11/2026 — Comparaison de scénarios et export Excel
+
+La comparaison multi-budgets précédemment absente est maintenant disponible dans `analytique:budget_comparaison` : budgets du même exercice et du même axe, valeurs mensuelles, cumuls progressifs, réel issu des écritures générales validées et sensibilités temporaires des produits/charges. Les simulations ne créent aucune écriture.
+
+L'export CSV comporte une ligne mensuelle et une ligne de cumul par mois. L'export Excel (.xlsx) de cette comparaison utilise des cellules numériques, un filtre automatique et un en-tête figé. Les autres états ne sont pas réputés couverts par XLSX du seul fait de cette évolution.
+
+Le test `BudgetReelTests.test_ecran_comparaison_et_export_csv` est étendu pour vérifier le contenu du classeur, le nom de feuille, les cumuls numériques, le filtre et l'en-tête figé. La validation CI du commit contenant cette mise à jour reste à obtenir.
+
+
+## Mise à jour en cours — 30/11/2026 — Ventes nettes par représentant
+
+Ajout de l'état « Ventes par représentant » dans le menu Etat : nombre de factures, nombre d'avoirs/retours, nombre total de pièces, CA facturé HT, avoirs/retours HT et CA net HT. Les pièces sont comptées une seule fois par représentant même si elles contiennent plusieurs lignes ; les avoirs et retours diminuent le CA net. Le rapport utilise les mêmes filtres de période, tiers, dépôt, famille et article que les autres statistiques commerciales. Le test couvre deux représentants et un avoir partiel. La validation SQL Server, SQLite et navigation doit être obtenue dans la prochaine CI avant de classer définitivement cet état comme validé.

@@ -90,11 +90,36 @@ def statistique(request, code):
     form, p = PeriodeForm.depuis_requete(request, avec_comptes=False)
     etat = statistiques.calculer(code, p["date_debut"], p["date_fin"],
                                  **{k: request.GET.get(k) for k in ("tiers", "depot", "famille", "article")})
-    if request.GET.get("export") == "csv":
-        cles = [c for c in etat["colonnes"]]
+    export = request.GET.get("export")
+    if export in ("csv", "xlsx"):
+        cles = list(etat["colonnes"])
+        if export == "xlsx":
+            from apps.comptabilite.views_analytique import _xlsx
+
+            lignes = [[ligne.get(colonne[0]) for colonne in cles] for ligne in etat["lignes"]]
+            if etat["totaux"] and etat["lignes"]:
+                lignes.append([
+                    "Total" if index == 0 else etat["totaux"].get(colonne[0])
+                    for index, colonne in enumerate(cles)
+                ])
+            nom = f"{code}-{p['date_debut']}-{p['date_fin']}"
+            return _xlsx(nom, [colonne[1] for colonne in cles], lignes, titre_feuille=etat["titre"])
+
         from apps.core.templatetags.erp import cellule
-        return _export_csv(code, [c[1] for c in cles], [[cellule(l, c) for c in cles] for l in etat["lignes"]])
-    return render(request, "reporting/statistique.html", {"form": form, "p": p, "etat": etat, "code": code})
+
+        return _export_csv(code, [colonne[1] for colonne in cles],
+                           [[cellule(ligne, colonne) for colonne in cles] for ligne in etat["lignes"]])
+
+    # Le lien Excel conserve tous les filtres actifs, y compris ceux qui ne font pas partie
+    # du formulaire de période (tiers, dépôt, famille et article).
+    params = request.GET.copy()
+    params["date_debut"] = p["date_debut"].isoformat()
+    params["date_fin"] = p["date_fin"].isoformat()
+    params["export"] = "xlsx"
+    return render(request, "reporting/statistique.html", {
+        "form": form, "p": p, "etat": etat, "code": code,
+        "export_xlsx_url": f"?{params.urlencode()}",
+    })
 
 
 @login_required

@@ -17,6 +17,10 @@ permissions:
 jobs:
   recensement:
     runs-on: ubuntu-latest
+    env:
+      # Recensement statique du logiciel Commerce : évite de lire Societe.get()
+      # et permet l'exécution sur une base vierge, sans migration ni données métier.
+      ERP_EDITION: commerce
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

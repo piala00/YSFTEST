@@ -564,6 +564,7 @@ GESTION_COMMERCIALE = Module(
             SEP(),
             E("etats.stats_collaborateurs", "Statistiques collaborateurs"),
             E("etats.stats_ressources", "Statistiques ressources"),
+            E("etats.ventes_representants", "Ventes par représentant", "commercial:statistique", "ventes_representants", preuve="AJOUT-ERP"),
             E("etats.commissions", "Commissions représentants", "commercial:statistique", "commissions"),
             SEP(),
             E("etats.tableaux_bord", "Tableaux de bord", "reporting:dashboard", icone="bi-speedometer2"),
@@ -845,6 +846,8 @@ REPORTING = Module(
               icone="bi-speedometer2", preuve="AJOUT-ERP", edition="transport"),
             E("analyses.evolution", "Évolution de la société (mois par mois)", "reporting:evolution", icone="bi-graph-up-arrow",
               preuve="AJOUT-ERP"),
+            E("analyses.consolidation_mensuelle", "Rapport mensuel de consolidation", "reporting:consolidation_mensuelle",
+              icone="bi-calendar2-range", preuve="AJOUT-ERP", edition="transport"),
             E("analyses.axes", "Analyses par axe analytique", icone="bi-diagram-3", preuve="AJOUT-ERP", enfants=[
                 E("analyses.comparaison", "Comparaison de deux périodes", "reporting:comparaison", preuve="AJOUT-ERP"),
                 E("analyses.matrice", "Tableau mensuel par élément", "reporting:matrice", preuve="AJOUT-ERP"),
@@ -863,6 +866,10 @@ REPORTING = Module(
                 E("transport.recettes.colis_non_livres", "Colis arrivés non livrés", "reporting:transport_colis_non_livres", preuve="AJOUT-ERP"),
                 E("transport.recettes.sessions", "Sessions de caisse", "transport:sessions_caisse", preuve="AJOUT-ERP"),
                 E("transport.recettes.transferts", "Transferts entre caisses", "transport:transferts", preuve="AJOUT-ERP"),
+            ]),
+            E("transport.exploitation", "Exploitation", icone="bi-clock-history", preuve="AJOUT-ERP", edition="transport", enfants=[
+                E("transport.exploitation.chauffeurs", "Retards et activité des chauffeurs",
+                  "reporting:transport_retards_chauffeurs", preuve="AJOUT-ERP"),
             ]),
             E("transport.rentabilite", "Rentabilité", icone="bi-graph-up-arrow", preuve="AJOUT-ERP", edition="transport", enfants=[
                 E("transport.rentabilite.vehicules", "Par véhicule", "transport:rentabilite", preuve="AJOUT-ERP"),

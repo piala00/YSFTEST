@@ -5,6 +5,7 @@ name and elapsed time of the last unfinished test in GitHub Actions logs.
 """
 import hashlib
 import atexit
+from contextlib import contextmanager
 from functools import wraps
 import faulthandler
 import os
@@ -20,6 +21,29 @@ from threading import Lock, local
 
 _ACTIVE_TEST = None
 _DATABASE_METRICS_REPORTER = None
+TEST_PROFILE_SQL_SIMULATION = (
+    "apps.transport.tests.SimulationLongueTransactionTests."
+    "test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour"
+)
+
+
+@contextmanager
+def profil_sql_simulation_pour_test(test_name):
+    """Active le profil SQL exhaustif uniquement pendant le test long ciblé."""
+    variable = "SIMULATION_SQL_DIAGNOSTIC"
+    presente = variable in os.environ
+    precedente = os.environ.get(variable)
+    if test_name == TEST_PROFILE_SQL_SIMULATION:
+        os.environ[variable] = "1"
+    else:
+        os.environ.pop(variable, None)
+    try:
+        yield
+    finally:
+        if presente:
+            os.environ[variable] = precedente
+        else:
+            os.environ.pop(variable, None)
 
 
 def instrument_tests():
@@ -165,7 +189,8 @@ def instrument_tests():
         print(f"[SQL-TEST-START] {test_name}", flush=True)
         arm_traceback_dump()
         try:
-            return original_run(self, result)
+            with profil_sql_simulation_pour_test(test_name):
+                return original_run(self, result)
         finally:
             cancel_traceback_dump()
             elapsed = time.monotonic() - started
@@ -647,29 +672,71 @@ def instrument_database_activity():
     return reporter
 
 
+def patch_sqlserver_drop_batch(database_creation_class=None):
+    """Applique le SINGLE_USER + DROP DATABASE dans un seul batch SQL Server.
+
+    mssql-django 2.0.0 exécute ces deux instructions par deux appels
+    cursor.execute(). Microsoft recommande un batch unique pour empêcher
+    une autre session de prendre la connexion SINGLE_USER entre les deux.
+    Ce patch ne concerne que le runner de tests SQL Server.
+    """
+    if database_creation_class is None:
+        if os.environ.get("DB_ENGINE", "").lower() != "mssql":
+            return False
+        from mssql.creation import DatabaseCreation
+        database_creation_class = DatabaseCreation
+
+    original = database_creation_class._destroy_test_db
+    if getattr(original, "_erp_same_batch", False):
+        return False
+
+    @wraps(original)
+    def destroy_test_db(self, test_database_name, verbosity):
+        database = self.connection.ops.quote_name(test_database_name)
+        with self.cursor() as cursor:
+            if self.connection.to_azure_sql_db:
+                # Azure SQL ne prend pas en charge SINGLE_USER.
+                cursor.execute(f"DROP DATABASE {database}")
+            else:
+                cursor.execute(
+                    f"ALTER DATABASE {database} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+                    f"DROP DATABASE {database}"
+                )
+
+    destroy_test_db._erp_same_batch = True
+    database_creation_class._destroy_test_db = destroy_test_db
+    if database_creation_class.__module__ == "mssql.creation":
+        print("[SQL-DB-DROP-BATCH] backend=mssql-django same_batch=1", flush=True)
+    return True
+
+
 def shard_for_class(key, count):
     """Affectation stable d'une classe entière, ajustée avec les durées CI observées."""
     if count < 1:
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure CI #1006 (29/11/2026) : shard 0 = 349 tests / 385.761s ;
-        # shard 1 = 506 tests / 445.507s. Connexions : ~0.18s d'ouverture et
-        # ~0.03s de fermeture cumulées par shard ; création/destruction : 13-16s / 3.5s.
-        # La simulation 61 jours prend 103.679s dans la suite et 121.842s en profil.
-        # Le profil isolé compte 13 903 atomic_enter et 13 900 savepoints : le
-        # TestCase englobant ajoutait un savepoint à chaque transaction métier.
-        # Le test long passe en TransactionTestCase ; les transactions métier
-        # restent testées, sans transaction artificielle autour des 61 jours.
-        # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
+        # Mesure réelle CI #1155 (29/11/2026) : shard 0 = 384 tests / 432.680s ;
+        # shard 1 = 507 tests / 710.326s. Trois classes du shard 1 expliquent
+        # 136.648s mesurées : BaseSQLServerTests (64.155s), DossierGenereReelTests
+        # (37.488s) et ScenarioTroisDossiersTests (35.005s). Leurs fixtures de
+        # classe sont à 0.000s ; les déplacer vers le shard 0 projette
+        # 569.328s / 573.678s pour les deux suites principales.
+        # SimulationLongueTransactionTests reste sur le shard 1 : le profil SQL
+        # exhaustif est activé autour de ce test exact par timed_run, dans la
+        # même base que la suite (pas de seconde création/destruction de base).
+        # Les connexions ne sont pas le goulot (98 ouvertures en 0.295s sur 0,
+        # 100 en 0.318s sur 1). Création des bases : 24.339s / 24.972s.
+        # Le timeout principal reste 16 minutes ; aucune classe n'est divisée.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
-            "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.transport.tests.SimulationLongueTransactionTests": 1,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
-            "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
+            "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
             "apps.echanges.tests_imprevus_voyage.ImprevusTroisDossiersTests": 1,
         }
@@ -723,6 +790,9 @@ def main():
     instrument_tests()
     instrument_database_lifecycle()
     instrument_database_activity()
+    if os.environ.get("DB_ENGINE", "").lower() == "mssql":
+        if not patch_sqlserver_drop_batch():
+            raise RuntimeError("Le correctif de destruction SQL Server n'a pas été appliqué")
     partition_suite()
     # Preserve explicit Django test labels/options for targeted diagnosis.
     # The default invocation still runs the complete assigned CI shard.

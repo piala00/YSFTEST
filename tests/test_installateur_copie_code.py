@@ -93,6 +93,20 @@ class CopieCodeInstallateurTests(unittest.TestCase):
             script,
         )
 
+    def test_desinstallation_attend_arret_reel_du_service_avant_retrait(self):
+        debut = SOURCE.index("[UninstallRun]")
+        fin = SOURCE.index("\n[Messages]", debut)
+        section = SOURCE[debut:fin]
+
+        arret = section.index('Parameters: "stopwait"')
+        retrait = section.index('Parameters: "uninstall"')
+        processus = section.index('Parameters: "/F /T /IM')
+        self.assertLess(arret, retrait)
+        self.assertLess(retrait, processus)
+        self.assertIn("Flags: runhidden waituntilterminated", section)
+        self.assertNotIn('Parameters: "stop";', section)
+
+
     def test_journal_inno_setup_et_diagnostic_processus_sont_conserves(self):
         script = (ROOT / "tests_navigateur" / "installateur_copie_code_windows.ps1").read_text(
             encoding="utf-8"

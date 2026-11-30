@@ -840,9 +840,63 @@ def comparaisons(request):
     b_debut = _jour(request, "b_du") if request.GET.get("b_du") else b_fin - duree
     axe = request.GET.get("axe") if request.GET.get("axe") in dict(reporting.AXES) else "agence"
     gamme = request.GET.get("gamme", "") if request.GET.get("gamme", "") in dict(GAMMES) else ""
+    comparaison = reporting.comparer(axe, (a_debut, a_fin), (b_debut, b_fin), gamme)
+    entetes = [
+        "Élément", "Produits A", "Charges A", "Résultat A", "Voyageurs A", "Remplissage A (%)",
+        "Produits B", "Charges B", "Résultat B", "Voyageurs B", "Remplissage B (%)",
+        "Écart résultat A − B", "Variation produits (%)", "Variation résultat (%)",
+    ]
+
+    def ligne_export(ligne):
+        return [
+            ligne["libelle"], ligne["a"]["produits"], ligne["a"]["charges"], ligne["a"]["resultat"],
+            ligne["a"]["voyageurs"], ligne["a"]["remplissage"],
+            ligne["b"]["produits"], ligne["b"]["charges"], ligne["b"]["resultat"],
+            ligne["b"]["voyageurs"], ligne["b"]["remplissage"],
+            ligne["ecart"], ligne["variation_produits"], ligne["variation_resultat"],
+        ]
+
+    donnees = [ligne_export(ligne) for ligne in comparaison["lignes"]]
+    total = comparaison["total"]
+    donnees.append([
+        "Total", total["a"]["produits"], total["a"]["charges"], total["a"]["resultat"],
+        total["a"]["voyageurs"], total["a"]["remplissage"],
+        total["b"]["produits"], total["b"]["charges"], total["b"]["resultat"],
+        total["b"]["voyageurs"], total["b"]["remplissage"],
+        total["ecart"], total["variation_produits"], total["variation_resultat"],
+    ])
+    nom = (f"comparaison-transport-{axe}-{a_debut:%Y%m%d}-{a_fin:%Y%m%d}-"
+           f"{b_debut:%Y%m%d}-{b_fin:%Y%m%d}")
+    export = request.GET.get("export")
+    if export == "csv":
+        from apps.comptabilite.views_analytique import _csv
+
+        return _csv(nom, entetes, donnees)
+    if export == "xlsx":
+        from apps.reporting.exports import exporter_excel
+
+        criteres = [
+            ("Regroupement", dict(reporting.AXES)[axe]),
+            ("Flotte", dict(GAMMES).get(gamme, "Classique et VIP")),
+            ("Période A", f"{a_debut:%d/%m/%Y} – {a_fin:%d/%m/%Y}"),
+            ("Période B", f"{b_debut:%d/%m/%Y} – {b_fin:%d/%m/%Y}"),
+            ("Source comptable", "Écritures générales validées, selon la date comptable"),
+            ("Source exploitation", "Départs effectués ; voyageurs et remplissage"),
+        ]
+        return exporter_excel(nom, entetes, donnees, criteres)
+
+    params = request.GET.copy()
+    params["a_du"], params["a_au"] = a_debut.isoformat(), a_fin.isoformat()
+    params["b_du"], params["b_au"] = b_debut.isoformat(), b_fin.isoformat()
+    params["axe"], params["gamme"] = axe, gamme
+    params["export"] = "csv"
+    export_csv_url = f"?{params.urlencode()}"
+    params["export"] = "xlsx"
+    export_xlsx_url = f"?{params.urlencode()}"
     return render(request, "transport/comparaisons.html", {
         "axes": reporting.AXES, "axe": axe, "gammes": GAMMES, "gamme": gamme, "a_du": a_debut, "a_au": a_fin,
-        "b_du": b_debut, "b_au": b_fin, **reporting.comparer(axe, (a_debut, a_fin), (b_debut, b_fin), gamme)})
+        "b_du": b_debut, "b_au": b_fin, "export_csv_url": export_csv_url, "export_xlsx_url": export_xlsx_url,
+        **comparaison})
 
 
 

@@ -305,7 +305,7 @@ def rapport_journalier(jour):
     # Caisses et banques : entrées et sorties de la journée
     caisses = []
     for j in Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False):
-        lignes = LigneEcriture.objects.filter(compte=j.compte_tresorerie, ecriture__date=jour,
+        lignes = LigneEcriture.objects.filter(compte=j.compte_tresorerie, ecriture__journal=j, ecriture__date=jour,
                                               ecriture__statut=Ecriture.STATUT_VALIDEE, ecriture__site_origine="")
         entrees, sorties = sum((l.debit for l in lignes), ZERO), sum((l.credit for l in lignes), ZERO)
         if entrees or sorties:
@@ -365,29 +365,63 @@ def rapport_agence_a4(jour, site=""):
 
     site : "" = ce dossier ; au siège, code d'une agence = ses données reçues par les échanges.
     Deux vues distinctes, jamais additionnées :
-      - exploitation (date de départ) : départs effectués, voyageurs et part du prix revenant à chaque car ;
+      - exploitation (horodatage réel du départ) : voyageurs et part du prix revenant à chaque car ;
       - trésorerie (date de paiement) : ce qui est réellement entré et sorti des caisses, banques et Mobile Money,
         lu sur les comptes de trésorerie (une pièce comptable = un mouvement : pas de double compte).
     """
     from collections import defaultdict
+    from datetime import datetime, time, timedelta
+
+    from django.db.models import Prefetch, Q
+    from django.utils import timezone
 
     from apps.comptabilite.models import Ecriture, Journal, LigneEcriture
 
-    from .models import ParametresTransport, Troncon
+    from .models import ChangementGamme, GAMMES, ParametresTransport, Troncon
 
     p = ParametresTransport.get()
 
     def num(compte):
         return getattr(compte, "numero", None)
 
-    # A. Billetterie : départs effectués, une ligne par trajet et par prix réellement pratiqué
+    # La journée d'exploitation est déterminée par l'heure réelle du départ,
+    # pas par la date prévisionnelle portée lors de la programmation.
+    zone = timezone.get_current_timezone()
+    debut_jour = timezone.make_aware(datetime.combine(jour, time.min), zone)
+    fin_jour = timezone.make_aware(datetime.combine(jour + timedelta(days=1), time.min), zone)
+    departs = list(
+        Depart.objects.filter(
+            site_origine=site,
+            statut__in=[Depart.PARTI, Depart.ARRIVE, Depart.CLOTURE],
+            parti_le__gte=debut_jour,
+            parti_le__lt=fin_jour,
+        )
+        .select_related("vehicule", "ligne__gare_depart", "ligne__gare_arrivee")
+        .prefetch_related(
+            Prefetch(
+                "troncons",
+                queryset=Troncon.objects.filter(statut=Troncon.EFFECTUE)
+                .select_related("gare_depart", "gare_arrivee", "billet")
+                .order_by("gare_depart__ville", "gare_arrivee__ville", "-part"),
+                to_attr="troncons_effectues_rapport",
+            ),
+            Prefetch(
+                "vehicule__changements_gamme",
+                queryset=ChangementGamme.objects.order_by("-debut", "-pk"),
+                to_attr="historique_gamme_rapport",
+            ),
+        )
+        .order_by("parti_le", "numero")
+    )
+    departs_ids = [d.pk for d in departs]
+    libelles_gammes = dict(GAMMES)
+
+    # A. Billetterie : départs réellement effectués, une ligne par départ, trajet et prix
     billetterie = []
     rapprochement = {"ce_jour": ZERO, "avant": ZERO, "ailleurs": ZERO, "apres": ZERO}
-    for d in (Depart.objects.filter(date=jour, site_origine=site, statut__in=[Depart.PARTI, Depart.ARRIVE, Depart.CLOTURE])
-              .select_related("vehicule", "ligne").order_by("heure", "numero")):
+    for d in departs:
         groupes = OrderedDict()
-        for t in (d.troncons.filter(statut=Troncon.EFFECTUE).select_related("gare_depart", "gare_arrivee", "billet")
-                  .order_by("gare_depart__ville", "gare_arrivee__ville", "-part")):
+        for t in d.troncons_effectues_rapport:
             g = groupes.setdefault((t.gare_depart.ville, t.gare_arrivee.ville, t.part), {"places": 0})
             g["places"] += 1
             b = t.billet                                 # d'où vient l'argent de ce voyageur (rapprochement avec la caisse)
@@ -397,39 +431,68 @@ def rapport_agence_a4(jour, site=""):
         if not groupes:
             groupes[(d.ligne.gare_depart.ville, d.ligne.gare_arrivee.ville, None)] = {"places": 0}
         for (a, b, prix), g in groupes.items():
-            billetterie.append({"depart": d, "vehicule": d.vehicule, "trajet": f"{a} → {b}", "places": g["places"],
-                                "prix": prix, "montant": (prix or ZERO) * g["places"]})
+            service = libelles_gammes.get(d.ligne.gamme, d.ligne.gamme)
+            if d.vehicule_id:
+                historique = d.vehicule.historique_gamme_rapport
+                changement = next((c for c in historique if c.debut <= jour), None)
+                if changement is None and historique:
+                    changement = historique[-1]
+                gamme_vehicule = changement.gamme if changement else d.vehicule.gamme
+                flotte = libelles_gammes.get(gamme_vehicule, "—")
+            else:
+                flotte = "—"
+            billetterie.append({
+                "depart": d, "vehicule": d.vehicule, "service": service, "flotte": flotte,
+                "remplacement": d.vehicule_remplacement, "motif_remplacement": d.motif_remplacement,
+                "trajet": f"{a} → {b}", "places": g["places"], "prix": prix,
+                "montant": (prix or ZERO) * g["places"],
+            })
     non_partis = Depart.objects.filter(date=jour, site_origine=site, statut=Depart.PROGRAMME).count()
-    # Bagages payants des voyageurs partis (part revenant à chaque car)
+    departs_sans_heure_reelle = Depart.objects.filter(
+        date=jour, site_origine=site, statut__in=[Depart.PARTI, Depart.ARRIVE, Depart.CLOTURE],
+        parti_le__isnull=True,
+    ).count()
+    # Bagages payants rattachés aux mêmes départs réellement effectués.
     bagages = [{"vehicule": t.depart.vehicule, "designation": t.billet.bagages, "billet": t.billet.numero,
                 "destination": t.gare_arrivee.ville, "quantite": t.billet.bagages_nombre, "montant": t.part_bagages}
-               for t in (Troncon.objects.filter(depart__date=jour, depart__site_origine=site, statut=Troncon.EFFECTUE,
+               for t in (Troncon.objects.filter(depart_id__in=departs_ids, statut=Troncon.EFFECTUE,
                                                 part_bagages__gt=0)
-                         .select_related("depart__vehicule", "billet", "gare_arrivee").order_by("depart__heure", "billet__numero"))]
+                         .select_related("depart__vehicule", "billet", "gare_arrivee")
+                         .order_by("depart__parti_le", "billet__numero"))]
 
     # B. Trésorerie : lignes des comptes de trésorerie de la journée
-    journaux = Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False).select_related(
-        "compte_tresorerie")
-    comptes = OrderedDict()
-    for j in journaux.order_by("compte_tresorerie__numero", "code"):
-        c = comptes.setdefault(j.compte_tresorerie_id, {"compte": j.compte_tresorerie, "journaux": []})
-        c["journaux"].append(j.code)
+    journaux = list(
+        Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False)
+        .select_related("compte_tresorerie").order_by("compte_tresorerie__numero", "code")
+    )
+    # Le journal identifie la caisse physique. Deux journaux peuvent partager
+    # le même compte général 57 : leurs mouvements et soldes doivent rester séparés.
+    comptes = OrderedDict(
+        (j.pk, {"journal": j, "compte": j.compte_tresorerie, "journaux": j.code}) for j in journaux
+    )
     colis_comptes = {num(p.compte_colis_a_transporter), num(p.compte_contre_remboursement), num(p.compte_colis), num(p.compte_fret)}
 
     def especes(compte):
         return compte.numero.startswith("57")
 
-    lignes = (LigneEcriture.objects.filter(compte_id__in=comptes, ecriture__date=jour, ecriture__site_origine=site,
-                                           ecriture__statut=Ecriture.STATUT_VALIDEE)
-              .select_related("compte", "ecriture", "ecriture__journal").order_by("ecriture__numero", "pk"))
+    filtre_caisses = Q()
+    for journal_id, caisse in comptes.items():
+        filtre_caisses |= Q(ecriture__journal_id=journal_id, compte_id=caisse["journal"].compte_tresorerie_id)
+    lignes = (
+        LigneEcriture.objects.filter(
+            filtre_caisses, ecriture__date=jour, ecriture__site_origine=site,
+            ecriture__statut=Ecriture.STATUT_VALIDEE,
+        ).select_related("compte", "ecriture", "ecriture__journal").order_by("ecriture__numero", "pk")
+        if comptes else LigneEcriture.objects.none()
+    )
     autres_lignes = defaultdict(list)
     for l in LigneEcriture.objects.filter(ecriture__in={l.ecriture_id for l in lignes}).select_related("compte", "vehicule"):
         autres_lignes[l.ecriture_id].append(l)
     totaux = defaultdict(lambda: {"especes": ZERO, "electronique": ZERO})
-    colis, sorties, par_compte = [], [], defaultdict(lambda: defaultdict(lambda: ZERO))
+    colis, sorties, par_journal = [], [], defaultdict(lambda: defaultdict(lambda: ZERO))
     for l in lignes:
         e, entree = l.ecriture, l.debit - l.credit
-        autres = [o for o in autres_lignes[e.pk] if o.compte_id not in comptes]
+        autres = [o for o in autres_lignes[e.pk] if o.compte_id != e.journal.compte_tresorerie_id]
         numeros = {o.compte.numero for o in autres}
         if e.libelle.startswith("Écart de caisse"):
             nature = "ecart"
@@ -454,11 +517,11 @@ def rapport_agence_a4(jour, site=""):
         moyen = "especes" if especes(l.compte) else "electronique"
         totaux[nature][moyen] += entree if nature in ("billets", "colis", "autres_entrees") else -entree
         if nature == "transfert":                     # entre caisses, banque, siège : ni recette ni dépense
-            par_compte[l.compte_id]["transferts"] += entree
+            par_journal[e.journal_id]["transferts"] += entree
         elif entree > 0:
-            par_compte[l.compte_id]["entrees"] += entree
+            par_journal[e.journal_id]["entrees"] += entree
         else:
-            par_compte[l.compte_id]["sorties"] -= entree
+            par_journal[e.journal_id]["sorties"] -= entree
         if nature == "colis":
             from .models import Colis as ColisModele
 
@@ -482,23 +545,59 @@ def rapport_agence_a4(jour, site=""):
                      for m in ("especes", "electronique")}
 
     # Situation par caisse / banque / Mobile Money
+    ouvertures = defaultdict(lambda: ZERO)
+    ouvertures_non_affectees = defaultdict(lambda: ZERO)
+    comptes_par_compte = defaultdict(list)
+    for journal_id, caisse in comptes.items():
+        comptes_par_compte[caisse["journal"].compte_tresorerie_id].append(journal_id)
+    if comptes_par_compte:
+        avant = LigneEcriture.objects.filter(
+            compte_id__in=comptes_par_compte, ecriture__date__lt=jour, ecriture__site_origine=site,
+            ecriture__statut=Ecriture.STATUT_VALIDEE,
+        ).values_list("compte_id", "ecriture__journal_id", "debit", "credit")
+        for compte_id, journal_ecriture_id, debit, credit in avant:
+            caisses_compte = comptes_par_compte[compte_id]
+            if (journal_ecriture_id in comptes
+                    and comptes[journal_ecriture_id]["journal"].compte_tresorerie_id == compte_id):
+                journal_id = journal_ecriture_id
+                ouvertures[journal_id] += debit - credit
+            elif len(caisses_compte) == 1:
+                # Dossier historique avec une seule caisse sur ce compte : attribution non ambiguë.
+                ouvertures[caisses_compte[0]] += debit - credit
+            else:
+                # Plusieurs caisses partagent le compte : un AN/OD sans journal de caisse
+                # ne peut pas être réparti arbitrairement entre elles.
+                ouvertures_non_affectees[compte_id] += debit - credit
+
     caisses = []
-    for cid, c in comptes.items():
-        avant = LigneEcriture.objects.filter(compte_id=cid, ecriture__date__lt=jour, ecriture__site_origine=site,
-                                             ecriture__statut=Ecriture.STATUT_VALIDEE)
-        ouverture = sum((x.debit - x.credit for x in avant), ZERO)
-        m = par_compte.get(cid, {})
+    for journal_id, c in comptes.items():
+        journal = c["journal"]
+        ouverture = ouvertures[journal_id]
+        m = par_journal.get(journal_id, {})
         entrees, sorties_c, transferts = m.get("entrees", ZERO), m.get("sorties", ZERO), m.get("transferts", ZERO)
         if not (ouverture or entrees or sorties_c or transferts):
             continue
-        caisses.append({"compte": c["compte"], "journaux": ", ".join(c["journaux"]), "especes": especes(c["compte"]),
-                        "ouverture": ouverture, "entrees": entrees, "sorties": sorties_c, "transferts": transferts,
-                        "solde": ouverture + entrees - sorties_c + transferts})
+        caisses.append({
+            "journal": journal, "compte": c["compte"], "journaux": c["journaux"],
+            "especes": especes(c["compte"]), "ouverture": ouverture,
+            "entrees": entrees, "sorties": sorties_c, "transferts": transferts,
+            "solde": ouverture + entrees - sorties_c + transferts,
+        })
+    for compte_id, ouverture in ouvertures_non_affectees.items():
+        if ouverture:
+            compte = next(c["compte"] for c in comptes.values() if c["compte"].pk == compte_id)
+            caisses.append({
+                "journal": None, "compte": compte, "journaux": "Ouverture non affectée",
+                "especes": especes(compte), "ouverture": ouverture,
+                "entrees": ZERO, "sorties": ZERO, "transferts": ZERO,
+                "solde": ouverture, "non_affecte": True,
+            })
     total_caisses = {k: sum((c[k] for c in caisses), ZERO) for k in ("ouverture", "entrees", "sorties", "transferts", "solde")}
     especes_caisses = [c for c in caisses if c["especes"]]
     total_sorties = sum((s["montant"] for s in sorties), ZERO)
     return {
-        "billetterie": billetterie, "non_partis": non_partis, "rapprochement": rapprochement,
+        "billetterie": billetterie, "non_partis": non_partis,
+        "departs_sans_heure_reelle": departs_sans_heure_reelle, "rapprochement": rapprochement,
         "total_billetterie": {"places": sum(l["places"] for l in billetterie),
                               "montant": sum((l["montant"] for l in billetterie), ZERO)},
         "bagages": bagages, "total_bagages": {"quantite": sum(b["quantite"] for b in bagages),
@@ -519,5 +618,5 @@ def rapport_agence_a4(jour, site=""):
             "solde_especes": sum((c["solde"] for c in especes_caisses), ZERO),
         },
         "caisses": caisses, "total_caisses": total_caisses,
-        "caisses_negatives": [c for c in caisses if c["especes"] and c["solde"] < 0],
+        "caisses_negatives": [c for c in caisses if c["especes"] and not c.get("non_affecte") and c["solde"] < 0],
     }

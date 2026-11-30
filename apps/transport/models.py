@@ -29,8 +29,9 @@ ZERO = Decimal("0")
 
 CANAUX_VENTE = (
     ("GUICHET", "Guichet"),
-    ("WEB", "Web"),
-    ("APP", "Application mobile"),
+    ("MOBILE_MONEY", "Mobile Money"),
+    ("WEB", "En ligne — Web"),
+    ("APP", "En ligne — application mobile"),
     ("REVENDEUR", "Revendeur"),
 )
 

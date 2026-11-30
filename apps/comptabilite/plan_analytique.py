@@ -40,7 +40,7 @@ AXES_TRANSPORT = [
     ("agences", "Agences", "Chaque agence (gare de départ) : départs, colis, loyers et frais, avec ses points de vente rattachés"),
     ("points_vente", "Points de vente", "Où les billets sont vendus : recette de chaque départ répartie selon le point de "
                                         "vente de chaque billet ; charges propres du point"),
-    ("canaux_vente", "Canaux de vente", "Guichet, Web, application mobile et revendeur ; ventilation des produits depuis les pièces sources, sans double comptage"),
+    ("canaux_vente", "Canaux de vente", "Guichet, Mobile Money, Web et application mobile (en ligne), revendeur ; canal indépendant du mode de règlement ; ventilation des produits depuis les pièces sources, sans double comptage"),
     ("villes", "Villes", "Toutes les agences d'une même ville"),
     ("vehicules", "Véhicules", "Compte d'exploitation de chaque car et camion"),
     ("proprietaires", "Propriétaires", "Véhicules des partenaires selon le contrat en vigueur à la date"),

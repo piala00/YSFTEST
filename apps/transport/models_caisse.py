@@ -249,7 +249,7 @@ class TransfertFonds(models.Model):
             if not j.compte_tresorerie_id:
                 raise ValidationError(f"Le journal {j.code} n'a pas de compte de trésorerie.")
         if self.origine.compte_tresorerie.numero.startswith("57"):      # espèces : jamais plus que ce qu'il y a
-            disponible = solde_tresorerie(self.origine.compte_tresorerie, self.date_envoi)
+            disponible = solde_tresorerie(self.origine.compte_tresorerie, self.date_envoi, journal=self.origine)
             if self.montant > disponible:
                 raise ValidationError(f"La caisse {self.origine.code} n'a que {disponible:,.0f} FCFA en espèces : "
                                       f"transfert de {self.montant:,.0f} impossible.".replace(",", " "))
@@ -345,14 +345,10 @@ def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
     if perimetre == ClotureJournee.AGENCE:
         from apps.comptabilite.models import Journal
 
-        vus = set()
         for j in Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__numero__startswith="57"):
-            if j.compte_tresorerie_id in vus:
-                continue
-            vus.add(j.compte_tresorerie_id)
-            s = solde_tresorerie(j.compte_tresorerie, jour)
+            s = solde_tresorerie(j.compte_tresorerie, jour, journal=j)
             if s < 0:                                   # une caisse physique ne peut pas être négative
-                bloquants.append(f"Caisse {j.compte_tresorerie.numero} négative ({s:,.0f} FCFA) : vérifier les transferts, "
+                bloquants.append(f"Caisse {j.code} (compte {j.compte_tresorerie.numero}) négative ({s:,.0f} FCFA) : vérifier les transferts, "
                                  f"les sorties et leurs pièces avant de clôturer".replace(",", " "))
         for p, _ in ClotureJournee.PERIMETRES[:3]:
             if not ClotureJournee.objects.filter(date=jour, perimetre=p).exists():
@@ -367,12 +363,20 @@ def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
     return bloquants, signales
 
 
-def solde_tresorerie(compte, jusqua):
-    """Solde d'un compte de caisse ou de banque de ce dossier à une date (écritures validées)."""
-    from apps.comptabilite.models import Ecriture, LigneEcriture
+def solde_tresorerie(compte, jusqua, journal=None):
+    """Solde d'un compte de trésorerie à une date, éventuellement isolé par journal/caisse."""
+    from apps.comptabilite.models import Ecriture, Journal, LigneEcriture
 
     lignes = LigneEcriture.objects.filter(compte=compte, ecriture__date__lte=jusqua, ecriture__site_origine="",
                                           ecriture__statut=Ecriture.STATUT_VALIDEE)
+    if journal is not None:
+        nb_caisses = Journal.objects.filter(
+            type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie=compte,
+        ).count()
+        if nb_caisses > 1:
+            # Compte partagé : seules les écritures du journal identifient la caisse.
+            # Les AN/OD restent non affectés jusqu'à une ventilation explicite.
+            lignes = lignes.filter(ecriture__journal=journal)
     # Agréger côté SQL : ne pas matérialiser toutes les lignes historiques à
     # chaque contrôle de caisse (simulation multi-mois et guichet réel).
     from django.db.models import Sum

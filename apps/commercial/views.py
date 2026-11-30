@@ -487,7 +487,7 @@ class DocumentListView(LoginRequiredMixin, ListView):
     template_name = "commercial/document_list.html"
     paginate_by = 100
     TRIS = {"date": "date", "piece": "numero", "tiers": "tiers__code", "intitule": "tiers__nom", "reference": "reference_externe",
-            "ht": "total_ht", "depot": "depot__intitule", "type": "type_document"}
+            "representant": "representant", "ht": "total_ht", "depot": "depot__intitule", "type": "type_document"}
     FACTURES = {"ventes": (Document.FACTURE, Document.FACTURE_RETOUR, Document.AVOIR),
                 "achats": (Document.ACHAT_FACTURE, Document.ACHAT_FACTURE_RETOUR, Document.ACHAT_AVOIR)}
 
@@ -527,7 +527,7 @@ class DocumentListView(LoginRequiredMixin, ListView):
         q = g.get("q")
         if q:
             qs = qs.filter(Q(numero__icontains=q) | Q(tiers__nom__icontains=q) | Q(tiers__code__icontains=q)
-                           | Q(reference_externe__icontains=q))
+                           | Q(reference_externe__icontains=q) | Q(representant__icontains=q))
         self.tri = g.get("tri") if g.get("tri") in self.TRIS else "date"
         self.sens = "asc" if g.get("sens") == "asc" else "desc"
         champ = self.TRIS[self.tri]
@@ -554,6 +554,8 @@ class DocumentListView(LoginRequiredMixin, ListView):
         colonnes = [("type", "Type"), ("", "Etat"), ("date", "Date"), ("tiers", f"N° {tiers}"), ("piece", "N° pièce"),
                     ("reference", "Référence"), ("", "Solde dû"), ("ht", "Hors taxe"), ("", "Statut"),
                     ("intitule", f"Intitulé {tiers}"), ("depot", "Dépôt")]
+        if self.domaine == "ventes":
+            colonnes.insert(-1, ("representant", "Représentant"))
         if self.domaine == "stocks":
             colonnes = [("type", "Type"), ("date", "Date"), ("piece", "N° pièce"), ("reference", "Référence"),
                         ("depot", "Dépôt"), ("", "Destination"), ("ht", "Valeur"), ("", "Statut")]
@@ -577,7 +579,8 @@ def _articles_json():
 
 def _tiers_json():
     return {t.pk: {"categorie": t.categorie_tarifaire_id,
-                   "libelle": str(t.categorie_tarifaire) if t.categorie_tarifaire_id else ""}
+                   "libelle": str(t.categorie_tarifaire) if t.categorie_tarifaire_id else "",
+                   "representant": t.representant}
             for t in Tiers.objects.filter(type_tiers=Tiers.CLIENT).select_related("categorie_tarifaire")}
 
 
@@ -615,8 +618,11 @@ def _document_form(request, document, type_document):
         "titre": dict(Document.TYPES)[type_document], "est_vente": est_vente, "domaine": document.domaine,
         "articles_json": _articles_json(), "tiers_json": _tiers_json(),
         # En-tête en trois colonnes, comme la fenêtre de pièce de Sage 100 V12
-        "colonnes_entete": [("tiers", "payeur", "depot", "depot_destination"), ("date", "date_echeance"),
-                            ("reference_externe", "notes")],
+        "colonnes_entete": [
+            ("tiers", "payeur", "depot", "depot_destination"),
+            (("representant", "date", "date_echeance") if est_vente else ("date", "date_echeance")),
+            ("reference_externe", "notes"),
+        ],
     })
 
 

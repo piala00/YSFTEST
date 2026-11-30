@@ -204,6 +204,111 @@ def colis_non_livres(fin, seuil_jours=7):
             "par_gare": sorted(par_gare.values(), key=lambda g: -g["en_retard"])}
 
 
+def retards_chauffeurs(debut, fin):
+    """Écarts entre les heures de départ programmées et les départs réellement constatés, par chauffeur.
+
+    Un retard est un écart strictement positif. Les départs en avance restent négatifs dans le détail ;
+    les départs non partis et annulés ne sont pas intégrés aux statistiques de ponctualité.
+    """
+    import datetime
+    from decimal import Decimal, ROUND_HALF_UP
+
+    from django.conf import settings
+    from django.utils import timezone
+
+    from .models import Depart
+
+    fuseau = timezone.get_current_timezone()
+    groupes = {}
+    lignes = []
+    departs = (Depart.objects.filter(date__range=(debut, fin))
+               .select_related("chauffeur", "ligne", "vehicule")
+               .order_by("date", "heure", "pk"))
+
+    for depart in departs:
+        chauffeur_id = depart.chauffeur_id or 0
+        chauffeur = depart.chauffeur.nom if depart.chauffeur_id else "Sans chauffeur"
+        groupe = groupes.setdefault(chauffeur_id, {
+            "chauffeur_id": chauffeur_id, "chauffeur": chauffeur, "departs": 0, "realises": 0,
+            "retards": 0, "avances": 0, "a_l_heure": 0, "non_partis": 0, "annules": 0,
+            "retard_total_min": Decimal("0.00"),
+        })
+        groupe["departs"] += 1
+        heure_prevue = datetime.datetime.combine(depart.date, depart.heure)
+        heure_reelle = None
+        ecart_min = None
+
+        if depart.statut == Depart.ANNULE:
+            situation = "Annulé"
+            groupe["annules"] += 1
+        elif depart.parti_le is None:
+            situation = "Non parti"
+            groupe["non_partis"] += 1
+        else:
+            groupe["realises"] += 1
+            if settings.USE_TZ:
+                prevue_comparee = timezone.make_aware(heure_prevue, fuseau)
+                reelle_comparee = depart.parti_le
+                if timezone.is_naive(reelle_comparee):
+                    reelle_comparee = timezone.make_aware(reelle_comparee, fuseau)
+                reelle_locale = timezone.localtime(reelle_comparee, fuseau)
+                heure_reelle = reelle_locale.replace(tzinfo=None)
+            else:
+                prevue_comparee = heure_prevue
+                reelle_comparee = depart.parti_le
+                if timezone.is_aware(reelle_comparee):
+                    reelle_comparee = timezone.localtime(reelle_comparee, fuseau).replace(tzinfo=None)
+                heure_reelle = reelle_comparee
+
+            secondes = (reelle_comparee - prevue_comparee).total_seconds()
+            ecart_min = (Decimal(str(secondes)) / Decimal("60")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            if secondes > 0:
+                situation = "En retard"
+                groupe["retards"] += 1
+                groupe["retard_total_min"] += ecart_min
+            elif secondes < 0:
+                situation = "En avance"
+                groupe["avances"] += 1
+            else:
+                situation = "À l'heure"
+                groupe["a_l_heure"] += 1
+
+        lignes.append({
+            "chauffeur": chauffeur,
+            "numero": depart.numero,
+            "date": depart.date,
+            "ligne": depart.ligne.code,
+            "vehicule": depart.vehicule.immatriculation if depart.vehicule_id else "",
+            "heure_prevue": heure_prevue,
+            "heure_reelle": heure_reelle,
+            "ecart_min": ecart_min,
+            "situation": situation,
+            "statut": depart.get_statut_display(),
+        })
+
+    chauffeurs = list(groupes.values())
+    for groupe in chauffeurs:
+        groupe["retard_moyen_min"] = (
+            (groupe["retard_total_min"] / groupe["retards"]).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            ) if groupe["retards"] else None
+        )
+    chauffeurs.sort(key=lambda g: (-g["retards"], -(g["retard_moyen_min"] or Decimal("0")), g["chauffeur"]))
+
+    cles = ("departs", "realises", "retards", "avances", "a_l_heure", "non_partis", "annules")
+    total = {cle: sum(g[cle] for g in chauffeurs) for cle in cles}
+    total["retard_total_min"] = sum((g["retard_total_min"] for g in chauffeurs), Decimal("0.00"))
+    total["retard_moyen_min"] = (
+        (total["retard_total_min"] / total["retards"]).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        ) if total["retards"] else None
+    )
+    total["chauffeurs"] = len(chauffeurs)
+    return {"lignes": lignes, "chauffeurs": chauffeurs, "total": total}
+
+
 def tableau_de_bord(debut, fin):
     """Indicateurs du transport sur la période, comparés à la période précédente de même durée."""
     import datetime

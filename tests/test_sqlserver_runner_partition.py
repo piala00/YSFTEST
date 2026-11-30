@@ -1,7 +1,9 @@
 """Tests unitaires de l'affectation des classes au runner SQL Server."""
 import importlib.util
+import os
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 RACINE = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -16,12 +18,13 @@ class SqlServerPartitionTests(unittest.TestCase):
     def test_classes_lentes_deplacees_vers_le_shard_le_moins_charge(self):
         attendus = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
-            "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.transport.tests.SimulationLongueTransactionTests": 1,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
-            "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
+            "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
             "apps.echanges.tests_imprevus_voyage.ImprevusTroisDossiersTests": 1,
         }
@@ -34,6 +37,7 @@ class SqlServerPartitionTests(unittest.TestCase):
             "apps.transport.tests.SimulationPlusieursMoisTests",
             "apps.transport.tests.SimulationLongueTransactionTests",
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests",
+            "apps.core.tests_reprise_sage_complete.EcranRepriseTests",
             "apps.core.tests_base_donnees.BaseSQLiteTests",
             "apps.core.tests_base_donnees.BaseSQLServerTests",
             "apps.core.tests_administration_onglets.AdministrationOngletsTests",
@@ -58,6 +62,39 @@ class SqlServerPartitionTests(unittest.TestCase):
     def test_nombre_de_shards_invalide_refuse(self):
         with self.assertRaises(ValueError):
             shard_for_class("apps.core.tests.Exemple", 0)
+
+
+    def test_profil_sql_est_emis_par_la_suite_de_sa_classe(self):
+        classe = "apps.transport.tests.SimulationLongueTransactionTests"
+        self.assertEqual(shard_for_class(classe, 2), 1)
+        workflow = (RACINE / ".github" / "workflows" / "controle.yml").read_text(
+            encoding="utf-8"
+        )
+        debut = workflow.index("      - name: Tests (SQL Server 2022)")
+        fin = workflow.index("      - name: Diagnostic SQL Server apres echec", debut)
+        bloc = workflow[debut:fin]
+        self.assertIn("SIM-SQL-ETAPE", bloc)
+        self.assertIn("SIM-SQL-SIGNATURE", bloc)
+        self.assertIn("16m python -u tests_navigateur/sqlserver_test_runner.py", bloc)
+        self.assertNotIn("Profil SQL ciblé — simulation multi-mois", workflow)
+        self.assertNotIn("_PROFILE", workflow)
+        self.assertEqual(
+            MODULE.TEST_PROFILE_SQL_SIMULATION,
+            classe + ".test_jusqu_a_une_date_le_dernier_mois_s_arrete_a_ce_jour",
+        )
+
+    def test_profil_sql_exhaustif_est_limite_au_test_long_et_restaure_env(self):
+        variable = "SIMULATION_SQL_DIAGNOSTIC"
+        with patch.dict(os.environ, {variable: "0"}, clear=True):
+            with MODULE.profil_sql_simulation_pour_test(MODULE.TEST_PROFILE_SQL_SIMULATION):
+                self.assertEqual(os.environ.get(variable), "1")
+            self.assertEqual(os.environ.get(variable), "0")
+
+            with MODULE.profil_sql_simulation_pour_test(
+                "apps.transport.tests.TransportTests.test_autre"
+            ):
+                self.assertNotIn(variable, os.environ)
+            self.assertEqual(os.environ.get(variable), "0")
 
 
 class SqlServerMetricsTests(unittest.TestCase):
@@ -204,6 +241,59 @@ class SqlServerMetricsTests(unittest.TestCase):
         self.assertEqual(evenements, [
             ("atomic_scope", "transaction_classe ExempleTests", 2.5, True, True)
         ])
+
+
+
+class SqlServerDropBatchTests(unittest.TestCase):
+    def _creation(self, azure=False):
+        appels = []
+
+        class Curseur:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+            def execute(self, sql):
+                appels.append(sql)
+
+        class Operations:
+            @staticmethod
+            def quote_name(name):
+                return f"[{name}]"
+
+        class Connexion:
+            to_azure_sql_db = azure
+            ops = Operations()
+
+        class Creation:
+            connection = Connexion()
+
+            def cursor(self):
+                return Curseur()
+
+            def _destroy_test_db(self, test_database_name, verbosity):
+                raise AssertionError("La méthode originale ne doit plus être appelée")
+
+        return Creation, appels
+
+    def test_alter_et_drop_sont_envoyes_dans_un_seul_batch(self):
+        Creation, appels = self._creation()
+        self.assertTrue(MODULE.patch_sqlserver_drop_batch(Creation))
+        Creation()._destroy_test_db("test_ERP_ESSAI", 0)
+        self.assertEqual(len(appels), 1)
+        self.assertEqual(
+            appels[0],
+            "ALTER DATABASE [test_ERP_ESSAI] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; "
+            "DROP DATABASE [test_ERP_ESSAI]",
+        )
+
+    def test_azure_sql_conserve_le_drop_seul(self):
+        Creation, appels = self._creation(azure=True)
+        self.assertTrue(MODULE.patch_sqlserver_drop_batch(Creation))
+        Creation()._destroy_test_db("test_ERP_ESSAI", 0)
+        self.assertEqual(appels, ["DROP DATABASE [test_ERP_ESSAI]"])
 
 
 if __name__ == "__main__":

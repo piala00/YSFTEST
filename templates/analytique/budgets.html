@@ -2,7 +2,7 @@
 {% block title %}Budgets{% endblock %}
 {% load fraicheur %}
 {% block content %}
-<div class="page-title"><h1>Budgets</h1></div>
+<div class="page-title d-flex flex-wrap justify-content-between align-items-center gap-2"><h1>Budgets</h1><a class="btn btn-sm btn-outline-primary" href="{% url 'analytique:budget_comparaison' %}">Comparer les scénarios</a></div>
 {% fraicheur_agences %}
 <p class="small text-muted">Un budget couvre un exercice, soit pour toute la société, soit pour les éléments d'un seul plan analytique (agences,
   véhicules, lignes…) : on ne mélange jamais deux plans. Le réel est lu dans les écritures validées, comme les états analytiques.</p>

@@ -148,3 +148,124 @@ def elements_proposes(axe, exercice):
     cles = {c for f in pa.faits(debut, exercice.date_fin) for c, _ in pa.parts(f, axe) if c is not None}
     noms = pa.libelles(axe, list(cles))
     return sorted(((_cle(c), noms.get(c, str(c))) for c in cles), key=lambda x: x[1])
+
+
+def comparer_scenarios(budgets, debut, fin, variation_produits=0, variation_charges=0):
+    """Compare plusieurs budgets du même exercice et du même axe, mois par mois et en cumul.
+
+    Le réel est lu une seule fois par mois via le moteur budget/réel existant (écritures générales
+    validées et ventilations de l'axe). Les sensibilités modifient uniquement les montants budgétés
+    en mémoire ; elles ne sont ni enregistrées ni comptabilisées.
+    """
+    budgets = list(budgets)
+    if len(budgets) < 2:
+        raise ValidationError("Sélectionnez au moins deux budgets pour comparer des scénarios.")
+    if len({b.pk for b in budgets}) != len(budgets):
+        raise ValidationError("Un même budget ne peut pas être sélectionné plusieurs fois.")
+
+    reference = budgets[0]
+    exercice = reference.exercice
+    if any(b.exercice_id != reference.exercice_id or b.axe != reference.axe for b in budgets[1:]):
+        raise ValidationError("Les scénarios doivent appartenir au même exercice et au même plan analytique.")
+    if reference.axe and pa.titre_axe(reference.axe) is None:
+        raise ValidationError("Le plan analytique du budget n'existe plus.")
+    if debut > fin or debut < exercice.date_debut or fin > exercice.date_fin:
+        raise ValidationError("La période doit être comprise dans l'exercice des budgets.")
+
+    def variation(valeur, libelle):
+        try:
+            resultat = Decimal(str(valeur or 0))
+        except Exception:
+            raise ValidationError(f"La sensibilité {libelle} doit être un pourcentage numérique.")
+        if not resultat.is_finite() or resultat < Decimal("-100") or resultat > Decimal("100"):
+            raise ValidationError(f"La sensibilité {libelle} doit être comprise entre -100 % et +100 %.")
+        return resultat
+
+    variation_produits = variation(variation_produits, "produits")
+    variation_charges = variation(variation_charges, "charges")
+    coefficient_produits = (Decimal("100") + variation_produits) / Decimal("100")
+    coefficient_charges = (Decimal("100") + variation_charges) / Decimal("100")
+    mois = mois_exercice(exercice)
+    indices = _indices_mois(reference, debut, fin)
+    if not indices:
+        raise ValidationError("Aucun mois de l'exercice ne correspond à la période.")
+
+    lignes = {b.pk: list(b.lignes.all()) for b in budgets}
+    cumuls = {
+        b.pk: {
+            "budget_produits": ZERO,
+            "budget_charges": ZERO,
+            "reel_produits": ZERO,
+            "reel_charges": ZERO,
+            "budget_produits_sensible": ZERO,
+            "budget_charges_sensible": ZERO,
+        }
+        for b in budgets
+    }
+    scenarios = [{"budget": b, "mois": [], "total": None} for b in budgets]
+
+    def indicateurs(valeurs):
+        budget_resultat = valeurs["budget_produits"] - valeurs["budget_charges"]
+        reel_resultat = valeurs["reel_produits"] - valeurs["reel_charges"]
+        budget_sensible = valeurs["budget_produits_sensible"] - valeurs["budget_charges_sensible"]
+        return {
+            **valeurs,
+            "budget_resultat": budget_resultat,
+            "reel_resultat": reel_resultat,
+            "ecart_resultat": reel_resultat - budget_resultat,
+            "budget_resultat_sensible": budget_sensible,
+            "ecart_resultat_sensible": reel_resultat - budget_sensible,
+        }
+
+    for index in indices:
+        premier_jour = mois[index]
+        mois_suivant = (premier_jour.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+        dernier_jour = mois_suivant - datetime.timedelta(days=1)
+        debut_reel = max(debut, premier_jour)
+        fin_reel = min(fin, dernier_jour)
+
+        # Le réel est indépendant du scénario : même exercice, même axe, mêmes écritures.
+        # rapport() conserve aussi les montants hors budget dans le résultat réel.
+        reel = rapport(reference, debut_reel, fin_reel)["total"]
+        for scenario in scenarios:
+            budget = scenario["budget"]
+            lignes_budget = lignes[budget.pk]
+            budget_produits = sum(
+                (getattr(l, LigneBudget.MOIS[index]) for l in lignes_budget if l.produit), ZERO
+            )
+            budget_charges = sum(
+                (getattr(l, LigneBudget.MOIS[index]) for l in lignes_budget if not l.produit), ZERO
+            )
+            produits_sensibles = (budget_produits * coefficient_produits).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            charges_sensibles = (budget_charges * coefficient_charges).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            valeurs = {
+                "budget_produits": budget_produits,
+                "budget_charges": budget_charges,
+                "reel_produits": reel["reel_produits"],
+                "reel_charges": reel["reel_charges"],
+                "budget_produits_sensible": produits_sensibles,
+                "budget_charges_sensible": charges_sensibles,
+            }
+            cumul = cumuls[budget.pk]
+            for cle, valeur in valeurs.items():
+                cumul[cle] += valeur
+            scenario["mois"].append({
+                "mois": premier_jour,
+                **indicateurs(valeurs),
+                "cumul": indicateurs(dict(cumul)),
+            })
+            scenario["total"] = indicateurs(dict(cumul))
+
+    return {
+        "scenarios": scenarios,
+        "debut": debut,
+        "fin": fin,
+        "variation_produits": variation_produits,
+        "variation_charges": variation_charges,
+        "exercice": exercice,
+        "axe": reference.axe,
+    }
