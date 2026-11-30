@@ -459,15 +459,44 @@ class MenusDuTransportTests(TestCase):
 
     def test_rapport_mensuel_consolidation_reconcilie_et_exporte(self):
         import datetime
+        from decimal import Decimal
         from io import BytesIO
 
         from openpyxl import load_workbook
 
+        from apps.comptabilite.models import Compte, Journal
+        from apps.comptabilite.services import creer_ecriture
         from apps.reporting import analyses
+        from apps.transport.models import Gare
 
         debut, fin = datetime.date(2026, 1, 1), datetime.date(2026, 12, 31)
+        jour = datetime.date(2026, 1, 15)
+        gare = Gare.objects.filter(type_gare=Gare.AGENCE).select_related("section").first()
+        self.assertIsNotNone(gare, "La recette Transport doit fournir au moins une gare d'agence.")
+        self.assertIsNotNone(gare.section, "La gare doit porter sa section analytique.")
+
+        # La démo Transport ne garantit pas d'écritures validées sur chaque environnement CI.
+        # Créer deux pièces équilibrées via le service métier : une recette affectée à la gare et
+        # une charge volontairement non affectée. Le rapport doit ventiler les deux sans inventer
+        # de lignes lorsque le grand-livre ne contient aucun fait.
+        caisse = Compte.objects.get(numero="5711")
+        produit = Compte.objects.get(numero="701")
+        charge = Compte.objects.get(numero="601")
+        journal = Journal.objects.get(code="OD")
+        creer_ecriture(journal, jour, "Recette de recette mensuelle", [
+            {"compte": caisse, "debit": Decimal("100000")},
+            {"compte": produit, "credit": Decimal("100000"), "section": gare.section},
+        ])
+        creer_ecriture(journal, jour, "Charge non affectée de recette mensuelle", [
+            {"compte": charge, "debit": Decimal("25000")},
+            {"compte": caisse, "credit": Decimal("25000")},
+        ])
+
         rapport = analyses.consolidation_mensuelle(debut, fin)
         self.assertEqual(len(rapport["synthese"]), 12)
+        libelles = {ligne["libelle"] for ligne in rapport["details"]}
+        self.assertIn(f"{gare.code} — {gare.nom}", libelles)
+        self.assertIn("Non affecté", libelles)
         self.assertTrue(rapport["details"])
         self.assertTrue(rapport["rapproche"])
 
