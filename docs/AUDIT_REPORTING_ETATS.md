@@ -118,7 +118,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Hypothèses et sensibilités | Existe | `analytique:budget_comparaison` : variations temporaires produits/charges de −100 % à +100 %, sans persistance ni écriture | — |
 | Anomalies et exceptions | Partiel | contrôles de la simulation, contrôle des liaisons, non-affecté | — |
 | Couverture analytique par plan | Existe | `analytique:plan` | oui |
-| Rapport mensuel de consolidation | Partiel | consolidation comptable au siège par les échanges ; pas d'édition mensuelle dédiée | — |
+| Rapport mensuel de consolidation | Partiel | nouvel écran `reporting:consolidation_mensuelle` codé : synthèse mensuelle GL validé, détail par gare/agence, non affecté visible et rapprochement exact ; validation CI en attente | — |
 
 ## 6. Bilan de l'audit
 
