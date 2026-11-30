@@ -174,6 +174,7 @@ def comparaison_budgets(request):
                 lignes_csv = []
                 for scenario in resultat["scenarios"]:
                     for ligne in scenario["mois"]:
+                        # Une ligne mensuelle et son cumul progressif, comme dans le tableau HTML.
                         lignes_csv.append([
                             scenario["budget"].nom, ligne["mois"].isoformat(),
                             ligne["budget_produits"], ligne["reel_produits"],
@@ -181,14 +182,14 @@ def comparaison_budgets(request):
                             ligne["budget_resultat"], ligne["reel_resultat"], ligne["ecart_resultat"],
                             ligne["budget_resultat_sensible"], ligne["ecart_resultat_sensible"],
                         ])
-                    total = scenario["total"]
-                    lignes_csv.append([
-                        scenario["budget"].nom, "Cumul",
-                        total["budget_produits"], total["reel_produits"],
-                        total["budget_charges"], total["reel_charges"],
-                        total["budget_resultat"], total["reel_resultat"], total["ecart_resultat"],
-                        total["budget_resultat_sensible"], total["ecart_resultat_sensible"],
-                    ])
+                        cumul = ligne["cumul"]
+                        lignes_csv.append([
+                            scenario["budget"].nom, f"Cumul au {ligne['mois'].isoformat()}",
+                            cumul["budget_produits"], cumul["reel_produits"],
+                            cumul["budget_charges"], cumul["reel_charges"],
+                            cumul["budget_resultat"], cumul["reel_resultat"], cumul["ecart_resultat"],
+                            cumul["budget_resultat_sensible"], cumul["ecart_resultat_sensible"],
+                        ])
                 return _csv("comparaison-scenarios-budget", entetes, lignes_csv)
         except (ValidationError, InvalidOperation, ValueError) as exc:
             for message in getattr(exc, "messages", [str(exc)]):
