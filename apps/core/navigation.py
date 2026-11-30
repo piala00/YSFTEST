@@ -846,6 +846,8 @@ REPORTING = Module(
               icone="bi-speedometer2", preuve="AJOUT-ERP", edition="transport"),
             E("analyses.evolution", "Évolution de la société (mois par mois)", "reporting:evolution", icone="bi-graph-up-arrow",
               preuve="AJOUT-ERP"),
+            E("analyses.consolidation_mensuelle", "Rapport mensuel de consolidation", "reporting:consolidation_mensuelle",
+              icone="bi-calendar2-range", preuve="AJOUT-ERP", edition="transport"),
             E("analyses.axes", "Analyses par axe analytique", icone="bi-diagram-3", preuve="AJOUT-ERP", enfants=[
                 E("analyses.comparaison", "Comparaison de deux périodes", "reporting:comparaison", preuve="AJOUT-ERP"),
                 E("analyses.matrice", "Tableau mensuel par élément", "reporting:matrice", preuve="AJOUT-ERP"),
