@@ -107,6 +107,75 @@ def matrice_axe(axe, debut, fin, indicateur="resultat"):
     return {"mois": mois, "lignes": lignes, "totaux": [totaux[m] for m in mois], "total": sum(totaux.values(), ZERO)}
 
 
+
+def consolidation_mensuelle(debut, fin):
+    """Consolide chaque mois et chaque gare/agence, puis rapproche l'analytique du grand-livre validé.
+
+    Les lignes « Non affecté » restent visibles. Aucun montant opérationnel n'est ajouté aux écritures :
+    le détail et la synthèse financière proviennent des mêmes lignes générales validées.
+    """
+    mois = mois_de(debut, fin)
+    if not mois or mois[-1] < fin.replace(day=1):
+        raise ValueError("La consolidation mensuelle est limitée à 36 mois ; réduisez la période.")
+
+    generale = {ligne["mois"]: ligne for ligne in evolution_societe(debut, fin)["lignes"]}
+    par_mois = {m: OrderedDict() for m in mois}
+    for fait in pa.faits(debut, fin):
+        mois_fait = fait["date"].replace(day=1)
+        if mois_fait not in par_mois:
+            continue
+        for cle, montant in pa.parts(fait, "agences"):
+            ligne = par_mois[mois_fait].setdefault(
+                cle, {"produits": ZERO, "charges": ZERO, "resultat": ZERO}
+            )
+            if fait["produit"]:
+                ligne["produits"] += montant
+            else:
+                ligne["charges"] -= montant
+            ligne["resultat"] += montant
+
+    cles = {cle for valeurs in par_mois.values() for cle in valeurs if cle is not None}
+    noms = pa.libelles("agences", list(cles))
+    details, synthese = [], []
+    for mois_courant in mois:
+        valeurs = par_mois[mois_courant]
+        for cle, montants in sorted(valeurs.items(), key=lambda element: (element[0] is None, str(element[0]))):
+            details.append({
+                "mois": mois_courant,
+                "cle": cle,
+                "libelle": "Non affecté" if cle is None else noms.get(cle, str(cle)),
+                **montants,
+            })
+
+        total_produits = sum((v["produits"] for v in valeurs.values()), ZERO)
+        total_charges = sum((v["charges"] for v in valeurs.values()), ZERO)
+        total_resultat = sum((v["resultat"] for v in valeurs.values()), ZERO)
+        non_affecte = valeurs.get(None, {"produits": ZERO, "charges": ZERO, "resultat": ZERO})
+        ligne_gl = dict(generale[mois_courant])
+        ligne_gl.update({
+            "non_affecte_produits": non_affecte["produits"],
+            "non_affecte_charges": non_affecte["charges"],
+            "ecart_produits": total_produits - ligne_gl["produits"],
+            "ecart_charges": total_charges - ligne_gl["charges"],
+            "ecart_resultat": total_resultat - ligne_gl["resultat"],
+        })
+        ligne_gl["rapproche"] = all(
+            ligne_gl[cle] == ZERO for cle in ("ecart_produits", "ecart_charges", "ecart_resultat")
+        )
+        synthese.append(ligne_gl)
+
+    totaux = {
+        cle: sum((ligne[cle] for ligne in synthese), ZERO)
+        for cle in ("produits", "charges", "resultat")
+    }
+    return {
+        "synthese": synthese,
+        "details": details,
+        "totaux": totaux,
+        "rapproche": all(ligne["rapproche"] for ligne in synthese),
+    }
+
+
 def classement(axe, debut, fin, critere="resultat", nombre=10):
     """Les meilleurs et les moins bons éléments d'un axe (hors non affecté)."""
     elements = pa.balance_axe(axe, debut, fin)["elements"]
@@ -159,6 +228,9 @@ def catalogue():
     if not transport:                                         # commerce : ni véhicules, ni propriétaires
         analytique = [e for e in analytique if "véhicule" not in e[0].lower() and "propriétaire" not in e[0].lower()]
         reporting = [e for e in reporting if "transport" not in e[1]]
+    else:
+        reporting.insert(0, ("Rapport mensuel de consolidation", "reporting:consolidation_mensuelle", (), {},
+                             "Synthèse mensuelle du grand-livre validé, détail par gare/agence et rapprochement analytique"))
     familles = [("Comptabilité générale", general), ("Comptabilité analytique", analytique), ("Analyses du reporting", reporting)]
     if transport:
         familles.insert(0, ("Transport", [
