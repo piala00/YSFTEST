@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Pneu {{ pneu.numero }}{% endblock %}
+{% block content %}
+<div class="page-title"><h1>Pneu {{ pneu.numero }} <span class="badge text-bg-{% if pneu.statut == 'MONTE' %}success{% elif pneu.statut == 'REFORME' %}secondary{% else %}info{% endif %} fs-6">{{ pneu.get_statut_display }}</span></h1>
+  <a class="btn btn-sm btn-outline-secondary" href="{% url 'garage:pneus' %}">Retour au parc</a></div>
+<div class="card card-body mb-3 small"><div class="row g-2">
+  <div class="col-md-3"><strong>N° de série</strong><br>{{ pneu.numero_serie }}</div>
+  <div class="col-md-3"><strong>Marque / modèle</strong><br>{{ pneu.marque }} {{ pneu.modele }}</div>
+  <div class="col-md-3"><strong>Dimension</strong><br>{{ pneu.dimension }}</div>
+  <div class="col-md-3"><strong>Article magasin</strong><br>{{ pneu.article.code }} — {{ pneu.article.designation }}</div>
+  <div class="col-md-3"><strong>Véhicule actuel</strong><br>{{ pneu.vehicule|default:"—" }}</div>
+  <div class="col-md-3"><strong>Position</strong><br>{{ pneu.get_position_display|default:"—" }}</div>
+  <div class="col-md-3"><strong>Km cumulés clôturés</strong><br>{{ pneu.kilometrage_cumule }} km</div>
+  <div class="col-md-3"><strong>Coût d'achat</strong><br>{{ pneu.prix_achat|montant }} FCFA</div>
+</div></div>
+{% if pneu.statut == "STOCK" or pneu.statut == "USAGE" %}
+<div class="card card-body mb-3"><h2 class="h6">Monter sur un véhicule</h2>
+  <form method="post" class="row g-2 align-items-end">{% csrf_token %}
+    {% for f in montage_form %}<div class="col-md-2"><label class="form-label small mb-0" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}{% for error in f.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}
+    <div class="col-md-2"><button class="btn btn-sm btn-primary" name="action" value="monter">Enregistrer le montage</button></div>
+  </form>
+</div>{% endif %}
+{% if pneu.statut == "MONTE" %}
+<div class="card card-body mb-3"><h2 class="h6">Démonter le pneu</h2>
+  <form method="post" class="row g-2 align-items-end">{% csrf_token %}
+    {% for f in action_form %}<div class="col-md-3"><label class="form-label small mb-0" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}{% for error in f.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}</div>{% endfor %}
+    <div class="col-md-2"><button class="btn btn-sm btn-outline-primary" name="action" value="demonter">Enregistrer la dépose</button></div>
+  </form>
+</div>{% endif %}
+{% if pneu.statut != "REFORME" %}
+<div class="card card-body mb-3 border-warning"><h2 class="h6">Réformer le pneu</h2>
+  <form method="post" class="row g-2 align-items-end">{% csrf_token %}
+    {% for f in action_form %}<div class="col-md-3"><label class="form-label small mb-0" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}</div>{% endfor %}
+    <div class="col-md-2"><button class="btn btn-sm btn-outline-danger" name="action" value="reformer">Confirmer la réforme</button></div>
+    <div class="form-text">Un pneu neuf est sorti du stock et passé en charge. Un pneu déjà utilisé n'est pas comptabilisé une seconde fois.</div>
+  </form>
+</div>{% endif %}
+<div class="card"><h2 class="h6 card-header mb-0">Historique des mouvements</h2>
+  <table class="table table-sm mb-0 small"><thead><tr><th>Date</th><th>Mouvement</th><th>Véhicule</th><th>Position</th><th class="num">Compteur</th><th>Motif</th><th>Écriture</th></tr></thead>
+  <tbody>{% for m in historique %}<tr><td>{{ m.date|date:"d/m/Y" }}</td><td>{{ m.get_type_display }}</td><td>{{ m.vehicule|default:"—" }}</td>
+    <td>{{ m.get_position_display|default:"—" }}</td><td class="num">{{ m.kilometrage|default:"—" }}</td><td>{{ m.motif }}</td>
+    <td>{% if m.ecriture_id %}<a href="{% url 'comptabilite:ecriture_detail' m.ecriture_id %}">{{ m.ecriture.numero }}</a>{% endif %}</td></tr>
+  {% empty %}<tr><td colspan="7" class="text-muted text-center p-3">Aucun mouvement.</td></tr>{% endfor %}</tbody></table>
+</div>
+{% endblock %}

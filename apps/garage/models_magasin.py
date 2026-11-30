@@ -259,7 +259,16 @@ def sortir(article, quantite, vehicule=None, motif="", date=None, ordre=None, ut
     if quantite <= 0:
         raise ValidationError("La quantité doit être positive.")
     a = ArticleMagasin.objects.select_for_update().get(pk=article.pk)
-    if quantite > a.quantite:
+    from .models_pneus import Pneu
+
+    reserves = Pneu.objects.filter(article=a, statut=Pneu.STOCK, comptabilise=False).count()
+    disponible = max(Decimal("0"), a.quantite - Decimal(reserves))
+    if quantite > disponible:
+        if reserves:
+            raise ValidationError(
+                f"{a.designation} : {disponible.normalize()} en stock libre "
+                f"({reserves} pneu(s) réservé(s)), sortie de {quantite.normalize()} impossible."
+            )
         raise ValidationError(f"{a.designation} : {a.quantite.normalize()} en stock, sortie de {quantite.normalize()} impossible.")
     montant = _arrondi(quantite * a.cout_moyen)
     date = date or timezone.localdate()

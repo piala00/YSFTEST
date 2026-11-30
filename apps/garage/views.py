@@ -11,8 +11,8 @@ from django.utils import timezone
 from apps.comptabilite.models import Journal
 from apps.transport.models import Vehicule
 
-from .forms import LigneReparationForm, OrdreForm, PleinForm
-from .models import OrdreReparation, PleinCarburant
+from .forms import (ActionPneuForm, LigneReparationForm, MontagePneuForm, OrdreForm, PneuForm, PleinForm)
+from .models import OrdreReparation, Pneu, PleinCarburant
 
 ZERO = Decimal("0")
 
@@ -125,3 +125,71 @@ def echeances(request):
     """Papiers des véhicules : assurance et visite technique expirées ou à renouveler."""
     vehicules = [(v, v.alertes()) for v in Vehicule.objects.filter(actif=True)]
     return render(request, "garage/echeances.html", {"vehicules": vehicules})
+
+
+
+@login_required
+def pneus(request):
+    """Parc individuel des pneus, lié aux quantités réservées du magasin."""
+    form = PneuForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        pneu = form.save(commit=False)
+        try:
+            pneu.enregistrer(request.user)
+            messages.success(request, f"Pneu {pneu.numero} individualisé depuis le stock.")
+            return redirect("garage:pneu_detail", pk=pneu.pk)
+        except (ValidationError, ValueError) as exc:
+            _erreur(request, exc)
+    statut = request.GET.get("statut", "")
+    qs = Pneu.objects.select_related("article", "vehicule")
+    if statut in dict(Pneu.STATUTS):
+        qs = qs.filter(statut=statut)
+    return render(request, "garage/pneus.html", {
+        "pneus": qs[:500], "form": form, "statut": statut, "statuts": Pneu.STATUTS,
+    })
+
+
+@login_required
+def pneu_detail(request, pk):
+    pneu = get_object_or_404(Pneu.objects.select_related("article", "vehicule"), pk=pk)
+    action = request.POST.get("action")
+    montage_form = MontagePneuForm(
+        request.POST if action == "monter" else None, initial={"date": timezone.localdate()},
+    )
+    action_form = ActionPneuForm(
+        request.POST if action in ("demonter", "reformer") else None, initial={"date": timezone.localdate()},
+    )
+    if request.method == "POST":
+        try:
+            if action == "monter" and montage_form.is_valid():
+                pneu.monter(
+                    montage_form.cleaned_data["vehicule"], montage_form.cleaned_data["position"],
+                    date=montage_form.cleaned_data["date"], kilometrage=montage_form.cleaned_data["kilometrage"],
+                    motif=montage_form.cleaned_data["motif"], utilisateur=request.user,
+                )
+                messages.success(request, f"Pneu {pneu.numero} monté sur {pneu.vehicule.immatriculation}.")
+                return redirect("garage:pneu_detail", pk=pneu.pk)
+            if action == "demonter" and action_form.is_valid():
+                if action_form.cleaned_data["kilometrage"] is None:
+                    raise ValidationError("Indiquez le kilométrage au démontage.")
+                pneu.demonter(
+                    date=action_form.cleaned_data["date"], kilometrage=action_form.cleaned_data["kilometrage"],
+                    motif=action_form.cleaned_data["motif"], utilisateur=request.user,
+                )
+                messages.success(request, f"Pneu {pneu.numero} déposé ; kilométrage cumulé mis à jour.")
+                return redirect("garage:pneu_detail", pk=pneu.pk)
+            if action == "reformer" and action_form.is_valid():
+                pneu.reformer(
+                    date=action_form.cleaned_data["date"], kilometrage=action_form.cleaned_data["kilometrage"],
+                    motif=action_form.cleaned_data["motif"], utilisateur=request.user,
+                )
+                messages.success(request, f"Pneu {pneu.numero} réformé.")
+                return redirect("garage:pneu_detail", pk=pneu.pk)
+        except (ValidationError, ValueError) as exc:
+            _erreur(request, exc)
+    pneu.refresh_from_db()
+    return render(request, "garage/pneu_detail.html", {
+        "pneu": pneu,
+        "historique": pneu.mouvements.select_related("vehicule", "ecriture", "cree_par").all(),
+        "montage_form": montage_form, "action_form": action_form,
+    })

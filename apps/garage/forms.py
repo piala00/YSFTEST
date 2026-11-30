@@ -7,7 +7,7 @@ from apps.comptabilite.models import Journal
 from apps.core.forms import BootstrapMixin, DateInput
 from apps.transport.models import Depart, Vehicule
 
-from .models import LigneReparation, OrdreReparation, PleinCarburant
+from .models import LigneReparation, OrdreReparation, Pneu, PleinCarburant
 
 
 class PleinForm(BootstrapMixin, forms.ModelForm):
@@ -64,3 +64,37 @@ class LigneReparationForm(BootstrapMixin, forms.ModelForm):
         elif not donnees.get("designation"):
             self.add_error("designation", "Indiquez la désignation.")
         return donnees
+
+
+
+class PneuForm(BootstrapMixin, forms.ModelForm):
+    class Meta:
+        model = Pneu
+        fields = ("numero_serie", "marque", "modele", "dimension", "article", "date_achat", "prix_achat")
+        widgets = {"date_achat": DateInput()}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from .models_magasin import ArticleMagasin
+        self.fields["article"].queryset = ArticleMagasin.objects.filter(
+            categorie=ArticleMagasin.PNEU, actif=True, quantite__gt=0,
+        ).order_by("designation")
+        self.fields["prix_achat"].required = False
+
+
+class MontagePneuForm(BootstrapMixin, forms.Form):
+    vehicule = forms.ModelChoiceField(queryset=Vehicule.objects.filter(actif=True))
+    position = forms.ChoiceField(choices=Pneu.POSITIONS)
+    date = forms.DateField(widget=DateInput())
+    kilometrage = forms.IntegerField(min_value=0, label="Compteur (km)")
+    motif = forms.CharField(required=False, max_length=150)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["vehicule"].queryset = Vehicule.objects.filter(actif=True)
+
+
+class ActionPneuForm(BootstrapMixin, forms.Form):
+    date = forms.DateField(widget=DateInput())
+    kilometrage = forms.IntegerField(min_value=0, required=False, label="Compteur (km)")
+    motif = forms.CharField(required=False, max_length=150)
