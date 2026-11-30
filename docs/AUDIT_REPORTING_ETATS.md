@@ -129,7 +129,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Commerce | 10 | 8 | 1 | 1 | 0 |
 | Transport | 17 | 17 | 0 | 0 | 0 |
 | Direction et scénarios | 11 | 9 | 2 | 0 | 0 |
-| **Total** | **73** | **64** | **6** | **1** | **2** |
+| **Total** | **73** | **63** | **7** | **1** | **2** |
 
 Ces totaux portent sur les lignes de ce document. Les deux balances âgées et les deux échéanciers du catalogue sont regroupés en une ligne chacun.
 
