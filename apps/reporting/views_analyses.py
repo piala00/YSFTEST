@@ -141,6 +141,51 @@ def classement(request):
                                                         "critere": critere, "criteres": analyses.CRITERES, "nombre": nombre})
 
 
+
+@login_required
+def consolidation_mensuelle(request):
+    """Rapport de clôture mensuelle du siège : grand-livre validé, ventilation par gare et rapprochement."""
+    from apps.core.models import Societe
+
+    if Societe.get().activite == Societe.ACTIVITE_COMMERCE:
+        raise Http404
+
+    p = _contexte(request, "annee")
+    try:
+        r = analyses.consolidation_mensuelle(p["du"], p["au"])
+    except ValueError as exc:
+        return render(request, "reporting/consolidation_mensuelle.html", {**p, "erreur": str(exc)}, status=400)
+
+    if request.GET.get("export") in ("csv", "xlsx"):
+        entetes = [
+            "Type", "Mois", "Gare / agence", "Produits", "Charges", "Résultat",
+            "Trésorerie fin de mois", "Créances clients", "Dettes fournisseurs", "Dû propriétaires",
+            "Écart produits", "Écart charges", "Écart résultat", "Rapproché",
+        ]
+        lignes = []
+        details = {}
+        for detail in r["details"]:
+            details.setdefault(detail["mois"], []).append(detail)
+        for synthese in r["synthese"]:
+            lignes.append([
+                "SYNTHÈSE", synthese["mois"], "", synthese["produits"], synthese["charges"], synthese["resultat"],
+                synthese["tresorerie"], synthese["clients"], synthese["fournisseurs"], synthese["proprietaires"],
+                synthese["ecart_produits"], synthese["ecart_charges"], synthese["ecart_resultat"],
+                "OK" if synthese["rapproche"] else "ÉCART",
+            ])
+            for detail in details.get(synthese["mois"], []):
+                lignes.append([
+                    "AGENCE", detail["mois"], detail["libelle"], detail["produits"], detail["charges"],
+                    detail["resultat"], None, None, None, None, None, None, None, "",
+                ])
+        return _exporter(
+            request, p, f"consolidation-mensuelle-{p['du']}-{p['au']}", entetes, lignes,
+            axe="agences", rapprochement="grand-livre / analytique",
+        )
+
+    return render(request, "reporting/consolidation_mensuelle.html", {**p, **r})
+
+
 # ---------------------------------------------------------------- Reporting du Transport
 @login_required
 def transport_tableau_de_bord(request):
