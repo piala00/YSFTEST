@@ -1352,6 +1352,81 @@ class AnomaliesRapportJournalierTests(TestCase):
         self.assertEqual((r["rapprochement"]["ce_jour"], r["rapprochement"]["avant"]), (6000, 6000))
         self.assertEqual(sorted(x["car"] for x in r["colis"]), ["LT 701 AN", "pas encore chargé"])
 
+    def test_rapport_a4_utilise_le_depart_reel_et_distingue_les_flottes(self):
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from . import etats
+
+        jour = timezone.localdate()
+        hier = jour - datetime.timedelta(days=1)
+
+        # Première rotation programmée la veille, mais effectivement partie aujourd'hui.
+        premiere = Depart.objects.create(ligne=self.ligne, date=hier, heure=datetime.time(7),
+                                         vehicule=self.car, chauffeur=self.chauffeur)
+        Billet(depart=premiere, voyageur="Rotation de nuit", date_vente=hier).vendre()
+
+        with override_settings(CONTROLE_HEURE_DEPART=False):
+            premiere.partir()
+            premiere.arriver()
+
+            # Le même car repart aujourd'hui ; deux rotations et deux tarifs restent distincts.
+            seconde = self.depart(heure=9)
+            Billet(depart=seconde, voyageur="Deuxième rotation", prix=7000).vendre()
+            Billet(depart=seconde, voyageur="Tarif majoré", prix=7500).vendre()
+            seconde.partir()
+
+            car_vip = Vehicule.objects.create(immatriculation="LT 702 VIP", gamme="VIP", nombre_places=30)
+            ligne_vip = Ligne.objects.create(
+                code="DLA-YDE-VIP", gare_depart=self.ligne.gare_depart, gare_arrivee=self.ligne.gare_arrivee,
+                prix_billet=12000, gamme="VIP",
+            )
+            depart_vip = Depart.objects.create(
+                ligne=ligne_vip, date=jour, heure=datetime.time(10), vehicule=car_vip, chauffeur=self.chauffeur,
+            )
+            Billet(depart=depart_vip, voyageur="Voyageuse VIP").vendre()
+            depart_vip.partir()
+
+        # Un départ planifié aujourd'hui mais horodaté demain ne doit pas entrer dans la journée réelle.
+        car_futur = Vehicule.objects.create(immatriculation="LT 703 FUT", nombre_places=30)
+        depart_futur = Depart.objects.create(
+            ligne=self.ligne, date=jour, heure=datetime.time(11), vehicule=car_futur, chauffeur=self.chauffeur,
+            statut=Depart.PARTI,
+            parti_le=timezone.make_aware(
+                datetime.datetime.combine(jour + datetime.timedelta(days=1), datetime.time(0, 5)),
+                timezone.get_current_timezone(),
+            ),
+        )
+
+        rapport = etats.rapport_agence_a4(jour)
+        par_depart = {}
+        for ligne in rapport["billetterie"]:
+            par_depart.setdefault(ligne["depart"].pk, []).append(ligne)
+
+        self.assertEqual(set(par_depart), {premiere.pk, seconde.pk, depart_vip.pk})
+        self.assertNotIn(depart_futur.pk, par_depart)
+        self.assertEqual(
+            {ligne["depart"].pk for ligne in rapport["billetterie"] if ligne["vehicule"] == self.car},
+            {premiere.pk, seconde.pk},
+        )
+        self.assertEqual(len(par_depart[seconde.pk]), 2)
+        self.assertEqual(sorted(ligne["prix"] for ligne in par_depart[seconde.pk]), [Decimal("7000"), Decimal("7500")])
+        self.assertEqual(par_depart[premiere.pk][0]["service"], "Classique")
+        self.assertEqual(par_depart[depart_vip.pk][0]["service"], "VIP")
+        self.assertEqual(par_depart[depart_vip.pk][0]["flotte"], "VIP")
+        self.assertEqual(rapport["total_billetterie"]["places"], 4)
+        self.assertEqual(rapport["total_billetterie"]["montant"], Decimal("32500"))
+        self.assertEqual(rapport["rapprochement"]["avant"], Decimal("6000"))
+        self.assertEqual(rapport["departs_sans_heure_reelle"], 0)
+
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        self.client.force_login(get_user_model().objects.create_superuser("admin-rj", "", "x"))
+        page = self.client.get(reverse("transport:rapport_journalier_imprimer") + f"?date={jour}")
+        self.assertContains(page, "Classique")
+        self.assertContains(page, "VIP")
+
 
 def timezone_maintenant():
     from django.utils import timezone

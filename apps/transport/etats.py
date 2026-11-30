@@ -365,26 +365,46 @@ def rapport_agence_a4(jour, site=""):
 
     site : "" = ce dossier ; au siège, code d'une agence = ses données reçues par les échanges.
     Deux vues distinctes, jamais additionnées :
-      - exploitation (date de départ) : départs effectués, voyageurs et part du prix revenant à chaque car ;
+      - exploitation (horodatage réel du départ) : voyageurs et part du prix revenant à chaque car ;
       - trésorerie (date de paiement) : ce qui est réellement entré et sorti des caisses, banques et Mobile Money,
         lu sur les comptes de trésorerie (une pièce comptable = un mouvement : pas de double compte).
     """
     from collections import defaultdict
+    from datetime import datetime, time, timedelta
+
+    from django.utils import timezone
 
     from apps.comptabilite.models import Ecriture, Journal, LigneEcriture
 
-    from .models import ParametresTransport, Troncon
+    from .models import GAMMES, ParametresTransport, Troncon
 
     p = ParametresTransport.get()
 
     def num(compte):
         return getattr(compte, "numero", None)
 
-    # A. Billetterie : départs effectués, une ligne par trajet et par prix réellement pratiqué
+    # La journée d'exploitation est déterminée par l'heure réelle du départ,
+    # pas par la date prévisionnelle portée lors de la programmation.
+    zone = timezone.get_current_timezone()
+    debut_jour = timezone.make_aware(datetime.combine(jour, time.min), zone)
+    fin_jour = timezone.make_aware(datetime.combine(jour + timedelta(days=1), time.min), zone)
+    departs = list(
+        Depart.objects.filter(
+            site_origine=site,
+            statut__in=[Depart.PARTI, Depart.ARRIVE, Depart.CLOTURE],
+            parti_le__gte=debut_jour,
+            parti_le__lt=fin_jour,
+        )
+        .select_related("vehicule", "ligne")
+        .order_by("parti_le", "numero")
+    )
+    departs_ids = [d.pk for d in departs]
+    libelles_gammes = dict(GAMMES)
+
+    # A. Billetterie : départs réellement effectués, une ligne par départ, trajet et prix
     billetterie = []
     rapprochement = {"ce_jour": ZERO, "avant": ZERO, "ailleurs": ZERO, "apres": ZERO}
-    for d in (Depart.objects.filter(date=jour, site_origine=site, statut__in=[Depart.PARTI, Depart.ARRIVE, Depart.CLOTURE])
-              .select_related("vehicule", "ligne").order_by("heure", "numero")):
+    for d in departs:
         groupes = OrderedDict()
         for t in (d.troncons.filter(statut=Troncon.EFFECTUE).select_related("gare_depart", "gare_arrivee", "billet")
                   .order_by("gare_depart__ville", "gare_arrivee__ville", "-part")):
@@ -397,15 +417,26 @@ def rapport_agence_a4(jour, site=""):
         if not groupes:
             groupes[(d.ligne.gare_depart.ville, d.ligne.gare_arrivee.ville, None)] = {"places": 0}
         for (a, b, prix), g in groupes.items():
-            billetterie.append({"depart": d, "vehicule": d.vehicule, "trajet": f"{a} → {b}", "places": g["places"],
-                                "prix": prix, "montant": (prix or ZERO) * g["places"]})
+            service = libelles_gammes.get(d.ligne.gamme, d.ligne.gamme)
+            flotte = (libelles_gammes.get(d.vehicule.gamme_le(jour), "—") if d.vehicule_id else "—")
+            billetterie.append({
+                "depart": d, "vehicule": d.vehicule, "service": service, "flotte": flotte,
+                "remplacement": d.vehicule_remplacement, "motif_remplacement": d.motif_remplacement,
+                "trajet": f"{a} → {b}", "places": g["places"], "prix": prix,
+                "montant": (prix or ZERO) * g["places"],
+            })
     non_partis = Depart.objects.filter(date=jour, site_origine=site, statut=Depart.PROGRAMME).count()
-    # Bagages payants des voyageurs partis (part revenant à chaque car)
+    departs_sans_heure_reelle = Depart.objects.filter(
+        date=jour, site_origine=site, statut__in=[Depart.PARTI, Depart.ARRIVE, Depart.CLOTURE],
+        parti_le__isnull=True,
+    ).count()
+    # Bagages payants rattachés aux mêmes départs réellement effectués.
     bagages = [{"vehicule": t.depart.vehicule, "designation": t.billet.bagages, "billet": t.billet.numero,
                 "destination": t.gare_arrivee.ville, "quantite": t.billet.bagages_nombre, "montant": t.part_bagages}
-               for t in (Troncon.objects.filter(depart__date=jour, depart__site_origine=site, statut=Troncon.EFFECTUE,
+               for t in (Troncon.objects.filter(depart_id__in=departs_ids, statut=Troncon.EFFECTUE,
                                                 part_bagages__gt=0)
-                         .select_related("depart__vehicule", "billet", "gare_arrivee").order_by("depart__heure", "billet__numero"))]
+                         .select_related("depart__vehicule", "billet", "gare_arrivee")
+                         .order_by("depart__parti_le", "billet__numero"))]
 
     # B. Trésorerie : lignes des comptes de trésorerie de la journée
     journaux = Journal.objects.filter(type_journal=Journal.TYPE_TRESORERIE, compte_tresorerie__isnull=False).select_related(
@@ -498,7 +529,8 @@ def rapport_agence_a4(jour, site=""):
     especes_caisses = [c for c in caisses if c["especes"]]
     total_sorties = sum((s["montant"] for s in sorties), ZERO)
     return {
-        "billetterie": billetterie, "non_partis": non_partis, "rapprochement": rapprochement,
+        "billetterie": billetterie, "non_partis": non_partis,
+        "departs_sans_heure_reelle": departs_sans_heure_reelle, "rapprochement": rapprochement,
         "total_billetterie": {"places": sum(l["places"] for l in billetterie),
                               "montant": sum((l["montant"] for l in billetterie), ZERO)},
         "bagages": bagages, "total_bagages": {"quantite": sum(b["quantite"] for b in bagages),
