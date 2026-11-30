@@ -865,6 +865,10 @@ REPORTING = Module(
                 E("transport.recettes.sessions", "Sessions de caisse", "transport:sessions_caisse", preuve="AJOUT-ERP"),
                 E("transport.recettes.transferts", "Transferts entre caisses", "transport:transferts", preuve="AJOUT-ERP"),
             ]),
+            E("transport.exploitation", "Exploitation", icone="bi-clock-history", preuve="AJOUT-ERP", edition="transport", enfants=[
+                E("transport.exploitation.chauffeurs", "Retards et activité des chauffeurs",
+                  "reporting:transport_retards_chauffeurs", preuve="AJOUT-ERP"),
+            ]),
             E("transport.rentabilite", "Rentabilité", icone="bi-graph-up-arrow", preuve="AJOUT-ERP", edition="transport", enfants=[
                 E("transport.rentabilite.vehicules", "Par véhicule", "transport:rentabilite", preuve="AJOUT-ERP"),
                 E("transport.rentabilite.comptes", "Comptes d'exploitation des véhicules", "comptabilite:analytique_vehicules",
