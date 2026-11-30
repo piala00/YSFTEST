@@ -27,6 +27,7 @@ urlpatterns = [
     path("transport/billetterie/", views_analyses.transport_billetterie, name="transport_billetterie"),
     path("transport/colis/", views_analyses.transport_colis, name="transport_colis"),
     path("transport/colis-non-livres/", views_analyses.transport_colis_non_livres, name="transport_colis_non_livres"),
+    path("transport/retards-chauffeurs/", views_analyses.transport_retards_chauffeurs, name="transport_retards_chauffeurs"),
     path("bilan/", compta_views.bilan_view, name="bilan"),
     path("compte-de-resultat/", compta_views.compte_resultat_view, name="compte_resultat"),
 ]
