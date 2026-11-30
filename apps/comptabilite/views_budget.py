@@ -12,7 +12,7 @@ from apps.core.models import Exercice
 from . import budget as service
 from . import plan_analytique as pa
 from .models import Budget, LigneBudget
-from .views_analytique import _contexte_periode, _csv
+from .views_analytique import _contexte_periode, _csv, _xlsx
 
 
 def _decimal(valeur):
@@ -165,7 +165,8 @@ def comparaison_budgets(request):
                 _decimal(variation_produits), _decimal(variation_charges),
             )
             du, au = date_debut, date_fin
-            if request.GET.get("export") == "csv":
+            export = request.GET.get("export")
+            if export in ("csv", "xlsx"):
                 entetes = [
                     "Scénario", "Période", "Budget produits", "Réel produits", "Budget charges", "Réel charges",
                     "Résultat budget", "Résultat réel", "Écart réel - budget", "Résultat budget sensible",
@@ -190,6 +191,10 @@ def comparaison_budgets(request):
                             cumul["budget_resultat"], cumul["reel_resultat"], cumul["ecart_resultat"],
                             cumul["budget_resultat_sensible"], cumul["ecart_resultat_sensible"],
                         ])
+                if export == "xlsx":
+                    return _xlsx(
+                        "comparaison-scenarios-budget", entetes, lignes_csv, titre_feuille="Scénarios"
+                    )
                 return _csv("comparaison-scenarios-budget", entetes, lignes_csv)
         except (ValidationError, InvalidOperation, ValueError) as exc:
             for message in getattr(exc, "messages", [str(exc)]):
