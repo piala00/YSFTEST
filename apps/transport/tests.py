@@ -868,7 +868,7 @@ class RapportJournalierA4Tests(TestCase):
         )
 
         rapport = etats.rapport_agence_a4(self.jour)
-        par_journal = {ligne["journal"].code: ligne for ligne in rapport["caisses"]}
+        par_journal = {ligne["journal"].code: ligne for ligne in rapport["caisses"] if ligne.get("journal")}
         self.assertEqual(
             (par_journal["CA"]["entrees"], par_journal["CA"]["sorties"], par_journal["CA"]["solde"]),
             (10000, 0, 10000),
