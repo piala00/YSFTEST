@@ -1443,6 +1443,9 @@ class AnomaliesRapportJournalierTests(TestCase):
             )
 
         creer_depart(6)
+        # Écarter le coût froid de l'initialisation des paramètres et des comptes :
+        # le test mesure la croissance des requêtes avec le nombre de départs.
+        etats.rapport_agence_a4(jour)
         with CaptureQueriesContext(connection) as une_execution:
             rapport_une = etats.rapport_agence_a4(jour)
 
