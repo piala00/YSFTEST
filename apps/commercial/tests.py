@@ -431,6 +431,42 @@ class CommissionsRepresentantsTests(BaseCommerciale):
         self.assertEqual(rep["base"], Decimal("10000"))                # 10 × 1000, sans remise
         self.assertEqual(rep["commission"], Decimal("300"))            # 3 % de 10 000
 
+    def test_ventes_nettes_et_nombre_de_pieces_par_representant(self):
+        from apps.reporting import statistiques
+
+        aujourd_hui = timezone.localdate()
+        debut = aujourd_hui.replace(month=1, day=1)
+        fin = aujourd_hui.replace(month=12, day=31)
+        facture_alice = self.document(
+            Document.FACTURE, self.client_, quantite=2, prix=1000,
+            representant="ALICE", date=aujourd_hui,
+        ).valider()
+        self.document(
+            Document.FACTURE, self.client_, quantite=1, prix=1000,
+            representant="BOB", date=aujourd_hui,
+        ).valider()
+        avoir = facture_alice.transformer(Document.AVOIR)
+        ligne_avoir = avoir.lignes.get()
+        ligne_avoir.quantite = Decimal("1")
+        ligne_avoir.save()
+        avoir.recalculer()
+        avoir.valider()
+
+        etat = statistiques.calculer("ventes_representants", debut, fin)
+        alice = next(ligne for ligne in etat["lignes"] if ligne["representant"] == "ALICE")
+        bob = next(ligne for ligne in etat["lignes"] if ligne["representant"] == "BOB")
+        self.assertEqual(
+            (alice["nb_factures"], alice["nb_avoirs_retours"], alice["nb_pieces"]),
+            (1, 1, 2),
+        )
+        self.assertEqual(
+            (alice["ca_facture_ht"], alice["avoirs_retours_ht"], alice["ca_ht_net"]),
+            (Decimal("2000"), Decimal("1000"), Decimal("1000")),
+        )
+        self.assertEqual((bob["nb_factures"], bob["nb_avoirs_retours"], bob["nb_pieces"]), (1, 0, 1))
+        self.assertEqual(bob["ca_ht_net"], Decimal("1000"))
+        self.assertEqual(etat["totaux"]["ca_ht_net"], Decimal("2000"))
+
     def test_representant_manuel_transmis_aux_documents_transformes(self):
         self.client_.representant = "DUPONT"
         self.client_.save()
