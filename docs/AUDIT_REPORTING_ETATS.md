@@ -74,7 +74,7 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Achats par période | Existe | `commercial:etat_achats` | oui |
 | Marges par famille et article | Existe | statistiques familles / articles, palmarès | oui |
 | Ventes par article / par client | Existe | `reporting:ventes`, statistiques clients | oui |
-| Ventes par commercial | Partiel | état « Commissions des représentants » : base HT et commission par représentant ; tableau dédié du CA net et du nombre de pièces à compléter | oui |
+| Ventes par commercial | Existe | état « Ventes par représentant » : CA facturé HT, avoirs/retours HT, CA net HT et nombre de pièces ; état séparé des commissions | oui |
 | Recouvrement et retards, créances échues | Existe | risque clients, balance âgée, échéances | oui |
 | État du stock valorisé | Existe | `commercial:etat_inventaire`, `commercial:stock` | — |
 | Rotation et ruptures | Existe | état « Rotation des stocks et ruptures » (`commercial:statistique` rotation_stocks) : stock début / fin, entrées, sorties, rotation, couverture en jours, alertes | — |
@@ -129,14 +129,14 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Commerce | 10 | 8 | 1 | 1 | 0 |
 | Transport | 17 | 16 | 1 | 0 | 0 |
 | Direction et scénarios | 11 | 8 | 3 | 0 | 0 |
-| **Total** | **73** | **61** | **9** | **1** | **2** |
+| **Total** | **73** | **62** | **8** | **1** | **2** |
 
 Ces totaux portent sur les lignes de ce document. Les deux balances âgées et les deux échéanciers du catalogue sont regroupés en une ligne chacun.
 
 **Priorités proposées** (rien n'est commencé sans accord) :
 1. ~~Budget, avec un état budget / réel par plan~~ — fait le 27/10/2026.
 2. ~~Trésorerie projetée~~ — fait le 27/10/2026.
-3. Représentant sur les documents de vente et commissions par commercial — validé par la CI #1195 le 30/11/2026 (saisie, reprise de la fiche client, détail, impression, recherche et tri).
+3. Représentant sur les documents de vente, ventes nettes par représentant et commissions — saisie, reprise de la fiche client, détail, impression, recherche, tri et rapport des ventes publiés ; validation du nouveau rapport attendue dans la CI suivante.
 4. Canal de vente — axe analytique Transport déjà ventilé depuis les billets et colis ; ajout de « Mobile Money » comme canal indépendant du mode de règlement, validation CI en cours.
 5. Liste unique des contrôles de clôture et des anomalies.
 6. Extension des exports Excel (.xlsx) aux autres états — partiellement couverte (axes/éléments analytiques et comparaison des scénarios).
@@ -187,3 +187,8 @@ La comparaison multi-budgets précédemment absente est maintenant disponible da
 L'export CSV comporte une ligne mensuelle et une ligne de cumul par mois. L'export Excel (.xlsx) de cette comparaison utilise des cellules numériques, un filtre automatique et un en-tête figé. Les autres états ne sont pas réputés couverts par XLSX du seul fait de cette évolution.
 
 Le test `BudgetReelTests.test_ecran_comparaison_et_export_csv` est étendu pour vérifier le contenu du classeur, le nom de feuille, les cumuls numériques, le filtre et l'en-tête figé. La validation CI du commit contenant cette mise à jour reste à obtenir.
+
+
+## Mise à jour en cours — 30/11/2026 — Ventes nettes par représentant
+
+Ajout de l'état « Ventes par représentant » dans le menu Etat : nombre de factures, nombre d'avoirs/retours, nombre total de pièces, CA facturé HT, avoirs/retours HT et CA net HT. Les pièces sont comptées une seule fois par représentant même si elles contiennent plusieurs lignes ; les avoirs et retours diminuent le CA net. Le rapport utilise les mêmes filtres de période, tiers, dépôt, famille et article que les autres statistiques commerciales. Le test couvre deux représentants et un avoir partiel. La validation SQL Server, SQLite et navigation doit être obtenue dans la prochaine CI avant de classer définitivement cet état comme validé.
