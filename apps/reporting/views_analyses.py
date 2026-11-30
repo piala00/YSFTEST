@@ -185,6 +185,24 @@ def transport_colis_non_livres(request):
 
 
 @login_required
+def transport_retards_chauffeurs(request):
+    """Ponctualité des départs et activité par chauffeur."""
+    from apps.transport import reporting as tr
+
+    p = _contexte(request)
+    r = tr.retards_chauffeurs(p["du"], p["au"])
+    if request.GET.get("export") in ("csv", "xlsx"):
+        return _exporter(
+            request, p, f"retards-chauffeurs-{p['du']}-{p['au']}",
+            ["Chauffeur", "N° départ", "Date", "Ligne", "Véhicule", "Heure prévue", "Heure réelle",
+             "Écart (min)", "Situation", "Statut"],
+            [[l["chauffeur"], l["numero"], l["date"], l["ligne"], l["vehicule"], l["heure_prevue"],
+              l["heure_reelle"], l["ecart_min"], l["situation"], l["statut"]] for l in r["lignes"]],
+        )
+    return render(request, "reporting/transport_retards_chauffeurs.html", {**p, **r})
+
+
+@login_required
 def transport_colis(request):
     from apps.transport import reporting as tr
 
