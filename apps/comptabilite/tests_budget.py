@@ -1,5 +1,7 @@
 """Budgets et état budget / réel (société entière et par élément d'un plan analytique)."""
+import csv
 import datetime
+import io
 from decimal import Decimal
 from urllib.parse import urlencode
 
@@ -189,4 +191,23 @@ class BudgetReelTests(TestCase):
         self.assertContains(page, "Résultat cumulé")
         export = self.client.get(url + "&export=csv")
         self.assertEqual(export.status_code, 200)
-        self.assertIn("Cumul", export.content.decode("utf-8"))
+        contenu = export.content.decode("utf-8-sig")
+        lignes_csv = list(csv.reader(io.StringIO(contenu), delimiter=";"))
+        cumuls = [ligne for ligne in lignes_csv[1:] if ligne[1].startswith("Cumul au ")]
+        self.assertEqual(len(cumuls), 4)  # deux cumuls progressifs pour chacun des deux scénarios
+        self.assertEqual(
+            [ligne[1] for ligne in cumuls],
+            ["Cumul au 2030-01-01", "Cumul au 2030-02-01"] * 2,
+        )
+        janvier_prudent = next(ligne for ligne in cumuls
+                               if ligne[0] == "Prudent" and ligne[1] == "Cumul au 2030-01-01")
+        self.assertEqual(
+            [janvier_prudent[6], janvier_prudent[7], janvier_prudent[8], janvier_prudent[9], janvier_prudent[10]],
+            ["4000", "4700", "700", "4300", "400"],
+        )
+        fevrier_prudent = next(ligne for ligne in cumuls
+                               if ligne[0] == "Prudent" and ligne[1] == "Cumul au 2030-02-01")
+        self.assertEqual(
+            [fevrier_prudent[6], fevrier_prudent[7], fevrier_prudent[8], fevrier_prudent[9], fevrier_prudent[10]],
+            ["8000", "3600", "-4400", "8600", "-5000"],
+        )
