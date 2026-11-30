@@ -430,3 +430,111 @@ class CommissionsRepresentantsTests(BaseCommerciale):
         rep = next(l for l in lignes if l["representant"] == "DUPONT")
         self.assertEqual(rep["base"], Decimal("10000"))                # 10 × 1000, sans remise
         self.assertEqual(rep["commission"], Decimal("300"))            # 3 % de 10 000
+
+    def test_representant_manuel_transmis_aux_documents_transformes(self):
+        self.client_.representant = "DUPONT"
+        self.client_.save()
+        devis = Document.objects.create(
+            type_document=Document.DEVIS, tiers=self.client_, representant="MARTIN",
+        )
+        LigneDocument.objects.create(document=devis, article=self.article, quantite=2, prix_unitaire=1000)
+        devis.recalculer()
+        devis.valider()
+
+        commande = devis.transformer(Document.COMMANDE)
+        self.assertEqual(commande.representant, "MARTIN")
+        commande.valider()
+
+        livraison = commande.transformer(Document.LIVRAISON)
+        self.assertEqual(livraison.representant, "MARTIN")
+
+
+
+class RepresentantDocumentsInterfaceTests(BaseCommerciale):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from django.contrib.auth import get_user_model
+
+        cls.user = get_user_model().objects.create_superuser("representant-ui", "", "pwd")
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def test_representant_client_preselectionne_et_visible_dans_la_saisie(self):
+        from .forms import DocumentForm
+
+        self.client_.representant = "DUPONT"
+        self.client_.save()
+        document = Document(type_document=Document.FACTURE, tiers=self.client_)
+        form = DocumentForm(instance=document, type_document=Document.FACTURE)
+        self.assertEqual(form["representant"].value(), "DUPONT")
+
+        response = self.client.get(
+            reverse("commercial:document_create", args=[Document.FACTURE]),
+            {"tiers": self.client_.pk},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="id_representant"')
+        self.assertContains(response, 'value="DUPONT"')
+        self.assertEqual(response.context["tiers_json"][self.client_.pk]["representant"], "DUPONT")
+
+    def test_representant_saisi_manuellement_est_prioritaire(self):
+        from .forms import DocumentForm
+
+        self.client_.representant = "DUPONT"
+        self.client_.save()
+        form = DocumentForm(
+            data={
+                "tiers": str(self.client_.pk),
+                "representant": "MARTIN",
+                "payeur": "",
+                "date": timezone.localdate().isoformat(),
+                "date_echeance": "",
+                "depot": str(self.depot.pk),
+                "reference_externe": "",
+                "notes": "",
+            },
+            instance=Document(type_document=Document.FACTURE),
+            type_document=Document.FACTURE,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        document = form.save(commit=False)
+        document.save()
+        self.assertEqual(document.representant, "MARTIN")
+
+    def test_representant_absent_des_documents_achat(self):
+        from .forms import DocumentForm
+
+        form = DocumentForm(
+            instance=Document(type_document=Document.ACHAT_FACTURE, tiers=self.fournisseur),
+            type_document=Document.ACHAT_FACTURE,
+        )
+        self.assertNotIn("representant", form.fields)
+
+    def test_representant_visible_dans_detail_impression_et_liste(self):
+        document = Document.objects.create(
+            type_document=Document.FACTURE,
+            tiers=self.client_,
+            representant="DUPONT",
+        )
+        LigneDocument.objects.create(
+            document=document,
+            article=self.article,
+            quantite=1,
+            prix_unitaire=1000,
+        )
+        document.recalculer()
+
+        detail = self.client.get(reverse("commercial:document_detail", args=[document.pk]))
+        self.assertContains(detail, "Représentant")
+        self.assertContains(detail, "DUPONT")
+
+        impression = self.client.get(reverse("commercial:document_print", args=[document.pk]))
+        self.assertContains(impression, "Représentant : DUPONT")
+
+        liste = self.client.get(reverse("commercial:documents", args=["ventes"]), {"q": "DUPONT"})
+        self.assertEqual([d.pk for d in liste.context["object_list"]], [document.pk])
+        self.assertContains(liste, "Représentant")
+        self.assertContains(liste, "tri=representant")
