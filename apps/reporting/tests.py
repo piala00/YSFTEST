@@ -293,7 +293,7 @@ class MenusDuTransportTests(TestCase):
         self.assertNotIn("structure.plan_analytique", compta)
         self.assertIn("structure.plan_transport.agences", analytique)
         self.assertIn("analytique.vehicules", analytique)
-        for code in ("transport.tableau_de_bord", "transport.recettes.billetterie", "transport.recettes.colis",
+        for code in ("transport.tableau_de_bord", "analyses.consolidation_mensuelle", "transport.recettes.billetterie", "transport.recettes.colis",
                      "transport.exploitation.chauffeurs", "transport.rentabilite.vehicules",
                      "transport.flotte.consommation", "transport.proprietaires.liste"):
             self.assertIn(code, reporting)
@@ -304,6 +304,7 @@ class MenusDuTransportTests(TestCase):
         catalogue = self.client.get(reverse("reporting:catalogue") + "?seul=1")
         self.assertContains(catalogue, "Billetterie par point de vente")
         self.assertContains(catalogue, "Retards et activité des chauffeurs")
+        self.assertContains(catalogue, "Rapport mensuel de consolidation")
         self.assertNotContains(catalogue, "Rapport commercial journalier")
 
     def test_toutes_les_commandes_du_transport(self):
@@ -455,3 +456,53 @@ class MenusDuTransportTests(TestCase):
                     "reporting:transport_retards_chauffeurs", "reporting:transport_tableau_de_bord"):
             self.assertEqual(self.client.get(reverse(url) + "?seul=1&export=csv" if url != "reporting:transport_tableau_de_bord"
                                              else reverse(url) + "?seul=1").status_code, 200)
+
+    def test_rapport_mensuel_consolidation_reconcilie_et_exporte(self):
+        import datetime
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from apps.reporting import analyses
+
+        debut, fin = datetime.date(2026, 1, 1), datetime.date(2026, 12, 31)
+        rapport = analyses.consolidation_mensuelle(debut, fin)
+        self.assertEqual(len(rapport["synthese"]), 12)
+        self.assertTrue(rapport["details"])
+        self.assertTrue(rapport["rapproche"])
+
+        for mois in rapport["synthese"]:
+            detail = [ligne for ligne in rapport["details"] if ligne["mois"] == mois["mois"]]
+            self.assertEqual(sum((l["produits"] for l in detail), 0), mois["produits"])
+            self.assertEqual(sum((l["charges"] for l in detail), 0), mois["charges"])
+            self.assertEqual(sum((l["resultat"] for l in detail), 0), mois["resultat"])
+            self.assertEqual(mois["ecart_produits"], 0)
+            self.assertEqual(mois["ecart_charges"], 0)
+            self.assertEqual(mois["ecart_resultat"], 0)
+            self.assertTrue(mois["rapproche"])
+
+        url = reverse("reporting:consolidation_mensuelle")
+        params = {"du": debut.isoformat(), "au": fin.isoformat()}
+        page = self.client.get(url, params)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Rapport mensuel de consolidation")
+        self.assertContains(page, "Non affecté")
+        self.assertEqual(self.client.get(url, {**params, "export": "csv"}).status_code, 200)
+
+        excel = self.client.get(url, {**params, "export": "xlsx"})
+        self.assertEqual(excel.status_code, 200)
+        self.assertIn("spreadsheetml", excel["Content-Type"])
+        classeur = load_workbook(BytesIO(excel.content), read_only=True, data_only=True)
+        self.assertEqual(classeur.sheetnames, ["Données", "Critères"])
+        lignes = list(classeur["Données"].iter_rows(values_only=True))
+        self.assertEqual(lignes[0][0], "Type")
+        self.assertEqual(lignes[1][0], "SYNTHÈSE")
+        self.assertIsInstance(lignes[1][3], (int, float))
+        criteres = {ligne[0]: ligne[1] for ligne in classeur["Critères"].iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(criteres["du"], debut.isoformat())
+        self.assertEqual(criteres["au"], fin.isoformat())
+        classeur.close()
+
+        with self.assertRaisesMessage(ValueError, "36 mois"):
+            analyses.consolidation_mensuelle(datetime.date(2020, 1, 1), datetime.date(2023, 1, 31))
+
