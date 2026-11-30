@@ -564,6 +564,7 @@ GESTION_COMMERCIALE = Module(
             SEP(),
             E("etats.stats_collaborateurs", "Statistiques collaborateurs"),
             E("etats.stats_ressources", "Statistiques ressources"),
+            E("etats.ventes_representants", "Ventes par représentant", "commercial:statistique", "ventes_representants", preuve="AJOUT-ERP"),
             E("etats.commissions", "Commissions représentants", "commercial:statistique", "commissions"),
             SEP(),
             E("etats.tableaux_bord", "Tableaux de bord", "reporting:dashboard", icone="bi-speedometer2"),
