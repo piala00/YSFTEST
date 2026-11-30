@@ -113,9 +113,9 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Comparatif multisites | Existe | `reporting:comparaison` sur le plan agences ou villes | oui |
 | Plusieurs mois, N et N-1 | Existe | `reporting:matrice`, `reporting:comparaison` (N-1) | oui |
 | Trésorerie projetée | Existe | `comptabilite:tresorerie_projetee` : trésorerie réelle de départ, factures à échéance, prévisions uniques ou mensuelles, budget validé en option | oui |
-| Écart scénario / réel | Absent | pas de scénario enregistré | — |
+| Écart scénario / réel | Existe | `analytique:budget_comparaison` : budgets du même exercice/axe, réel GL validé, résultats mensuels et cumuls progressifs | — |
 | Simulation par mois et cumulée | Existe | commande `simulation --nombre-mois N` (BILAN-SIMULATION.md, tableau mois par mois) ; tous les états sur le dossier de simulation | oui |
-| Hypothèses et sensibilités | Absent | — | — |
+| Hypothèses et sensibilités | Existe | `analytique:budget_comparaison` : variations temporaires produits/charges de −100 % à +100 %, sans persistance ni écriture | — |
 | Anomalies et exceptions | Partiel | contrôles de la simulation, contrôle des liaisons, non-affecté | — |
 | Couverture analytique par plan | Existe | `analytique:plan` | oui |
 | Rapport mensuel de consolidation | Partiel | consolidation comptable au siège par les échanges ; pas d'édition mensuelle dédiée | — |
@@ -128,8 +128,8 @@ voyages, contrats, et les plans de sections créés par l'utilisateur.
 | Analytique | 16 | 14 | 2 | 0 | 0 |
 | Commerce | 10 | 8 | 1 | 1 | 0 |
 | Transport | 17 | 16 | 1 | 0 | 0 |
-| Direction et scénarios | 11 | 6 | 3 | 2 | 0 |
-| **Total** | **73** | **59** | **9** | **3** | **2** |
+| Direction et scénarios | 11 | 8 | 3 | 0 | 0 |
+| **Total** | **73** | **61** | **9** | **1** | **2** |
 
 Ces totaux portent sur les lignes de ce document. Les deux balances âgées et les deux échéanciers du catalogue sont regroupés en une ligne chacun.
 
@@ -139,9 +139,9 @@ Ces totaux portent sur les lignes de ce document. Les deux balances âgées et l
 3. Vendeur sur les documents de vente, avec un état des ventes par commercial.
 4. Canal de vente (guichet, Mobile Money, en ligne) comme plan analytique.
 5. Liste unique des contrôles de clôture et des anomalies.
-6. Export Excel (.xlsx).
+6. Extension des exports Excel (.xlsx) aux autres états — partiellement couverte (axes/éléments analytiques et comparaison des scénarios).
 
-À ce jour, les exports sont CSV et l'impression, PDF par le navigateur.
+À ce jour, les exports CSV sont largement disponibles ; les exports XLSX existent sur certains états analytiques et la comparaison des scénarios ; l'impression PDF reste disponible via le navigateur. La couverture XLSX des autres états reste à étendre.
 
 ## 7. Statistiques disponibles
 
@@ -178,3 +178,12 @@ Pages contrôlées dans un navigateur sur la simulation :
 - comptes d'exploitation des véhicules, rentabilité, comparaisons du transport.
 
 Chaque page affiche son graphique, sans erreur.
+
+
+## Mise à jour vérifiée — 30/11/2026 — Comparaison de scénarios et export Excel
+
+La comparaison multi-budgets précédemment absente est maintenant disponible dans `analytique:budget_comparaison` : budgets du même exercice et du même axe, valeurs mensuelles, cumuls progressifs, réel issu des écritures générales validées et sensibilités temporaires des produits/charges. Les simulations ne créent aucune écriture.
+
+L'export CSV comporte une ligne mensuelle et une ligne de cumul par mois. L'export Excel (.xlsx) de cette comparaison utilise des cellules numériques, un filtre automatique et un en-tête figé. Les autres états ne sont pas réputés couverts par XLSX du seul fait de cette évolution.
+
+Le test `BudgetReelTests.test_ecran_comparaison_et_export_csv` est étendu pour vérifier le contenu du classeur, le nom de feuille, les cumuls numériques, le filtre et l'en-tête figé. La validation CI du commit contenant cette mise à jour reste à obtenir.
