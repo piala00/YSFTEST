@@ -294,7 +294,8 @@ class MenusDuTransportTests(TestCase):
         self.assertIn("structure.plan_transport.agences", analytique)
         self.assertIn("analytique.vehicules", analytique)
         for code in ("transport.tableau_de_bord", "transport.recettes.billetterie", "transport.recettes.colis",
-                     "transport.rentabilite.vehicules", "transport.flotte.consommation", "transport.proprietaires.liste"):
+                     "transport.exploitation.chauffeurs", "transport.rentabilite.vehicules",
+                     "transport.flotte.consommation", "transport.proprietaires.liste"):
             self.assertIn(code, reporting)
         for code in ("synthese.rapport_commercial", "ventes.analyses", "tiers.balance_agee_clients"):
             self.assertNotIn(code, reporting)
@@ -302,6 +303,7 @@ class MenusDuTransportTests(TestCase):
         self.assertContains(self.client.get(reverse("reporting:dashboard") + "?seul=1"), "Tableau de bord du transport")
         catalogue = self.client.get(reverse("reporting:catalogue") + "?seul=1")
         self.assertContains(catalogue, "Billetterie par point de vente")
+        self.assertContains(catalogue, "Retards et activité des chauffeurs")
         self.assertNotContains(catalogue, "Rapport commercial journalier")
 
     def test_toutes_les_commandes_du_transport(self):
@@ -347,6 +349,55 @@ class MenusDuTransportTests(TestCase):
         self.assertEqual(self.client.get(reverse("reporting:transport_colis_non_livres") + "?seuil=7").status_code, 200)
         self.assertEqual(self.client.get(reverse("reporting:transport_colis_non_livres") + "?export=csv").status_code, 200)
 
+    def test_retards_chauffeurs(self):
+        import datetime
+        from decimal import Decimal
+
+        from django.utils import timezone
+
+        from apps.transport import reporting as tr
+        from apps.transport.models import Chauffeur, Depart, Ligne
+
+        jour = datetime.date(2026, 11, 29)
+        ligne = Ligne.objects.order_by("pk").first()
+        chauffeur = Chauffeur.objects.create(nom="Chauffeur retard test")
+
+        def instant(heure, minute):
+            valeur = datetime.datetime.combine(jour, datetime.time(heure, minute))
+            return timezone.make_aware(valeur, timezone.get_current_timezone())
+
+        Depart.objects.create(ligne=ligne, date=jour, heure=datetime.time(8, 0), chauffeur=chauffeur,
+                              statut=Depart.PARTI, parti_le=instant(8, 12))
+        Depart.objects.create(ligne=ligne, date=jour, heure=datetime.time(9, 0), chauffeur=chauffeur,
+                              statut=Depart.PARTI, parti_le=instant(8, 55))
+        Depart.objects.create(ligne=ligne, date=jour, heure=datetime.time(10, 0), chauffeur=chauffeur,
+                              statut=Depart.PROGRAMME)
+        Depart.objects.create(ligne=ligne, date=jour, heure=datetime.time(11, 0), chauffeur=chauffeur,
+                              statut=Depart.ANNULE)
+
+        r = tr.retards_chauffeurs(jour, jour)
+        resume = next(g for g in r["chauffeurs"] if g["chauffeur_id"] == chauffeur.pk)
+        self.assertEqual(resume["departs"], 4)
+        self.assertEqual(resume["realises"], 2)
+        self.assertEqual(resume["retards"], 1)
+        self.assertEqual(resume["avances"], 1)
+        self.assertEqual(resume["non_partis"], 1)
+        self.assertEqual(resume["annules"], 1)
+        self.assertEqual(resume["retard_moyen_min"], Decimal("12.00"))
+        self.assertEqual(r["total"]["retards"], 1)
+        self.assertEqual(next(l for l in r["lignes"] if l["heure_prevue"].hour == 8)["ecart_min"], Decimal("12.00"))
+
+        url = reverse("reporting:transport_retards_chauffeurs")
+        params = {"du": jour.isoformat(), "au": jour.isoformat()}
+        page = self.client.get(url, params)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Chauffeur retard test")
+        self.assertContains(page, "En retard")
+        self.assertEqual(self.client.get(url, {**params, "export": "csv"}).status_code, 200)
+        xlsx = self.client.get(url, {**params, "export": "xlsx"})
+        self.assertEqual(xlsx.status_code, 200)
+        self.assertIn("spreadsheetml", xlsx["Content-Type"])
+
     def test_etats_du_transport_coherents(self):
         import datetime
 
@@ -367,6 +418,7 @@ class MenusDuTransportTests(TestCase):
         attendu = sum((f["montant"] for f in pa.faits(debut, fin) if f["produit"] and f["compte"] in comptes), 0)
         recette = next(i["valeur"] for i in tdb["indicateurs"] if i["cle"] == "colis_recette")
         self.assertEqual(recette, attendu)
-        for url in ("reporting:transport_billetterie", "reporting:transport_colis", "reporting:transport_tableau_de_bord"):
+        for url in ("reporting:transport_billetterie", "reporting:transport_colis",
+                    "reporting:transport_retards_chauffeurs", "reporting:transport_tableau_de_bord"):
             self.assertEqual(self.client.get(reverse(url) + "?seul=1&export=csv" if url != "reporting:transport_tableau_de_bord"
                                              else reverse(url) + "?seul=1").status_code, 200)
