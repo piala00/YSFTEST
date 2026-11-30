@@ -18,7 +18,7 @@ POSITIONS = [
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("garage", "0001_initial"),
+        ("garage", "0011_plus_value_reinvestissement"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
