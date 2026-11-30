@@ -467,6 +467,76 @@ class CommissionsRepresentantsTests(BaseCommerciale):
         self.assertEqual(bob["ca_ht_net"], Decimal("1000"))
         self.assertEqual(etat["totaux"]["ca_ht_net"], Decimal("2000"))
 
+    def test_export_xlsx_ventes_representants_conserve_valeurs_et_filtres(self):
+        from io import BytesIO
+
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from openpyxl import load_workbook
+
+        aujourd_hui = timezone.localdate()
+        debut = aujourd_hui.replace(month=1, day=1)
+        fin = aujourd_hui.replace(month=12, day=31)
+        facture_alice = self.document(
+            Document.FACTURE, self.client_, quantite=2, prix=1000,
+            representant="ALICE", date=aujourd_hui,
+        ).valider()
+        self.document(
+            Document.FACTURE, self.client_, quantite=1, prix=1000,
+            representant="BOB", date=aujourd_hui,
+        ).valider()
+        avoir = facture_alice.transformer(Document.AVOIR)
+        ligne_avoir = avoir.lignes.get()
+        ligne_avoir.quantite = Decimal("1")
+        ligne_avoir.save()
+        avoir.recalculer()
+        avoir.valider()
+
+        self.client.force_login(get_user_model().objects.create_superuser("export-representants", "", "pwd"))
+        url = reverse("commercial:statistique", args=["ventes_representants"])
+        filtres = {
+            "date_debut": debut.isoformat(),
+            "date_fin": fin.isoformat(),
+            "tiers": str(self.client_.pk),
+        }
+        page = self.client.get(url, filtres)
+        self.assertContains(page, "Exporter Excel")
+        self.assertIn(f"tiers={self.client_.pk}", page.context["export_xlsx_url"])
+
+        reponse = self.client.get(url, {**filtres, "export": "xlsx"})
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(
+            reponse["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertIn(".xlsx", reponse["Content-Disposition"])
+
+        classeur = load_workbook(BytesIO(reponse.content), data_only=True)
+        feuille = classeur.active
+        self.assertEqual(feuille.title, "Ventes par représentant")
+        self.assertEqual(feuille.freeze_panes, "A2")
+        self.assertEqual(feuille.auto_filter.ref, "A1:G4")
+        self.assertEqual(
+            [feuille.cell(row=1, column=colonne).value for colonne in range(1, 8)],
+            ["Représentant", "Factures", "Avoirs / retours", "Pièces",
+             "CA facturé HT", "Avoirs / retours HT", "CA net HT"],
+        )
+        self.assertEqual(
+            [feuille.cell(row=2, column=colonne).value for colonne in range(1, 8)],
+            ["ALICE", 1, 1, 2, 2000, 1000, 1000],
+        )
+        self.assertEqual(
+            [feuille.cell(row=3, column=colonne).value for colonne in range(1, 8)],
+            ["BOB", 1, 0, 1, 1000, 0, 1000],
+        )
+        self.assertEqual(
+            [feuille.cell(row=4, column=colonne).value for colonne in range(1, 8)],
+            ["Total", None, None, None, 3000, 1000, 2000],
+        )
+        self.assertIsInstance(feuille["E2"].value, (int, float))
+        self.assertIsInstance(feuille["G4"].value, (int, float))
+        classeur.close()
+
     def test_representant_manuel_transmis_aux_documents_transformes(self):
         self.client_.representant = "DUPONT"
         self.client_.save()
