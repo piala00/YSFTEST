@@ -412,6 +412,50 @@ def commissions(debut, fin, **_):
     return colonnes, lignes
 
 
+
+def ventes_representants(debut, fin, **_):
+    """CA net et nombre de pièces par représentant, après déduction des avoirs et retours validés."""
+    par_rep = {}
+    for ligne, signe in _lignes(debut, fin, VENTES_PLUS, VENTES_MOINS):
+        document = ligne.document
+        representant = document.representant or "— sans représentant —"
+        row = par_rep.setdefault(representant, {
+            "representant": representant,
+            "factures_ids": set(),
+            "avoirs_retours_ids": set(),
+            "ca_facture_ht": ZERO,
+            "avoirs_retours_ht": ZERO,
+            "ca_ht_net": ZERO,
+        })
+        if signe > 0:
+            row["factures_ids"].add(document.pk)
+            row["ca_facture_ht"] += ligne.montant_ht
+        else:
+            row["avoirs_retours_ids"].add(document.pk)
+            row["avoirs_retours_ht"] += ligne.montant_ht
+        row["ca_ht_net"] += signe * ligne.montant_ht
+
+    lignes = []
+    for row in par_rep.values():
+        factures = row.pop("factures_ids")
+        avoirs_retours = row.pop("avoirs_retours_ids")
+        row["nb_factures"] = len(factures)
+        row["nb_avoirs_retours"] = len(avoirs_retours)
+        row["nb_pieces"] = len(factures) + len(avoirs_retours)
+        lignes.append(row)
+
+    colonnes = [
+        ("representant", "Représentant", "texte"),
+        ("nb_factures", "Factures", "entier"),
+        ("nb_avoirs_retours", "Avoirs / retours", "entier"),
+        ("nb_pieces", "Pièces", "entier"),
+        ("ca_facture_ht", "CA facturé HT", "montant"),
+        ("avoirs_retours_ht", "Avoirs / retours HT", "montant"),
+        ("ca_ht_net", "CA net HT", "montant"),
+    ]
+    return colonnes, sorted(lignes, key=lambda row: (-row["ca_ht_net"], row["representant"]))
+
+
 def remises_accordees(debut, fin, **_):
     """Remises et promotions accordées sur les factures de vente de la période (ligne par ligne), avec le barème."""
     lignes = []
@@ -527,6 +571,7 @@ ETATS = {
     "reglements_modes": ("Règlements par mode de paiement", True, reglements_modes),
     "remises_accordees": ("Remises et promotions accordées", True, remises_accordees),
     "commissions": ("Commissions des représentants", True, commissions),
+    "ventes_representants": ("Ventes par représentant", True, ventes_representants),
     "cadencier_clients": ("Cadencier clients (quantités vendues par mois)", True, cadencier_clients),
     "cadencier_fournisseurs": ("Cadencier fournisseurs (quantités achetées par mois)", True, cadencier_fournisseurs),
     "cadencier_livraison": ("Cadencier de livraison (quantités livrées par mois)", True, cadencier_livraison),
