@@ -135,6 +135,10 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             "controle_source_ok": True,
             "comptes_sources": ["2450000", "2999999"],
             "sections_analytiques_sources": ["VEHICULE", "INCONNUE"],
+            "sections_analytiques_par_plan": [
+                {"N_Analytique": "1", "CA_Num": "VEHICULE"},
+                {"N_Analytique": "3", "CA_Num": "INCONNUE"},
+            ],
             "valeur_origine_par_compte_immo": {
                 "2450000": {"immobilisations": 1, "valeur_origine_fcfa": "12500000"},
             },
@@ -145,11 +149,32 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertFalse(rapport["controle_source_ok"])
         rapprochement = rapport["rapprochement_immobilisations"]
         self.assertEqual(rapprochement["comptes_absents_mae"], ["2999999"])
-        self.assertEqual(rapprochement["sections_absentes_mae"], ["INCONNUE"])
-        self.assertEqual(rapprochement["sections_ambigues"][0]["plans"], [1, 2])
+        self.assertEqual(rapprochement["sections_absentes_mae"], ["3/INCONNUE"])
+        self.assertEqual(rapprochement["sections_ambigues"], [])
         self.assertEqual(
             rapprochement["valeurs_brutes_vs_soldes_nets"][0]["ecart_indicatif_non_conclusif"],
             "12500000",
+        )
+
+    def test_ancien_rapport_imo_signale_une_section_ambigue_entre_plans(self):
+        self.tables["04_sections_analytiques.csv"].append({
+            "N_Analytique": "2", "CA_Num": "VEHICULE",
+            "CA_Intitule": "Matériel roulant bis", "CA_Type": "0",
+        })
+        self._ecrire_tous()
+        rapport_imo = {
+            "controle_source_ok": True,
+            "comptes_sources": [],
+            "sections_analytiques_sources": ["VEHICULE"],
+            "valeur_origine_par_compte_immo": {},
+        }
+
+        rapport = auditer_dossier_mae(self.dossier, rapport_immobilisations=rapport_imo)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual(
+            rapport["rapprochement_immobilisations"]["sections_ambigues"],
+            [{"code": "VEHICULE", "plans": [1, 2]}],
         )
 
     def test_mapping_ne_devine_jamais_le_compte_erp_cible(self):
