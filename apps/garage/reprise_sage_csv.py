@@ -359,7 +359,10 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
             if valeur:
                 comptes.add(valeur)
     rapport["comptes_sources"] = sorted(comptes)
-    ventilations_analytiques = tables.get("23_ventilations_analytiques.csv", [])
+    ventilations_analytiques = (
+        tables.get("15_familles_analytique.csv", [])
+        + tables.get("23_ventilations_analytiques.csv", [])
+    )
     rapport["sections_analytiques_sources"] = sorted(
         _valeurs(ventilations_analytiques, "CA_Num")
     )
