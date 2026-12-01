@@ -12,7 +12,7 @@
     <label class="form-label">Intitulé de la campagne</label>
     <input class="form-control" name="intitule" maxlength="120" required placeholder="Ex. Inventaire annuel du parc Transport">
   </div>
-  <p class="form-text">L'ouverture crée un instantané des immobilisations acquises à cette date et non encore sorties du patrimoine. Les montants sont conservés à titre de rapprochement ; aucun mouvement comptable n'est généré.</p>
+  <p class="form-text">L'ouverture crée un instantané des immobilisations acquises à cette date et non encore sorties du patrimoine. Vous pourrez également saisir les biens découverts sur le terrain mais absents du registre. Les constats restent extra-comptables : aucun actif ni mouvement comptable n'est créé automatiquement.</p>
   <div class="d-flex gap-2"><button class="btn btn-sm btn-primary">Ouvrir l'inventaire</button><a class="btn btn-sm btn-light" href="{% url 'garage:inventaires_physiques' %}">Annuler</a></div>
 </form>
 {% endblock %}
