@@ -2091,7 +2091,6 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 302)
 
 
-class InventairePhysiqueLectureSeuleTests(TestCase):
     """Les campagnes et observations ne peuvent jamais être écrites dans une copie."""
 
     def test_observation_refuse_copie_miroir(self):
