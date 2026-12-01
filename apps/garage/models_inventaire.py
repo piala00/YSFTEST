@@ -5,6 +5,7 @@ la fiche d'immobilisation et ne génèrent aucune écriture automatique.
 """
 import uuid
 from decimal import Decimal
+from functools import wraps
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -164,6 +165,21 @@ class LigneInventairePhysiqueImmobilisation(models.Model):
             raise ValidationError(erreurs)
 
 
+def _atomic_sur_base_argument(fonction):
+    """Exécute une opération dans la transaction de la base de l'objet reçu.
+
+    Les copies miroir et bases d'exercice sont des alias Django distincts.
+    Verrouiller leurs lignes dans une transaction ouverte sur la base par
+    défaut ne protège pas les écritures de l'alias concerné.
+    """
+    @wraps(fonction)
+    def enveloppe(objet, *args, **kwargs):
+        alias = getattr(getattr(objet, "_state", None), "db", None) or "default"
+        with transaction.atomic(using=alias):
+            return fonction(objet, *args, **kwargs)
+    return enveloppe
+
+
 @transaction.atomic
 def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
     """Fige le registre des biens existant à la date choisie, sans écriture comptable."""
@@ -235,7 +251,7 @@ def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
     return inventaire
 
 
-@transaction.atomic
+@_atomic_sur_base_argument
 def enregistrer_observation_inventaire(
     ligne, present, etat="", reference_serie_constatee="", emplacement_constate="",
     vehicule_immatriculation_constatee="", commentaire="", utilisateur=None,
@@ -280,7 +296,7 @@ def enregistrer_observation_inventaire(
     return courante
 
 
-@transaction.atomic
+@_atomic_sur_base_argument
 def cloturer_inventaire_physique(inventaire, utilisateur=None):
     """Clôture l'inventaire après observation de chaque bien ; aucun ajustement automatique."""
     pk = getattr(inventaire, "pk", inventaire)
