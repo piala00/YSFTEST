@@ -235,6 +235,9 @@ def auditer_dossier_mae(
             erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : compte inconnu {compte!r}.")
         if (plan, section) not in sections_par_cle:
             erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : section inconnue {plan}/{section}.")
+        compte_info = comptes_par_code.get(compte)
+        if compte_info is not None and _entier(compte_info.get("CG_Type", ""), "CG_Type", [], index) != 0:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : le compte {compte} est de type Total, non imputable.")
         type_repartition = _entier(ligne.get("CG_ATRepart", ""), "CG_ATRepart", erreurs, index)
         try:
             valeur = _decimaliser(ligne.get("CG_AVRepart", ""))
@@ -333,6 +336,8 @@ def auditer_dossier_mae(
         compte = _cle(ligne.get("CG_Num", ""))
         ctype = _entier(ligne.get("EC_CType", ""), "EC_CType", erreurs, index)
         cle = (compte, ctype)
+        if ctype not in (0, 1):
+            erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : EC_CType doit valoir 0 ou 1.")
         if cle in soldes_fournis:
             erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : solde dupliqué {compte}/{ctype}.")
             continue
@@ -344,7 +349,12 @@ def auditer_dossier_mae(
         except ValueError as exc:
             erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : {exc}.")
             continue
-        date_arret = _date(ligne.get("date_arret", ""))
+        date_arret_texte = (ligne.get("date_arret", "") or "").strip()
+        date_arret = _date(date_arret_texte)
+        if date_arret_texte and date_arret is None:
+            erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : date_arret invalide.")
+        if nombre is None or nombre < 0:
+            erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : nombre_lignes doit être positif ou nul.")
         dates_arret.add(date_arret.isoformat() if date_arret else "")
         soldes_fournis[cle] = {
             "nombre_lignes": nombre,
