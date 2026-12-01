@@ -50,8 +50,8 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertEqual(rapport["statut"], "SOURCE_CONTROLEE_RECONCILIATION_REQUISE")
         self.assertEqual(rapport["immobilisations"], 1)
         self.assertEqual(rapport["plans"]["types_distincts"], ["ECONOMIQUE", "FISCAL", "IFRS"])
-        self.assertEqual(rapport["totaux_source_fcfa"]["valeur_origine"], "12500000")
-        self.assertEqual(rapport["totaux_source_fcfa"]["dotations"], "2500000")
+        self.assertEqual(rapport["totaux_source_fcfa"]["valeur_origine_brute"], "12500000")
+        self.assertEqual(rapport["totaux_source_fcfa"]["dotations_tous_plans_brutes_non_comparables"], "2500000")
         self.assertIn("244", rapport["comptes_sources"])
         self.assertIn("2845", rapport["comptes_sources"])
 
@@ -148,4 +148,4 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         rapport = auditer_dossier(self.dossier)
 
         self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
-        self.assertEqual(rapport["totaux_source_fcfa"]["valeur_origine"], "1252500.75")
+        self.assertEqual(rapport["totaux_source_fcfa"]["valeur_origine_brute"], "1252500.75")
