@@ -425,6 +425,16 @@ def auditer_dossier_mae(
             absents = [code for code in comptes_sources if code not in comptes_par_code]
             if absents:
                 erreurs.append("Comptes .IMO absents du plan .MAE : " + ", ".join(absents[:20]) + ".")
+            comptes_non_imputables = [
+                code for code in comptes_sources
+                if code in comptes_par_code
+                and _entier(comptes_par_code[code].get("CG_Type", ""), "CG_Type", [], 0) != 0
+            ]
+            if comptes_non_imputables:
+                erreurs.append(
+                    "Comptes .IMO de type Total, non imputables : "
+                    + ", ".join(comptes_non_imputables[:20]) + "."
+                )
             sections_sources = sorted({_cle(code) for code in rapport_immobilisations.get("sections_analytiques_sources", []) if _cle(code)})
             sections_par_plan_sources = rapport_immobilisations.get("sections_analytiques_par_plan") or []
             sections_absentes = []
@@ -469,6 +479,7 @@ def auditer_dossier_mae(
                 "effectue": True,
                 "comptes_sources": comptes_sources,
                 "comptes_absents_mae": absents,
+                "comptes_non_imputables": comptes_non_imputables,
                 "sections_sources": sections_sources,
                 "sections_absentes_mae": sections_absentes,
                 "sections_ambigues": sections_ambigues,
