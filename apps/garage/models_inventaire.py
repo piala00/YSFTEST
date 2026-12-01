@@ -248,6 +248,8 @@ def enregistrer_observation_inventaire(
     """Enregistre le constat physique en conservant le snapshot comptable initial."""
     pk = getattr(ligne, "pk", ligne)
     ligne_modele = LigneInventairePhysiqueImmobilisation
+    if getattr(getattr(ligne, "_state", None), "db", None) not in (None, "default"):
+        relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
     if not isinstance(ligne, ligne_modele):
         ligne = ligne_modele.objects.get(pk=pk)
     relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
@@ -290,6 +292,8 @@ def enregistrer_observation_inventaire(
 def cloturer_inventaire_physique(inventaire, utilisateur=None):
     """Clôture l'inventaire après observation de chaque bien ; aucun ajustement automatique."""
     pk = getattr(inventaire, "pk", inventaire)
+    if getattr(getattr(inventaire, "_state", None), "db", None) not in (None, "default"):
+        relire_piece(inventaire, "Cet inventaire", requis=True)
     if not isinstance(inventaire, InventairePhysiqueImmobilisation):
         inventaire = InventairePhysiqueImmobilisation.objects.get(pk=pk)
     relire_piece(inventaire, "Cet inventaire", requis=True)
