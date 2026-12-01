@@ -248,6 +248,35 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in mapping))
         self.assertIn("Import ERP toujours interdit", sortie.getvalue())
 
+    def test_compte_de_type_total_ne_peut_pas_recevoir_de_mouvement_ni_repartition(self):
+        self.tables["02_comptes_generaux.csv"][0]["CG_Type"] = "1"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        texte = "\n".join(rapport["erreurs"])
+        self.assertIn("type Total, non imputable", texte)
+
+    def test_sens_debit_credit_hors_domaine_est_refuse(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_Sens"] = "2"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("EC_Sens doit valoir 0" in erreur for erreur in rapport["erreurs"]))
+
+    def test_date_arret_au_format_francais_est_lue(self):
+        for ligne in self.tables["07_soldes_comptes_2_28.csv"]:
+            ligne["date_arret"] = "31/12/2025"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual(rapport["soldes"]["date_arret"], "2025-12-31")
+
     def test_script_sql_mae_est_strictement_en_lecture_seule(self):
         script = Path(__file__).with_name("export_sage100_comptabilite_lecture_seule.sql").read_text(encoding="utf-8")
         sans_commentaires = re.sub(r"/\*.*?\*/|--.*?$", "", script, flags=re.S | re.M)
