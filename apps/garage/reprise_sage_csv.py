@@ -151,6 +151,7 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "Les plans Sage restent distincts ; aucun plan économique, fiscal, natif ou IFRS n'est fusionné.",
         "La correspondance des comptes et journaux doit être validée avec la base comptable .MAE.",
         "Le rapprochement des soldes des comptes 2/28 est obligatoire avant toute reprise comptable.",
+        "Le cumul DO_Dotation additionne plusieurs plans ; il ne constitue pas un total comptable comparable au grand livre.",
     ]
     rapport = {
         "source": "Sage 100 Immobilisations (.IMO)",
@@ -164,7 +165,7 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "relations_orphelines": {},
         "comptes_sources": [],
         "sections_analytiques_sources": [],
-        "totaux_source_fcfa": {"valeur_origine": "0", "dotations": "0"},
+        "totaux_source_fcfa": {"valeur_origine_brute": "0", "dotations_tous_plans_brutes_non_comparables": "0"},
         "erreurs": erreurs,
         "avertissements": avertissements,
         "controle_source_ok": False,
@@ -223,7 +224,7 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         erreurs.append(f"Immobilisations : familles inconnues ({len(familles_inconnues)}) : "
                        + ", ".join(familles_inconnues[:10]) + ".")
     if lieux_inconnus:
-        erreurs.append(f"Immobilisations : lieux inconnus ({len(lieux_inconnus)}) : "
+        erreurs.append(f"Immobilisations : lieux inconnus ({len(lieux_inconnues)}) : "
                        + ", ".join(lieux_inconnus[:10]) + ".")
     rapport["relations_orphelines"]["familles"] = {"nombre": len(familles_inconnues), "exemples": familles_inconnues[:10]}
     rapport["relations_orphelines"]["lieux"] = {"nombre": len(lieux_inconnus), "exemples": lieux_inconnus[:10]}
@@ -309,8 +310,8 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         except ValueError as exc:
             erreurs.append(f"26_dotations.csv ligne {index} : {exc}.")
     rapport["totaux_source_fcfa"] = {
-        "valeur_origine": str(total_origine),
-        "dotations": str(total_dotations),
+        "valeur_origine_brute": str(total_origine),
+        "dotations_tous_plans_brutes_non_comparables": str(total_dotations),
     }
 
     rapport["controle_source_ok"] = not erreurs
