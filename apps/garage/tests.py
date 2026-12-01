@@ -1941,10 +1941,12 @@ class ImmobilisationsTests(TestCase):
         from apps.garage.models_inventaire import InventairePhysiqueImmobilisation
 
         jour = timezone.localdate()
+        vehicule = Vehicule.objects.create(immatriculation="INV-PHYS-01", nombre_places=30)
         fiche = self.fiche(
             designation="Véhicule de service fictif",
             date_acquisition=jour - datetime.timedelta(days=200),
             date_mise_en_service=jour - datetime.timedelta(days=200),
+            vehicule=vehicule,
         )
         utilisateur = get_user_model().objects.create_superuser(
             "inventaire-physique", "inventaire-physique@example.com", "x",
@@ -1963,10 +1965,13 @@ class ImmobilisationsTests(TestCase):
         reponse = self.client.post(url, {
             "action": "observer", "ligne": ligne.pk, "present": "oui",
             "etat": "CONFORME", "reference_serie_constatee": "",
-            "emplacement_constate": "", "vehicule_immatriculation_constate": "",
+            "emplacement_constate": "", "vehicule_immatriculation_constatee": "INV-PHYS-01",
             "commentaire": "",
         })
         self.assertEqual(reponse.status_code, 302)
+        ligne.refresh_from_db()
+        self.assertEqual(ligne.vehicule_immatriculation_constatee, "INV-PHYS-01")
+        self.assertEqual(ligne.ecarts, [])
         reponse = self.client.post(url, {"action": "cloturer"})
         self.assertEqual(reponse.status_code, 302)
         inventaire.refresh_from_db()
@@ -2002,3 +2007,83 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(ligne.amortissements_cumules, Decimal("0"))
         self.assertEqual(ligne.depreciations_cumulees, Decimal("0"))
         self.assertEqual(ligne.valeur_nette_comptable, Decimal("120000"))
+
+
+    def test_export_excel_inventaire_restitue_snapshot_et_constats_sans_formule(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_observation_inventaire,
+            cloturer_inventaire_physique, LigneInventairePhysiqueImmobilisation,
+        )
+        from apps.reporting.exports import TYPE_XLSX
+
+        jour = timezone.localdate()
+        vehicule = Vehicule.objects.create(immatriculation="INV-XLSX-01", nombre_places=30)
+        designation = '=HYPERLINK("https://example.invalid")'
+        fiche = self.fiche(
+            designation=designation,
+            reference_serie="SER-001",
+            emplacement="Dépôt Bertoua",
+            vehicule=vehicule,
+            date_acquisition=jour - datetime.timedelta(days=30),
+            date_mise_en_service=jour - datetime.timedelta(days=30),
+        )
+        inventaire = ouvrir_inventaire_physique(jour, "Export Excel fictif")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+        enregistrer_observation_inventaire(
+            ligne, present=True,
+            etat=LigneInventairePhysiqueImmobilisation.CONFORME,
+            reference_serie_constatee="SER-001",
+            emplacement_constate="Dépôt Bertoua",
+            vehicule_immatriculation_constatee="INV-XLSX-01",
+        )
+        cloturer_inventaire_physique(inventaire)
+        nombre_ecritures = Ecriture.objects.count()
+
+        utilisateur = get_user_model().objects.create_superuser(
+            "export-inventaire", "export-inventaire@example.com", "x",
+        )
+        self.client.force_login(utilisateur)
+        url = reverse("garage:inventaire_physique_export", args=[inventaire.pk])
+        reponse = self.client.get(url)
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse["Content-Type"], TYPE_XLSX)
+        self.assertIn(".xlsx", reponse["Content-Disposition"])
+
+        classeur = load_workbook(BytesIO(reponse.content), data_only=False)
+        self.addCleanup(classeur.close)
+        self.assertEqual(classeur.sheetnames, ["Données", "Critères"])
+        page = classeur["Données"]
+        entetes = [cell.value for cell in page[1]]
+        ligne_excel = [cell.value for cell in page[2]]
+        colonnes = {nom: index for index, nom in enumerate(entetes)}
+        self.assertEqual(ligne_excel[colonnes["UID immobilisation"]], str(fiche.uid))
+        self.assertEqual(ligne_excel[colonnes["Désignation"]], designation)
+        self.assertEqual(page.cell(2, colonnes["Désignation"] + 1).data_type, "s")
+        self.assertEqual(ligne_excel[colonnes["Présence"]], "Présent")
+        self.assertEqual(ligne_excel[colonnes["Véhicule attendu"]], "INV-XLSX-01")
+        self.assertEqual(ligne_excel[colonnes["Véhicule constaté"]], "INV-XLSX-01")
+        self.assertEqual(ligne_excel[colonnes["Écarts"]], "")
+        self.assertEqual(
+            Decimal(str(ligne_excel[colonnes["Valeur brute (FCFA)"]])),
+            Decimal("120000"),
+        )
+        self.assertEqual(page.freeze_panes, "A2")
+        self.assertTrue(page.auto_filter.ref)
+        self.assertFalse(any(
+            cellule.data_type == "f"
+            for feuille in classeur for rang in feuille.iter_rows()
+            for cellule in rang
+        ))
+        criteres = dict(list(classeur["Critères"].values)[1:])
+        self.assertEqual(criteres["Référence"], inventaire.reference)
+        self.assertEqual(criteres["Statut"], "Clôturé")
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 302)
