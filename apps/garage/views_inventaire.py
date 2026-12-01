@@ -1,0 +1,172 @@
+"""Écrans de recensement physique des immobilisations."""
+import datetime
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.utils.text import slugify
+
+from apps.reporting.exports import exporter_excel
+
+from .models_inventaire import (
+    InventairePhysiqueImmobilisation,
+    cloturer_inventaire_physique,
+    enregistrer_observation_inventaire,
+    ouvrir_inventaire_physique,
+)
+
+
+def _erreur(request, exc):
+    messages.error(request, " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc))
+
+
+@login_required
+def inventaires_physiques(request):
+    inventaires = InventairePhysiqueImmobilisation.objects.prefetch_related("lignes")[:100]
+    return render(request, "garage/inventaires_physiques.html", {
+        "inventaires": inventaires,
+        "aujourdhui": timezone.localdate(),
+    })
+
+
+@login_required
+def inventaire_physique_creer(request):
+    if request.method == "POST":
+        try:
+            date_inventaire = datetime.date.fromisoformat(request.POST.get("date_inventaire", ""))
+            inventaire = ouvrir_inventaire_physique(
+                date_inventaire, request.POST.get("intitule", ""), utilisateur=request.user,
+            )
+            messages.success(
+                request,
+                f"Inventaire {inventaire.reference} ouvert : {inventaire.nombre_lignes} bien(s) à compter.",
+            )
+            return redirect("garage:inventaire_physique_detail", pk=inventaire.pk)
+        except (ValidationError, ValueError) as exc:
+            _erreur(request, exc)
+    return render(request, "garage/inventaire_physique_form.html", {
+        "aujourdhui": timezone.localdate(),
+    })
+
+
+@login_required
+def inventaire_physique_detail(request, pk):
+    inventaire = get_object_or_404(
+        InventairePhysiqueImmobilisation.objects.prefetch_related("lignes__immobilisation"),
+        pk=pk,
+    )
+    if request.method == "POST":
+        try:
+            action = request.POST.get("action", "")
+            if action == "observer":
+                valeur_presence = request.POST.get("present", "")
+                if valeur_presence not in ("oui", "non"):
+                    raise ValidationError("Indiquez si le bien a été retrouvé.")
+                ligne = get_object_or_404(inventaire.lignes.all(), pk=request.POST.get("ligne"))
+                enregistrer_observation_inventaire(
+                    ligne,
+                    present=(valeur_presence == "oui"),
+                    etat=request.POST.get("etat", ""),
+                    reference_serie_constatee=request.POST.get("reference_serie_constatee", ""),
+                    emplacement_constate=request.POST.get("emplacement_constate", ""),
+                    vehicule_immatriculation_constatee=request.POST.get("vehicule_immatriculation_constatee", ""),
+                    commentaire=request.POST.get("commentaire", ""),
+                    utilisateur=request.user,
+                )
+                messages.success(request, f"Observation enregistrée pour {ligne.numero}.")
+            elif action == "cloturer":
+                cloturer_inventaire_physique(inventaire, utilisateur=request.user)
+                messages.success(request, f"Inventaire {inventaire.reference} clôturé.")
+            else:
+                raise ValidationError("Action d'inventaire inconnue.")
+        except (ValidationError, ValueError) as exc:
+            _erreur(request, exc)
+        return redirect("garage:inventaire_physique_detail", pk=pk)
+
+    lignes = list(inventaire.lignes.select_related("immobilisation").order_by("numero", "pk"))
+    return render(request, "garage/inventaire_physique_detail.html", {
+        "inventaire": inventaire,
+        "lignes": lignes,
+        "nombre_comptees": sum(1 for ligne in lignes if ligne.present is not None),
+        "nombre_absentes": sum(1 for ligne in lignes if ligne.present is False),
+        "nombre_anomalies": sum(1 for ligne in lignes if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"]),
+        "aujourdhui": timezone.localdate(),
+    })
+
+
+@login_required
+def inventaire_physique_export(request, pk):
+    """Exporte le snapshot et les constats dans un classeur XLSX en lecture seule."""
+    inventaire = get_object_or_404(InventairePhysiqueImmobilisation, pk=pk)
+    lignes = inventaire.lignes.select_related(
+        "immobilisation", "observe_par",
+    ).order_by("numero", "pk")
+
+    entetes = [
+        "UID immobilisation", "N° immobilisation", "Désignation",
+        "Série attendue", "Emplacement attendu", "Véhicule attendu",
+        "Valeur brute (FCFA)", "Amortissements cumulés (FCFA)",
+        "Dépréciations cumulées (FCFA)", "VNC (FCFA)",
+        "Présence", "État constaté", "Série constatée",
+        "Emplacement constaté", "Véhicule constaté", "Écarts",
+        "Commentaire", "Observé le", "Observé par",
+    ]
+    donnees = []
+    for ligne in lignes:
+        presence = (
+            "Présent" if ligne.present is True
+            else "Absent" if ligne.present is False
+            else "À compter"
+        )
+        observe_le = (
+            timezone.localtime(ligne.observe_le).strftime("%d/%m/%Y %H:%M:%S")
+            if ligne.observe_le and timezone.is_aware(ligne.observe_le)
+            else ligne.observe_le.strftime("%d/%m/%Y %H:%M:%S")
+            if ligne.observe_le else ""
+        )
+        donnees.append([
+            str(ligne.immobilisation.uid),
+            ligne.numero,
+            ligne.designation,
+            ligne.reference_serie,
+            ligne.emplacement,
+            ligne.vehicule_immatriculation,
+            ligne.valeur_origine,
+            ligne.amortissements_cumules,
+            ligne.depreciations_cumulees,
+            ligne.valeur_nette_comptable,
+            presence,
+            ligne.get_etat_display() if ligne.etat else "",
+            ligne.reference_serie_constatee,
+            ligne.emplacement_constate,
+            ligne.vehicule_immatriculation_constatee,
+            ", ".join(ligne.ecarts) if ligne.present is not None else "",
+            ligne.commentaire,
+            observe_le,
+            str(ligne.observe_par) if ligne.observe_par_id else "",
+        ])
+
+    def horodatage(valeur):
+        if not valeur:
+            return ""
+        if timezone.is_aware(valeur):
+            valeur = timezone.localtime(valeur)
+        return valeur.strftime("%d/%m/%Y %H:%M:%S")
+
+    criteres = [
+        ("Référence", inventaire.reference),
+        ("UID inventaire", str(inventaire.uid)),
+        ("Date d'inventaire", inventaire.date_inventaire),
+        ("Intitulé", inventaire.intitule),
+        ("Statut", inventaire.get_statut_display()),
+        ("Créé le", horodatage(inventaire.cree_le)),
+        ("Créé par", str(inventaire.cree_par) if inventaire.cree_par_id else ""),
+        ("Clôturé le", horodatage(inventaire.valide_le)),
+        ("Clôturé par", str(inventaire.valide_par) if inventaire.valide_par_id else ""),
+    ]
+    nom = slugify(inventaire.reference) or f"inventaire-{inventaire.pk}"
+    return exporter_excel(
+        f"inventaire-physique-{nom}", entetes, donnees, criteres,
+    )
