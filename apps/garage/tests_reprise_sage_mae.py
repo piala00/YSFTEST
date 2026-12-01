@@ -282,6 +282,8 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         sans_commentaires = re.sub(r"/\*.*?\*/|--.*?$", "", script, flags=re.S | re.M)
 
         self.assertEqual(len(re.findall(r"\bSELECT\b", sans_commentaires, flags=re.I)), 8)
+        self.assertIn("COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink')", sans_commentaires)
+        self.assertIn("THROW 51000", sans_commentaires)
         self.assertNotRegex(
             sans_commentaires,
             r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\b",
