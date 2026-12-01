@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-title">
   <div><h1>{{ inventaire.reference }} — {{ inventaire.intitule }}</h1><div class="text-muted small">Constat du {{ inventaire.date_inventaire|date:"d/m/Y" }}</div></div>
-  <a class="btn btn-sm btn-light" href="{% url 'garage:inventaires_physiques' %}">Retour aux inventaires</a>
+  <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-success" href="{% url 'garage:inventaire_physique_export' inventaire.pk %}">Exporter Excel</a><a class="btn btn-sm btn-light" href="{% url 'garage:inventaires_physiques' %}">Retour aux inventaires</a></div>
 </div>
 <div class="row g-2 mb-3">
   <div class="col-md-3"><div class="card card-body"><div class="text-muted small">Biens attendus</div><strong>{{ lignes|length }}</strong></div></div>
