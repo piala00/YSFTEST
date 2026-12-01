@@ -29,7 +29,10 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self._ecrire_tous()
 
     def test_source_valide_reste_en_previsualisation_sans_autoriser_import(self):
-        self._ligne("13_familles.csv", FA_CodeFamille="MATERIEL", FA_Compte01="244")
+        self._ligne(
+            "13_familles.csv", FA_CodeFamille="MATERIEL", FA_AEImmo="245",
+            FA_Compte01="2845", FA_Compte02="6811",
+        )
         self._ligne("16_lieux.csv", LI_No="1")
         self._ligne(
             "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar", FA_CodeFamille="MATERIEL",
@@ -60,8 +63,9 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertEqual(rapport["plans"]["types_distincts"], ["ECONOMIQUE", "FISCAL", "IFRS"])
         self.assertEqual(rapport["totaux_source_fcfa"]["valeur_origine_brute"], "12500000")
         self.assertEqual(rapport["totaux_source_fcfa"]["dotations_tous_plans_brutes_non_comparables"], "2500000")
-        self.assertIn("244", rapport["comptes_sources"])
-        self.assertIn("2845", rapport["comptes_sources"])
+        self.assertIn("245", rapport["comptes_sources"])  # FA_AEImmo : valeur d'immobilisation
+        self.assertIn("2845", rapport["comptes_sources"])  # FA_Compte01 : amortissement économique
+        self.assertIn("6811", rapport["comptes_sources"])  # FA_Compte02 : dotation économique
         self.assertEqual(
             rapport["sections_analytiques_par_plan"],
             [
@@ -69,6 +73,18 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
                 {"N_Analytique": "3", "CA_Num": "GARAGE"},
             ],
         )
+
+    def test_fa_aeimmo_est_une_colonne_requise_du_referentiel_familles(self):
+        colonnes = [c for c in FICHIERS_REQUIS["13_familles.csv"] if c != "FA_AEImmo"]
+        with (self.dossier / "13_familles.csv").open("w", encoding="utf-8-sig", newline="") as flux:
+            ecrivain = csv.DictWriter(flux, fieldnames=colonnes, delimiter=";")
+            ecrivain.writeheader()
+            ecrivain.writerow({"FA_CodeFamille": "MATERIEL"})
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("FA_AEImmo" in erreur for erreur in rapport["erreurs"]))
 
     def test_famille_lieu_et_mouvements_orphelins_sont_signales(self):
         self._ligne(

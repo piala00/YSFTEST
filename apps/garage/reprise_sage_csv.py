@@ -13,7 +13,9 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
-COMPTES_FAMILLE = tuple(f"FA_Compte{i:02d}" for i in range(1, 15))
+# FA_AEImmo est le compte de valeur d'immobilisation de la famille ;
+# FA_Compte01/02 désignent notamment amortissement et dotation économiques.
+COMPTES_FAMILLE = ("FA_AEImmo",) + tuple(f"FA_Compte{i:02d}" for i in range(1, 15))
 COMPTES_IMMOBILISATION = tuple(f"IM_Compte{i:02d}" for i in range(1, 15))
 
 # Fichiers indispensables au contrôle des identités, des plans, des mouvements

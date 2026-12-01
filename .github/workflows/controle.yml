@@ -63,6 +63,8 @@ jobs:
         run: python manage.py test apps.garage.tests.ImmobilisationsTests --noinput -v2
       - name: Contrat d'export Sage 100 Immobilisations (lecture seule)
         run: python manage.py test apps.garage.tests_reprise_sage --noinput -v2
+      - name: Pré-contrôle CSV Sage Immobilisations — comptes de famille
+        run: python -m unittest apps.garage.tests_reprise_sage_csv -v
       - name: Contrat d'export Sage 100 Comptabilité (.MAE) en lecture seule
         run: python manage.py test apps.garage.tests_reprise_sage_mae --noinput -v2
       - name: Tests ciblés — droits Garage (formulaires et actions)

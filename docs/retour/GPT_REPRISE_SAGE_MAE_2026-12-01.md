@@ -66,6 +66,7 @@ Les options --rapport et --mapping sont facultatives. Le modèle de mapping lais
 ## Contrôles effectués
 
 - Unicité des comptes, journaux, couples plan/section et mouvements EC_No.
+- Le compte de valeur d'immobilisation défini sur la famille est lu dans `FA_AEImmo`, distinct de `FA_Compte01` (amortissement économique) et `FA_Compte02` (dotation économique) ; ces comptes sont tous conservés pour le rapprochement .MAE.
 - Existence des comptes et journaux utilisés par les mouvements.
 - Existence de chaque couple (JO_Num, JM_Date) des écritures dans 08_mouvements_journaux.csv / F_JMOUV ; JM_Date doit être le premier jour du mois.
 - Validation des domaines JM_Cloture (0 à 2) et JM_Impression (0 à 2), ainsi que de l'unicité du couple journal/période.

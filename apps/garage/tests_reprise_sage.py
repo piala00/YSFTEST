@@ -68,7 +68,7 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
 
     def test_familles_comptes_journaux_et_cinq_plans_sont_preserves(self):
         for field in (
-            "FA_CodeFamille", "FA_Compte14", "FA_ModeAmort05",
+            "FA_CodeFamille", "FA_AEImmo", "FA_Compte14", "FA_ModeAmort05",
             "FM_TypeAmo", "FM_Taux", "FN_TRepart", "FN_VRepart",
             "R_Reglage15", "JO_NumExerciceIFRS", "P_ComptaIFRS",
         ):
