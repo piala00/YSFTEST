@@ -653,22 +653,21 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure CI #1322 (01/12/2026) : shard 0 = 399 tests / 366.671s ;
-        # shard 1 = 518 tests / 625.178s. setup_databases = 19.411s / 25.173s,
-        # teardown_databases = 3.692s / 3.466s ; ouvertures de connexions = 0.229s / 0.348s.
-        # Le cycle des bases et les connexions ne sont donc pas le coût dominant.
-        # Trois scénarios complets déséquilibrent le shard 1 : migration SQLite↔SQL Server
-        # 67.688s, dossier généré réel 39.679s, scénario trois dossiers 34.961s.
-        # Ils passent au shard 0 pour viser environ 509s / 483s, sans couper une classe.
-        # La simulation 61 jours est maintenant à 39.088s dans la suite et 38.336s isolée.
+        # Mesure réelle CI #1332 (01/12/2026) : shard 0 = 403 tests / 542.576s ;
+        # shard 1 = 518 tests / 331.866s. Création des bases : 22.095s sur le shard 0 ;
+        # ouvertures de connexions cumulées : 0.246s / 0.203s. Les connexions ne dominent pas.
+        # Les deux classes les plus coûteuses encore concentrées sur le shard 0 sont :
+        # BaseSQLServerTests (66.269s) et DossierGenereReelTests (37.338s).
+        # Leur déplacement mesuré vers le shard 1 donne une projection d'environ
+        # 438.969s / 435.473s, sans découper les classes ni changer leurs fixtures.
+        # La simulation 61 jours (44.757s dans la suite, 41.605s ciblée) reste au shard 0.
         # Le délai GNU timeout reste 16m ; aucun test n'est retiré ni ignoré.
-        # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
