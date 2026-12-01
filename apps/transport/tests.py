@@ -1761,7 +1761,7 @@ class ActiviteChauffeursTests(TestCase):
         self.assertEqual(ligne["departs_a_l_heure"], 0)
         self.assertEqual(ligne["km_total"], 250)
         self.assertEqual(ligne["departs_avec_compteur"], 1)
-        self.assertEqual(ligne["departs_sans_compteur"], 0)
+        self.assertEqual(ligne["departs_sans_compteur"], 1)
         self.assertEqual(depart_retard.km_parcourus, 250)
 
     def test_depart_non_parti_et_sans_chauffeur_reste_visible(self):

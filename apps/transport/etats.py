@@ -309,9 +309,11 @@ def activite_chauffeurs(debut, fin, chauffeur_id=None):
         kilometres = depart.km_parcourus
         if kilometres is not None:
             ligne["km_total"] += kilometres
-            ligne["departs_avec_compteur"] += 1
-        elif depart.statut == Depart.CLOTURE:
-            ligne["departs_sans_compteur"] += 1
+        if depart.arrive_le is not None:
+            if kilometres is not None:
+                ligne["departs_avec_compteur"] += 1
+            else:
+                ligne["departs_sans_compteur"] += 1
 
     resultat = list(groupes.values())
     for ligne in resultat:
