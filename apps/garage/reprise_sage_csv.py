@@ -214,20 +214,25 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
 
     familles = _valeurs(tables.get("13_familles.csv", []), "FA_CodeFamille")
     lieux = _valeurs(tables.get("16_lieux.csv", []), "LI_No")
-    familles_inconnues = sorted({ligne.get("FA_CodeFamille", "").strip() for ligne in actifs
-                                 if ligne.get("FA_CodeFamille", "").strip()
-                                 and ligne.get("FA_CodeFamille", "").strip() not in familles})
-    lieux_inconnus = sorted({ligne.get("LI_No", "").strip() for ligne in actifs
-                             if ligne.get("LI_No", "").strip()
-                             and ligne.get("LI_No", "").strip() not in lieux})
-    if familles_inconnues:
-        erreurs.append(f"Immobilisations : familles inconnues ({len(familles_inconnues)}) : "
-                       + ", ".join(familles_inconnues[:10]) + ".")
-    if lieux_inconnus:
-        erreurs.append(f"Immobilisations : lieux inconnus ({len(lieux_inconnues)}) : "
-                       + ", ".join(lieux_inconnus[:10]) + ".")
-    rapport["relations_orphelines"]["familles"] = {"nombre": len(familles_inconnues), "exemples": familles_inconnues[:10]}
-    rapport["relations_orphelines"]["lieux"] = {"nombre": len(lieux_inconnus), "exemples": lieux_inconnus[:10]}
+    familles_absentes = set()
+    lieux_absents = set()
+    for ligne in actifs:
+        code_famille = ligne.get("FA_CodeFamille", "").strip()
+        numero_lieu = ligne.get("LI_No", "").strip()
+        if code_famille and code_famille not in familles:
+            familles_absentes.add(code_famille)
+        if numero_lieu and numero_lieu not in lieux:
+            lieux_absents.add(numero_lieu)
+    familles_absentes = sorted(familles_absentes)
+    lieux_absents = sorted(lieux_absents)
+    if familles_absentes:
+        erreurs.append(f"Immobilisations : familles inconnues ({len(familles_absentes)}) : "
+                       + ", ".join(familles_absentes[:10]) + ".")
+    if lieux_absents:
+        erreurs.append(f"Immobilisations : lieux inconnus ({len(lieux_absents)}) : "
+                       + ", ".join(lieux_absents[:10]) + ".")
+    rapport["relations_orphelines"]["familles"] = {"nombre": len(familles_absentes), "exemples": familles_absentes[:10]}
+    rapport["relations_orphelines"]["lieux"] = {"nombre": len(lieux_absents), "exemples": lieux_absents[:10]}
 
     for nom in ("14_familles_amortissement.csv", "15_familles_analytique.csv"):
         if nom in tables:
