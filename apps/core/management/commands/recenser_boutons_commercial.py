@@ -16,7 +16,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 
 from apps.commercial.models import Document
-from apps.core.navigation import GESTION_COMMERCIALE, structure_module
+from apps.core.navigation import GESTION_COMMERCIALE, menu_fichier_global, selon_metier
 
 COLONNES = (
     "id", "famille", "fichier_ou_menu", "ligne", "chemin", "libelle",
@@ -168,44 +168,53 @@ def chemins_templates(racine):
 
 
 def menus():
-    onglets, _ = structure_module(GESTION_COMMERCIALE)
+    """Inventaire statique des menus Commerce, sans lire la société ni ouvrir la base.
+
+    Les sous-menus dynamiques sont recensés comme conteneurs ; leur contenu dépend
+    des données et n'est volontairement pas matérialisé par cette commande statique.
+    """
     resultat = []
+
     def parcourir(noeuds, chemin, onglet):
         for n in noeuds:
-            if n.get("separateur"):
+            if n.separateur:
                 continue
-            sous = bool(n.get("enfants"))
-            cible = n.get("url") or n.get("action") or ""
+            enfants = n.enfants
+            dynamique = bool(n.enfants_dynamiques)
+            sous = bool(enfants) or dynamique
+            cible = n.url or n.action or ""
             if sous:
-                etat = "sous_menu"
+                etat = "sous_menu_dynamique" if dynamique and not enfants else "sous_menu"
                 nature = "menu_conteneur"
-            elif n.get("action"):
+            elif n.action:
                 etat = "action_interface_declaree"
                 nature = "menu_commande"
-            elif n.get("module"):
-                etat = "autre_logiciel_declare"
-                nature = "menu_commande"
-            elif n.get("url"):
+            elif n.url:
                 etat = "lien_declare_non_teste"
                 nature = "menu_commande"
             else:
                 etat = "grise_sans_cible"
                 nature = "menu_commande"
-            complet = " › ".join(chemin + [n.get("titre", "")])
+            complet = " › ".join(chemin + [n.titre])
             resultat.append({
                 "id": "", "famille": nature, "fichier_ou_menu": onglet,
-                "ligne": "", "chemin": complet, "libelle": n.get("titre", ""),
+                "ligne": "", "chemin": complet, "libelle": n.titre,
                 "element_html": "menu", "etat_code": etat,
                 "condition": "permissions_et_donnees_a_tester",
                 "cible_ou_action": cible, "mode_ou_fenetre": "a_verifier",
-                "preuve_sage": n.get("preuve", "") or "A_VERIFIER",
+                "preuve_sage": n.preuve or "A_VERIFIER",
                 "fonction_sage_detaillee": "",
                 "fonction_erp_verifiee_en_execution": "NON",
                 "ecart": "", "scenario_test": "",
             })
-            parcourir(n.get("enfants", []), chemin + [n.get("titre", "")], onglet)
-    for onglet in onglets:
-        parcourir(onglet["elements"], [onglet["titre"]], onglet["titre"])
+            if enfants:
+                parcourir(enfants, chemin + [n.titre], onglet)
+
+    for onglet in GESTION_COMMERCIALE.onglets:
+        if onglet.code == "fichier":
+            onglet = menu_fichier_global()
+        elements = selon_metier(onglet.elements, {"commerce"})
+        parcourir(elements, [onglet.titre], onglet.titre)
     return resultat
 
 
@@ -344,6 +353,7 @@ class Command(BaseCommand):
             + documents + "\n\n"
             "## Méthode et exclusions indispensables\n\n"
             "- Une entrée de sous-menu ne s'additionne pas aux commandes terminales pour mesurer des actions.\n"
+            "- Les sous-menus dynamiques sont recensés comme conteneurs ; leur contenu dépend des données et n'est pas matérialisé par ce recensement statique.\n"
             "- Une occurrence HTML dans un template commun n'est comptée qu'une fois, même si son\n"
             "  affichage est répliqué sur 21 types de pièces ou des milliers de documents.\n"
             "- Les commandes des menus rendues via core/_menu.html, core/_arbre.html et la barre verticale\n"
