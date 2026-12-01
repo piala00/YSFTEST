@@ -667,23 +667,187 @@ def auditer_dossier_mae(
     return rapport
 
 
+def _role_source_compte(code: str) -> str:
+    """Propose seulement la nature de la racine Sage ; le rôle reste à valider."""
+    if code.startswith("28"):
+        return "AMORTISSEMENT"
+    if code.startswith("29"):
+        return "DEPRECIATION"
+    return "IMMOBILISATION"
+
+
 def generer_modele_mapping_comptes(rapport: dict) -> list[dict]:
-    """Construit un modèle vide : aucune cible SYSCOHADA n'est déduite automatiquement."""
+    """Construit un modèle vide sans jamais inventer une cible SYSCOHADA."""
     rapprochement = rapport.get("rapprochement_immobilisations", {})
-    codes = rapprochement.get("comptes_sources") or [
-        code for code in rapport.get("comptes", {}).get("par_code", {}) if code.startswith("2")
-    ]
     comptes = rapport.get("comptes", {}).get("par_code", {})
+    codes = {code for code in comptes if _cle(code).startswith("2")}
+    codes.update(_cle(code) for code in rapprochement.get("comptes_sources", []) if _cle(code))
     lignes = []
-    for code in sorted({_cle(code) for code in codes if _cle(code)}):
+    for code in sorted(codes):
         source = comptes.get(code, {})
         lignes.append({
             "compte_source_sage": code,
             "intitule_source": source.get("intitule", ""),
             "type_source": source.get("type", ""),
             "nature_source": source.get("nature", ""),
+            "role_source_suggere": _role_source_compte(code),
             "compte_erp_cible": "",
             "role_comptable_a_valider": "",
             "validation": "A_VALIDER",
         })
     return lignes
+
+
+def valider_mapping_comptes(
+    rapport: dict,
+    lignes_mapping: list[dict],
+    comptes_erp: list[dict],
+) -> dict:
+    """Contrôle un mapping explicitement rempli contre le plan comptable ERP.
+
+    Les regroupements plusieurs-vers-un sont permis mais signalés. Les soldes
+    restent ventilés par EC_CType afin de ne pas mélanger les centralisations.
+    Cette validation ne crée aucune fiche ni écriture.
+    """
+    erreurs = []
+    avertissements = []
+    if not rapport.get("controle_source_ok"):
+        erreurs.append("Le contrôle de la source .MAE doit être valide avant le mapping.")
+
+    comptes_source = rapport.get("comptes", {}).get("par_code", {})
+    rapprochement = rapport.get("rapprochement_immobilisations", {})
+    codes_sources = {_cle(code) for code in comptes_source if _cle(code).startswith("2")}
+    codes_sources.update(
+        _cle(code) for code in rapprochement.get("comptes_sources", []) if _cle(code)
+    )
+    if not codes_sources:
+        erreurs.append("Aucun compte de classe 2 à mapper n'a été trouvé dans la source .MAE.")
+
+    comptes_cibles = {}
+    for compte in comptes_erp:
+        numero = _cle(compte.get("numero", ""))
+        if numero:
+            comptes_cibles[numero] = {
+                "intitule": compte.get("intitule", ""),
+                "actif": bool(compte.get("actif", False)),
+            }
+
+    mappings_valides = {}
+    sources_vues = set()
+    for index, ligne in enumerate(lignes_mapping, start=2):
+        source = _cle(ligne.get("compte_source_sage", ""))
+        cible = _cle(ligne.get("compte_erp_cible", ""))
+        role = _cle(ligne.get("role_comptable_a_valider", ""))
+        erreurs_ligne = []
+
+        if not source:
+            erreurs_ligne.append(f"Mapping ligne {index} : compte_source_sage vide.")
+        elif source in sources_vues:
+            erreurs_ligne.append(f"Mapping ligne {index} : compte source dupliqué {source}.")
+        else:
+            sources_vues.add(source)
+
+        if source and source not in codes_sources:
+            erreurs_ligne.append(f"Mapping ligne {index} : compte source inconnu {source}.")
+        elif source:
+            if not source.isdigit() or not source.startswith("2"):
+                erreurs_ligne.append(f"Mapping ligne {index} : {source} n'est pas un compte numérique de classe 2.")
+            info_source = comptes_source.get(source, {})
+            if info_source and info_source.get("type") != 0:
+                erreurs_ligne.append(f"Mapping ligne {index} : le compte Sage {source} est de type Total, non imputable.")
+
+            role_attendu = _role_source_compte(source)
+            if role not in ("IMMOBILISATION", "AMORTISSEMENT", "DEPRECIATION"):
+                erreurs_ligne.append(
+                    f"Mapping ligne {index} : indiquez un rôle explicite parmi IMMOBILISATION, AMORTISSEMENT, DEPRECIATION."
+                )
+            elif role != role_attendu:
+                erreurs_ligne.append(
+                    f"Mapping ligne {index} : rôle {role} incompatible avec {source}; rôle source attendu {role_attendu}."
+                )
+
+        if not cible:
+            erreurs_ligne.append(f"Mapping ligne {index} : compte_erp_cible vide.")
+        else:
+            info_cible = comptes_cibles.get(cible)
+            if info_cible is None:
+                erreurs_ligne.append(f"Mapping ligne {index} : compte ERP cible inexistant {cible}.")
+            else:
+                if not info_cible["actif"]:
+                    erreurs_ligne.append(f"Mapping ligne {index} : compte ERP cible inactif {cible}.")
+                if not cible.isdigit() or not cible.startswith("2"):
+                    erreurs_ligne.append(f"Mapping ligne {index} : la cible {cible} doit appartenir à la classe 2.")
+                elif role == "AMORTISSEMENT" and not cible.startswith("28"):
+                    erreurs_ligne.append(f"Mapping ligne {index} : une cible d'amortissement doit commencer par 28 ({cible}).")
+                elif role == "DEPRECIATION" and not cible.startswith("29"):
+                    erreurs_ligne.append(f"Mapping ligne {index} : une cible de dépréciation doit commencer par 29 ({cible}).")
+                elif role == "IMMOBILISATION" and cible.startswith(("28", "29")):
+                    erreurs_ligne.append(f"Mapping ligne {index} : une immobilisation ne peut pas cibler un compte 28 ou 29 ({cible}).")
+
+        erreurs.extend(erreurs_ligne)
+        if source and cible and not erreurs_ligne:
+            mappings_valides[source] = cible
+
+    for source in sorted(codes_sources - sources_vues):
+        erreurs.append(f"Mapping absent pour le compte Sage {source}.")
+
+    sources_par_cible = defaultdict(list)
+    for source, cible in mappings_valides.items():
+        sources_par_cible[cible].append(source)
+    for cible, sources in sorted(sources_par_cible.items()):
+        if len(sources) > 1:
+            avertissements.append(
+                f"Regroupement explicite de plusieurs comptes Sage vers {cible} : {', '.join(sorted(sources))}; "
+                "confirmer ce regroupement avec le responsable comptable."
+            )
+
+    soldes_agreges = {}
+    for solde in rapport.get("soldes", {}).get("par_compte", []):
+        source = _cle(solde.get("compte", ""))
+        cible = mappings_valides.get(source)
+        if not cible:
+            continue
+        try:
+            ec_ctype = int(solde.get("ec_ctype", 0))
+            debit = _decimaliser(str(solde.get("total_debit", "0")))
+            credit = _decimaliser(str(solde.get("total_credit", "0")))
+        except (TypeError, ValueError):
+            erreurs.append(f"Solde source illisible pour le compte {source}.")
+            continue
+        cle = (cible, ec_ctype)
+        total = soldes_agreges.setdefault(cle, {
+            "comptes_sources": [],
+            "total_debit": Decimal("0"),
+            "total_credit": Decimal("0"),
+        })
+        total["comptes_sources"].append(source)
+        total["total_debit"] += debit
+        total["total_credit"] += credit
+
+    soldes_par_cible = []
+    for (cible, ec_ctype), total in sorted(soldes_agreges.items()):
+        soldes_par_cible.append({
+            "compte_erp_cible": cible,
+            "ec_ctype": ec_ctype,
+            "comptes_sources": sorted(set(total["comptes_sources"])),
+            "total_debit": str(total["total_debit"]),
+            "total_credit": str(total["total_credit"]),
+            "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"]),
+        })
+
+    mapping_valide = not erreurs
+    return {
+        "statut": (
+            "MAPPING_VALIDE_RAPPROCHEMENT_ERP_A_FAIRE"
+            if mapping_valide else "MAPPING_A_CORRIGER"
+        ),
+        "mapping_valide": mapping_valide,
+        "nombre_comptes_source": len(codes_sources),
+        "nombre_comptes_mappes": len(mappings_valides),
+        "nombre_comptes_cibles": len({cible for cible in mappings_valides.values()}),
+        "date_arret_source": rapport.get("soldes", {}).get("date_arret"),
+        "soldes_par_compte_cible": soldes_par_cible,
+        "avertissements": avertissements,
+        "erreurs": erreurs,
+        "import_erp_autorise": False,
+    }
