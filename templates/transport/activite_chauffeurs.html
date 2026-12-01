@@ -60,7 +60,7 @@
           <td class="num">{{ l.departs_arrives }}</td>
           <td class="num">{{ l.departs_clotures }}</td>
           <td class="num">{{ l.departs_retard }}</td>
-          <td class="num">{% if l.retard_moyen_minutes is not None %}{{ l.retard_moyen_minutes|floatformat:1 }}{% else %}—{% endif %}</td>
+          <td class="num">{% if l.departs_retard %}{{ l.retard_moyen_minutes|floatformat:1 }}{% else %}—{% endif %}</td>
           <td class="num">{{ l.departs_avance }}</td>
           <td class="num">{{ l.departs_non_partis }}</td>
           <td class="num">{{ l.km_total }}</td>
@@ -80,7 +80,7 @@
           <td class="num">{{ totaux.departs_arrives }}</td>
           <td class="num">{{ totaux.departs_clotures }}</td>
           <td class="num">{{ totaux.departs_retard }}</td>
-          <td class="num">{% if totaux.retard_moyen_minutes is not None %}{{ totaux.retard_moyen_minutes|floatformat:1 }}{% else %}—{% endif %}</td>
+          <td class="num">{% if totaux.departs_retard %}{{ totaux.retard_moyen_minutes|floatformat:1 }}{% else %}—{% endif %}</td>
           <td class="num">{{ totaux.departs_avance }}</td>
           <td class="num">{{ totaux.departs_non_partis }}</td>
           <td class="num">{{ totaux.km_total }}</td>
