@@ -426,16 +426,29 @@ def auditer_dossier_mae(
             if absents:
                 erreurs.append("Comptes .IMO absents du plan .MAE : " + ", ".join(absents[:20]) + ".")
             sections_sources = sorted({_cle(code) for code in rapport_immobilisations.get("sections_analytiques_sources", []) if _cle(code)})
-            sections_absentes = [code for code in sections_sources if code not in sections_par_code]
-            sections_ambigues = [
-                {"code": code, "plans": sorted(set(sections_par_code[code]))}
-                for code in sections_sources
-                if len(set(sections_par_code[code])) > 1
-            ]
+            sections_par_plan_sources = rapport_immobilisations.get("sections_analytiques_par_plan") or []
+            sections_absentes = []
+            sections_ambigues = []
+            if sections_par_plan_sources:
+                for source in sections_par_plan_sources:
+                    plan = _entier(str(source.get("N_Analytique", "")), "N_Analytique .IMO", erreurs, 0)
+                    code = _cle(source.get("CA_Num", ""))
+                    if plan is None or plan <= 0 or not code:
+                        erreurs.append("Le rapport .IMO contient une paire plan/section analytique invalide.")
+                    elif (plan, code) not in sections_par_cle:
+                        sections_absentes.append(f"{plan}/{code}")
+            else:
+                # Compatibilité avec les anciens rapports .IMO qui ne conservaient que CA_Num.
+                sections_absentes = [code for code in sections_sources if code not in sections_par_code]
+                sections_ambigues = [
+                    {"code": code, "plans": sorted(set(sections_par_code[code]))}
+                    for code in sections_sources
+                    if len(set(sections_par_code[code])) > 1
+                ]
             if sections_absentes:
                 erreurs.append("Sections .IMO absentes du plan analytique .MAE : " + ", ".join(sections_absentes[:20]) + ".")
             if sections_ambigues:
-                avertissements.append("Certaines sections .IMO existent dans plusieurs plans .MAE ; le numéro de plan doit être validé.")
+                avertissements.append("Ancien rapport .IMO sans numéro de plan : certaines sections sont ambiguës entre plusieurs plans .MAE.")
             soldes_par_compte = defaultdict(list)
             for solde in soldes_lignes:
                 soldes_par_compte[solde["compte"]].append(solde)
