@@ -221,7 +221,7 @@ def inventaire_physique_etiquettes_pdf(request, pk):
     hauteur = 66 * mm
 
     def texte(valeur, limite=54):
-        brut = str(valeur or "").replace("\\n", " ").strip()
+        brut = str(valeur or "").replace("\n", " ").strip()
         brut = brut.encode("cp1252", errors="replace").decode("cp1252")
         return brut if len(brut) <= limite else brut[:limite - 1] + "…"
 
@@ -386,7 +386,8 @@ def inventaire_physique_export(request, pk):
         ("Intitulé", inventaire.intitule),
         ("Statut", inventaire.get_statut_display()),
         ("Biens du registre", inventaire.lignes.count()),
-        ("Biens découverts sans fiche", inventaire.biens_decouverts.count()),
+        ("Biens découverts actifs", inventaire.biens_decouverts.filter(annule_le__isnull=True).count()),
+        ("Constats annulés", inventaire.biens_decouverts.filter(annule_le__isnull=False).count()),
         ("Créé le", horodatage(inventaire.cree_le)),
         ("Créé par", str(inventaire.cree_par) if inventaire.cree_par_id else ""),
         ("Clôturé le", horodatage(inventaire.valide_le)),

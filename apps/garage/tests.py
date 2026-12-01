@@ -2442,6 +2442,39 @@ class ImmobilisationsTests(TestCase):
         self.assertContains(self.client.get(url), "Constat en doublon.")
         self.assertEqual(BienDecouvertInventairePhysique.objects.filter(pk=bien.pk).count(), 1)
 
+
+    def test_correction_decouverte_verrouille_campagne_avant_constat(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+            modifier_bien_decouvert_inventaire, annuler_bien_decouvert_inventaire,
+        )
+
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Ordre de verrouillage découverte")
+        bien = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Pompe de test", etat="CONFORME",
+        )
+        for operation in (
+            lambda: modifier_bien_decouvert_inventaire(
+                bien, designation="Pompe corrigée", etat="CONFORME",
+            ),
+            lambda: annuler_bien_decouvert_inventaire(bien, "Doublon de test."),
+        ):
+            with CaptureQueriesContext(connection) as capture:
+                operation()
+            requetes = [requete["sql"].lower() for requete in capture.captured_queries]
+            campagne = next(
+                i for i, sql in enumerate(requetes)
+                if "garage_inventairephysiqueimmobilisation" in sql
+            )
+            constat = next(
+                i for i, sql in enumerate(requetes)
+                if "garage_biendecouvertinventairephysique" in sql
+            )
+            self.assertLess(campagne, constat)
+
     def test_etiquettes_pdf_qr_et_code128_incluent_actifs_et_excluent_annules(self):
         from django.contrib.auth import get_user_model
         from django.urls import reverse
