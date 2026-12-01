@@ -1973,3 +1973,32 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.VALIDE)
         self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
         self.assertEqual(self.client.get(url).status_code, 200)
+
+
+    def test_snapshot_inventaire_arrete_amortissements_et_depreciations_a_la_date(self):
+        from django.utils import timezone
+        from apps.garage.models_inventaire import ouvrir_inventaire_physique
+        from apps.garage.models_magasin import (
+            comptabiliser_dotation, comptabiliser_ajustement_depreciation,
+        )
+
+        jour = timezone.localdate()
+        veille = jour - datetime.timedelta(days=1)
+        fiche = self.fiche(
+            designation="Matériel avec mouvements postérieurs",
+            date_acquisition=veille,
+            date_mise_en_service=jour,
+        )
+        comptabiliser_dotation(fiche, jour, jour)
+        comptabiliser_ajustement_depreciation(
+            fiche, jour, Decimal("100000"),
+            self.compte_2945, self.compte_6914, self.journal,
+            mode_comptable="EXPLOITATION",
+            motif="Évaluation postérieure à la date de l'inventaire",
+        )
+
+        inventaire = ouvrir_inventaire_physique(veille, "Inventaire avant mouvements")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+        self.assertEqual(ligne.amortissements_cumules, Decimal("0"))
+        self.assertEqual(ligne.depreciations_cumulees, Decimal("0"))
+        self.assertEqual(ligne.valeur_nette_comptable, Decimal("120000"))

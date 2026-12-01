@@ -9,7 +9,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from apps.core.models import Sequence
@@ -53,15 +53,15 @@ class InventairePhysiqueImmobilisation(models.Model):
 
     @property
     def nombre_lignes(self):
-        return self.lignes.count()
+        return len(self.lignes.all())
 
     @property
     def nombre_comptees(self):
-        return self.lignes.filter(present__isnull=False).count()
+        return sum(1 for ligne in self.lignes.all() if ligne.present is not None)
 
     @property
     def nombre_absentes(self):
-        return self.lignes.filter(present=False).count()
+        return sum(1 for ligne in self.lignes.all() if ligne.present is False)
 
     @property
     def nombre_anomalies(self):
@@ -167,7 +167,9 @@ class LigneInventairePhysiqueImmobilisation(models.Model):
 @transaction.atomic
 def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
     """Fige le registre des biens existant à la date choisie, sans écriture comptable."""
-    from .models_magasin import Immobilisation
+    from .models_magasin import (
+        AjustementDepreciationImmobilisation, DotationAmortissement, Immobilisation,
+    )
 
     if date_inventaire is None or date_inventaire > timezone.localdate():
         raise ValidationError("La date d'inventaire ne peut pas être future.")
@@ -189,13 +191,28 @@ def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
             | Q(sortie__date_sortie__gt=date_inventaire)
         )
         .select_related("vehicule")
-        .prefetch_related("dotations", "ajustements_depreciation")
+        .prefetch_related(
+            Prefetch(
+                "dotations",
+                queryset=DotationAmortissement.objects.filter(
+                    date_fin__lte=date_inventaire,
+                ).order_by("date_debut", "pk"),
+                to_attr="_dotations_inventaire",
+            ),
+            Prefetch(
+                "ajustements_depreciation",
+                queryset=AjustementDepreciationImmobilisation.objects.filter(
+                    date_evaluation__lte=date_inventaire,
+                ).order_by("date_evaluation", "pk"),
+                to_attr="_ajustements_inventaire",
+            ),
+        )
         .order_by("numero", "pk")
     )
     lignes = []
     for fiche in fiches:
-        dotations = list(fiche.dotations.all())
-        ajustements = list(fiche.ajustements_depreciation.all())
+        dotations = fiche._dotations_inventaire
+        ajustements = fiche._ajustements_inventaire
         amortissements = sum((dotation.montant for dotation in dotations), ZERO)
         depreciations = ajustements[-1].solde_apres if ajustements else ZERO
         valeur_nette = max(ZERO, fiche.valeur_origine - amortissements - depreciations)

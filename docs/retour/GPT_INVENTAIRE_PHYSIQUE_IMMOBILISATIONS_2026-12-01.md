@@ -35,7 +35,7 @@ La règle d'évaluation et les écritures d'ajustement restent du ressort de la 
 
 ## Tests ciblés ajoutés
 
-- Snapshot : exclusion des acquisitions futures et des biens déjà sortis.
+- Snapshot daté : exclusion des acquisitions futures, des biens déjà sortis et des dotations/dépréciations postérieures.
 - Refus de clôture si une ligne reste sans observation.
 - Bien absent avec justification.
 - Écarts série/emplacement/état sans altération de la fiche.
