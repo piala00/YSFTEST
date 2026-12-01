@@ -99,7 +99,7 @@ class LigneInventairePhysiqueImmobilisation(models.Model):
     etat = models.CharField(max_length=14, choices=ETATS, blank=True)
     reference_serie_constatee = models.CharField(max_length=100, blank=True)
     emplacement_constate = models.CharField(max_length=100, blank=True)
-    vehicule_immatriculation_constate = models.CharField(max_length=30, blank=True)
+    vehicule_immatriculation_constatee = models.CharField(max_length=30, blank=True)
     commentaire = models.CharField(max_length=250, blank=True)
     observe_par = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True,
