@@ -5,6 +5,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
 
 from apps.core.models import Exercice
 
@@ -109,3 +110,94 @@ def budget_reel(request, pk):
                       "" if l["taux"] is None else l["taux"]] for l in r["lignes"] + r["hors_budget"]])
     return render(request, "analytique/budget_reel.html", {
         **p, **r, "b": b, "vue": vue, "titre_axe": pa.titre_axe(b.axe) if b.axe else "Société entière"})
+
+
+def _variations_saisies(valeur, libelle):
+    """Liste de pourcentages séparés par des points-virgules ; aucune hypothèse implicite."""
+    if not (valeur or "").strip():
+        return None
+    morceaux = [part.strip() for part in valeur.split(";") if part.strip()]
+    if not morceaux or len(morceaux) > 7:
+        raise ValidationError(f"Saisissez de 1 à 7 variations {libelle}, séparées par des points-virgules.")
+    valeurs = [_decimal(part) for part in morceaux]
+    if any(not v.is_finite() or v < Decimal("-100") or v > Decimal("1000") for v in valeurs):
+        raise ValidationError(f"Les variations {libelle} doivent être comprises entre -100 % et 1 000 %.")
+    if len(set(valeurs)) != len(valeurs):
+        raise ValidationError(f"Les variations {libelle} ne doivent pas être répétées.")
+    return valeurs
+
+
+@login_required
+def budgets_comparatif(request):
+    """Comparatif multi-scénarios : budget/réel mensuel, cumul et sensibilités non comptabilisées."""
+    exercices = Exercice.objects.order_by("-date_debut")
+    exercice_id = request.GET.get("exercice")
+    exercice = exercices.filter(pk=exercice_id).first() if exercice_id else exercices.first()
+    erreurs = []
+    if exercice_id and exercice is None:
+        erreurs.append("Exercice inconnu.")
+
+    axes = [("", "Société entière")] + [(code, titre) for code, titre, _ in pa.axes()]
+    axe = request.GET.get("axe", "")
+    if axe and pa.titre_axe(axe) is None:
+        erreurs.append("Plan analytique inconnu.")
+        axe = ""
+
+    disponibles = (
+        Budget.objects.filter(exercice=exercice, axe=axe).select_related("exercice").order_by("nom")
+        if exercice else Budget.objects.none()
+    )
+    identifiants = request.GET.getlist("budget")
+    budgets_selectionnes = []
+    resultats = None
+    du = exercice.date_debut if exercice else None
+    au = exercice.date_fin if exercice else None
+    if request.GET.get("du"):
+        du = parse_date(request.GET.get("du"))
+        if du is None:
+            erreurs.append("Date de début incorrecte.")
+    if request.GET.get("au"):
+        au = parse_date(request.GET.get("au"))
+        if au is None:
+            erreurs.append("Date de fin incorrecte.")
+
+    variations_produits = request.GET.get("variations_produits", "")
+    variations_charges = request.GET.get("variations_charges", "")
+    if bool(variations_produits.strip()) != bool(variations_charges.strip()):
+        erreurs.append("Renseignez les deux axes de sensibilité, ou laissez-les tous les deux vides.")
+
+    if identifiants:
+        try:
+            if not exercice:
+                raise ValidationError("Aucun exercice disponible.")
+            if len(identifiants) > 6:
+                raise ValidationError("Sélectionnez au maximum six budgets à comparer.")
+            ids = [int(pk) for pk in identifiants]
+            if len(set(ids)) != len(ids):
+                raise ValidationError("Un budget ne peut être sélectionné deux fois.")
+            budgets_selectionnes = list(disponibles.filter(pk__in=ids))
+            if len(budgets_selectionnes) != len(ids):
+                raise ValidationError("Un ou plusieurs budgets ne correspondent pas à l'exercice et au plan choisis.")
+            chocs_p = _variations_saisies(variations_produits, "des produits")
+            chocs_c = _variations_saisies(variations_charges, "des charges")
+            if not erreurs:
+                resultats = service.comparatif(
+                    budgets_selectionnes, du, au, chocs_produits=chocs_p, chocs_charges=chocs_c
+                )
+        except (ValueError, ValidationError) as exc:
+            erreurs.extend(exc.messages if isinstance(exc, ValidationError) else ["Identifiant de budget incorrect."])
+
+    selection = {str(pk) for pk in identifiants}
+    return render(request, "analytique/budgets_comparatif.html", {
+        "exercices": exercices,
+        "exercice": exercice,
+        "axes": axes,
+        "axe": axe,
+        "budgets_disponibles": [(b, str(b.pk) in selection) for b in disponibles],
+        "du": du,
+        "au": au,
+        "variations_produits": variations_produits,
+        "variations_charges": variations_charges,
+        "erreurs": erreurs,
+        "resultats": resultats,
+    })

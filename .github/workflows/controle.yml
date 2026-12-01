@@ -53,6 +53,8 @@ jobs:
         run: python manage.py test apps.comptabilite.tests_analytique_exports --noinput -v2
       - name: Tests ciblés — paie et analytique par service
         run: python manage.py test apps.personnel.tests.PaieTests --noinput -v2
+      - name: Tests ciblés — comparatif multi-scénarios budget/réel (SQLite)
+        run: python manage.py test apps.comptabilite.tests_budget.BudgetReelTests --noinput -v2
       - name: Tests ciblés — immobilisations, cessions et mises au rebut (SQLite)
         run: python manage.py test apps.garage.tests.ImmobilisationsTests --noinput -v2
       - name: Tests ciblés — droits Garage (formulaires et actions)
@@ -189,6 +191,10 @@ jobs:
         if: matrix.shard == 0
         timeout-minutes: 4
         run: python -u manage.py test apps.personnel.tests.PaieTests --noinput -v2
+      - name: Tests ciblés — comparatif multi-scénarios budget/réel (SQL Server)
+        if: matrix.shard == 0
+        timeout-minutes: 4
+        run: python -u manage.py test apps.comptabilite.tests_budget.BudgetReelTests --noinput -v2
       - name: Tests ciblés — cessions et mises au rebut des immobilisations (SQL Server)
         if: matrix.shard == 0
         timeout-minutes: 4

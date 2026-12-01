@@ -1,5 +1,6 @@
 """Budgets et état budget / réel (société entière et par élément d'un plan analytique)."""
 import datetime
+from urllib.parse import urlencode
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -11,7 +12,7 @@ from django.urls import reverse
 from apps.core.models import Exercice
 
 from . import budget as service
-from .models import Budget, Compte, Journal, LigneBudget
+from .models import Budget, Compte, Ecriture, Journal, LigneBudget
 from .services import creer_ecriture
 
 D = Decimal
@@ -112,3 +113,74 @@ class BudgetReelTests(TestCase):
         self.assertEqual(b.lignes.count(), 2)                                    # validé : plus de modification
         csv = self.client.get(reverse("analytique:budget_reel", args=[b.pk]) + "?du=2030-01-01&au=2030-01-31&export=csv")
         self.assertIn("Hors budget", csv.content.decode("utf-8"))
+
+
+    def test_comparatif_mensuel_cumulatif_et_sensibilite(self):
+        prudent = Budget.objects.create(exercice=self.ex, nom="Scénario prudent")
+        ambitieux = Budget.objects.create(exercice=self.ex, nom="Scénario ambitieux")
+        self.ligne(prudent, "62", 12000)
+        self.ligne(prudent, "70", 60000)
+        self.ligne(ambitieux, "62", 36000)
+        self.ligne(ambitieux, "70", 96000)
+
+        resultat = service.comparatif(
+            [prudent, ambitieux],
+            datetime.date(2030, 1, 1),
+            datetime.date(2030, 2, 28),
+            chocs_produits=[D("-10"), D("0"), D("10")],
+            chocs_charges=[D("-10"), D("0"), D("10")],
+        )
+        prudent_resultat, ambitieux_resultat = resultat["scenarios"]
+        self.assertEqual(prudent_resultat["total"]["budget_resultat"], D("8000"))
+        self.assertEqual(ambitieux_resultat["total"]["budget_resultat"], D("10000"))
+        self.assertEqual(prudent_resultat["total"]["reel_resultat"], D("3600"))
+        self.assertEqual(prudent_resultat["mensuel"][0]["reel_resultat"], D("4700"))
+        self.assertEqual(prudent_resultat["mensuel"][1]["reel_resultat"], D("-1100"))
+        self.assertEqual(prudent_resultat["mensuel"][1]["cumul_reel_resultat"], D("3600"))
+        self.assertEqual(prudent_resultat["sensibilite"][2]["cellules"][0]["resultat"], D("9200.00"))
+        self.assertEqual(prudent_resultat["sensibilite"][2]["cellules"][0]["ecart_reel"], D("5600.00"))
+        self.assertEqual(ambitieux_resultat["sensibilite"][2]["cellules"][0]["resultat"], D("12200.00"))
+
+    def test_comparatif_refuse_les_axes_melanges_et_chocs_hors_limites(self):
+        societe = Budget.objects.create(exercice=self.ex, nom="Budget société")
+        vehicules = Budget.objects.create(exercice=self.ex, nom="Budget véhicules", axe="vehicules")
+        debut, fin = datetime.date(2030, 1, 1), datetime.date(2030, 2, 28)
+        with self.assertRaises(ValidationError):
+            service.comparatif([societe, vehicules], debut, fin)
+        with self.assertRaises(ValidationError):
+            service.comparatif(
+                [societe], debut, fin,
+                chocs_produits=[D("-101")], chocs_charges=[D("0")],
+            )
+
+    def test_ecran_comparatif_ne_comptabilise_pas_les_hypotheses(self):
+        chef = get_user_model().objects.create_superuser("chef-comparatif", "", "Chef-2026x")
+        self.client.force_login(chef)
+        prudent = Budget.objects.create(exercice=self.ex, nom="Scénario prudent")
+        ambitieux = Budget.objects.create(exercice=self.ex, nom="Scénario ambitieux")
+        self.ligne(prudent, "62", 12000)
+        self.ligne(prudent, "70", 60000)
+        self.ligne(ambitieux, "62", 36000)
+        self.ligne(ambitieux, "70", 96000)
+        lignes_avant = LigneBudget.objects.count()
+        ecritures_avant = Ecriture.objects.count()
+        params = urlencode([
+            ("exercice", str(self.ex.pk)),
+            ("axe", ""),
+            ("budget", str(prudent.pk)),
+            ("budget", str(ambitieux.pk)),
+            ("du", "2030-01-01"),
+            ("au", "2030-02-28"),
+            ("variations_produits", "-10;0;10"),
+            ("variations_charges", "-10;0;10"),
+        ])
+        response = self.client.get(f"{reverse('analytique:budgets_comparatif')}?{params}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.context["resultats"]["scenarios"]), 2)
+        self.assertEqual(
+            response.context["resultats"]["scenarios"][0]["sensibilite"][2]["cellules"][0]["resultat"],
+            D("9200.00"),
+        )
+        self.assertContains(response, "Hypothèses non comptabilisées")
+        self.assertEqual(LigneBudget.objects.count(), lignes_avant)
+        self.assertEqual(Ecriture.objects.count(), ecritures_avant)

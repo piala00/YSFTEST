@@ -8,7 +8,7 @@ Ce qui n'est prévu par aucune ligne apparaît en « hors budget » : rien n'est
 """
 import datetime
 from collections import OrderedDict
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import InvalidOperation, ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import ValidationError
 
@@ -148,3 +148,151 @@ def elements_proposes(axe, exercice):
     cles = {c for f in pa.faits(debut, exercice.date_fin) for c, _ in pa.parts(f, axe) if c is not None}
     noms = pa.libelles(axe, list(cles))
     return sorted(((_cle(c), noms.get(c, str(c))) for c in cles), key=lambda x: x[1])
+
+
+def _normaliser_chocs(valeurs, libelle):
+    """Variations de sensibilité saisies par l'utilisateur, en pourcentage."""
+    if valeurs is None:
+        return None
+    resultat = []
+    for valeur in valeurs:
+        try:
+            nombre = Decimal(str(valeur))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationError(f"Variation {libelle} incorrecte.")
+        if not nombre.is_finite() or nombre < Decimal("-100") or nombre > Decimal("1000"):
+            raise ValidationError(f"Chaque variation {libelle} doit être comprise entre -100 % et 1 000 %.")
+        if nombre in resultat:
+            raise ValidationError(f"Les variations {libelle} ne doivent pas être répétées.")
+        resultat.append(nombre)
+    if not 1 <= len(resultat) <= 7:
+        raise ValidationError(f"Saisissez de 1 à 7 variations {libelle}.")
+    return resultat
+
+
+def comparatif(budgets, debut, fin, chocs_produits=None, chocs_charges=None):
+    """Compare des budgets du même exercice et du même axe, mois par mois et en cumul.
+
+    Le réel est lu une seule fois dans les écritures générales validées (classes 6 et 7).
+    Les sensibilités sont des hypothèses volatiles : elles ne créent ni budget, ni écriture,
+    ni prévision persistée.
+    """
+    budgets = list(budgets)
+    if not budgets:
+        raise ValidationError("Sélectionnez au moins un budget.")
+    if len({b.pk for b in budgets}) != len(budgets):
+        raise ValidationError("Un même budget ne peut être sélectionné deux fois.")
+    if len({(b.exercice_id, b.axe) for b in budgets}) != 1:
+        raise ValidationError("Les budgets comparés doivent appartenir au même exercice et au même plan analytique.")
+
+    exercice = budgets[0].exercice
+    if debut > fin:
+        raise ValidationError("La date de début doit précéder la date de fin.")
+    if debut < exercice.date_debut or fin > exercice.date_fin:
+        raise ValidationError("La période doit rester comprise dans l'exercice des budgets.")
+
+    if (chocs_produits is None) != (chocs_charges is None):
+        raise ValidationError("Renseignez les variations Produits et Charges ensemble, ou laissez les deux champs vides.")
+    chocs_produits = _normaliser_chocs(chocs_produits, "des produits")
+    chocs_charges = _normaliser_chocs(chocs_charges, "des charges")
+
+    tous_mois = mois_exercice(exercice)
+    rangs = {(m.year, m.month): i + 1 for i, m in enumerate(tous_mois)}
+    mois = [m for m in tous_mois if debut.replace(day=1) <= m <= fin]
+    reel_mensuel = {(m.year, m.month): {"produits": ZERO, "charges": ZERO} for m in mois}
+
+    axe = budgets[0].axe
+    for fait in pa.faits(debut, fin):
+        cle_mois = (fait["date"].year, fait["date"].month)
+        if cle_mois not in reel_mensuel:
+            continue
+        repartition = pa.parts(fait, axe) if axe else [(None, fait["montant"])]
+        for _element, montant in repartition:
+            if fait["produit"]:
+                reel_mensuel[cle_mois]["produits"] += montant
+            else:
+                reel_mensuel[cle_mois]["charges"] -= montant
+
+    scenarios = []
+    for budget in budgets:
+        lignes = list(budget.lignes.all())
+        mensuel = []
+        cumul_budget_produits = cumul_budget_charges = ZERO
+        cumul_reel_produits = cumul_reel_charges = ZERO
+
+        for date_mois in mois:
+            rang = rangs[(date_mois.year, date_mois.month)]
+            champ = f"m{rang:02d}"
+            budget_produits = sum((getattr(l, champ) for l in lignes if l.produit), ZERO)
+            budget_charges = sum((getattr(l, champ) for l in lignes if not l.produit), ZERO)
+            reel = reel_mensuel[(date_mois.year, date_mois.month)]
+            reel_produits, reel_charges = reel["produits"], reel["charges"]
+            budget_resultat = budget_produits - budget_charges
+            reel_resultat = reel_produits - reel_charges
+            ecart_resultat = reel_resultat - budget_resultat
+
+            cumul_budget_produits += budget_produits
+            cumul_budget_charges += budget_charges
+            cumul_reel_produits += reel_produits
+            cumul_reel_charges += reel_charges
+            mensuel.append({
+                "date": date_mois,
+                "budget_produits": budget_produits,
+                "reel_produits": reel_produits,
+                "budget_charges": budget_charges,
+                "reel_charges": reel_charges,
+                "budget_resultat": budget_resultat,
+                "reel_resultat": reel_resultat,
+                "ecart_resultat": ecart_resultat,
+                "cumul_budget_resultat": cumul_budget_produits - cumul_budget_charges,
+                "cumul_reel_resultat": cumul_reel_produits - cumul_reel_charges,
+                "cumul_ecart_resultat": (
+                    cumul_reel_produits - cumul_reel_charges
+                    - cumul_budget_produits + cumul_budget_charges
+                ),
+            })
+
+        total = {
+            "budget_produits": cumul_budget_produits,
+            "reel_produits": cumul_reel_produits,
+            "budget_charges": cumul_budget_charges,
+            "reel_charges": cumul_reel_charges,
+            "budget_resultat": cumul_budget_produits - cumul_budget_charges,
+            "reel_resultat": cumul_reel_produits - cumul_reel_charges,
+            "ecart_resultat": (
+                cumul_reel_produits - cumul_reel_charges
+                - cumul_budget_produits + cumul_budget_charges
+            ),
+        }
+
+        sensibilite = []
+        if chocs_produits is not None:
+            for choc_produits in chocs_produits:
+                cellules = []
+                for choc_charges in chocs_charges:
+                    resultat = (
+                        total["budget_produits"] * (Decimal("1") + choc_produits / 100)
+                        - total["budget_charges"] * (Decimal("1") + choc_charges / 100)
+                    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    cellules.append({
+                        "choc_charges": choc_charges,
+                        "resultat": resultat,
+                        "ecart_reel": resultat - total["reel_resultat"],
+                    })
+                sensibilite.append({"choc_produits": choc_produits, "cellules": cellules})
+
+        scenarios.append({
+            "budget": budget,
+            "mensuel": mensuel,
+            "total": total,
+            "sensibilite": sensibilite,
+        })
+
+    return {
+        "mois": mois,
+        "scenarios": scenarios,
+        "chocs_produits": chocs_produits or [],
+        "chocs_charges": chocs_charges or [],
+        "axe": axe,
+        "exercice": exercice,
+    }

@@ -23,6 +23,7 @@ urlpatterns = [
     path("plan/<str:axe>/", views_analytique.axe, name="axe"),
     path("plan/<str:axe>/<str:cle>/", views_analytique.element, name="element"),
     path("budgets/", views_budget.budgets, name="budgets"),
+    path("budgets/comparatif/", views_budget.budgets_comparatif, name="budgets_comparatif"),
     path("budgets/<int:pk>/", views_budget.budget, name="budget"),
     path("budgets/<int:pk>/reel/", views_budget.budget_reel, name="budget_reel"),
 ]
