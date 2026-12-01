@@ -1,9 +1,13 @@
 """Tests du pré-contrôle en lecture seule des exports Sage 100 Comptabilité."""
 import csv
+import json
 import re
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
+
+from django.core.management import call_command
 
 from apps.garage.reprise_sage_mae import (
     FICHIERS_MAE_REQUIS,
@@ -221,6 +225,28 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any("dépasse la date d'arrêt" in erreur for erreur in rapport["erreurs"]))
+
+    def test_commande_django_ecrit_le_rapport_et_le_mapping_sans_import(self):
+        rapport_path = self.dossier / "rapport_mae.json"
+        mapping_path = self.dossier / "mapping_comptes.csv"
+        sortie = StringIO()
+
+        call_command(
+            "previsualiser_reprise_sage_comptabilite",
+            str(self.dossier),
+            rapport=str(rapport_path),
+            mapping=str(mapping_path),
+            stdout=sortie,
+        )
+
+        rapport = json.loads(rapport_path.read_text(encoding="utf-8"))
+        with mapping_path.open("r", encoding="utf-8-sig", newline="") as flux:
+            mapping = list(csv.DictReader(flux, delimiter=";"))
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertFalse(rapport["import_erp_autorise"])
+        self.assertEqual(len(mapping), 2)
+        self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in mapping))
+        self.assertIn("Import ERP toujours interdit", sortie.getvalue())
 
     def test_script_sql_mae_est_strictement_en_lecture_seule(self):
         script = Path(__file__).with_name("export_sage100_comptabilite_lecture_seule.sql").read_text(encoding="utf-8")
