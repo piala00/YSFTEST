@@ -191,3 +191,33 @@ class AutorisationsTests(TestCase):
         for action in ("supprimer", "annuler"):
             with self.subTest(action=action):
                 self.assertEqual(self.client.post(url, {"action": action}).status_code, 403)
+
+        # Les routes d'inventaire physique ne sont pas dans le menu : elles
+        # doivent néanmoins hériter du droit Garage > Immobilisations.
+        from django.utils import timezone
+        from apps.garage.models_inventaire import InventairePhysiqueImmobilisation
+
+        campagne = InventairePhysiqueImmobilisation.objects.create(
+            date_inventaire=timezone.localdate(), intitule="Contrôle des droits",
+        )
+        liste_url = reverse("garage:inventaires_physiques")
+        creation_url = reverse("garage:inventaire_physique_creer")
+        detail_url = reverse("garage:inventaire_physique_detail", args=[campagne.pk])
+        export_url = reverse("garage:inventaire_physique_export", args=[campagne.pk])
+
+        self.regler("garage.immobilisations", d.INTERDIT, module="garage")
+        self.assertEqual(self.client.get(liste_url).status_code, 403)
+        self.assertEqual(self.client.get(detail_url).status_code, 403)
+
+        self.regler("garage.immobilisations", d.LECTURE, module="garage")
+        liste = self.client.get(liste_url)
+        self.assertEqual(liste.status_code, 200)
+        self.assertNotContains(liste, "Nouvel inventaire")
+        self.assertEqual(self.client.get(creation_url).status_code, 403)
+        detail = self.client.get(detail_url)
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "consultation seule")
+        self.assertNotContains(detail, 'value="observer"')
+        self.assertNotContains(detail, 'value="cloturer"')
+        self.assertEqual(self.client.post(detail_url, {"action": "cloturer"}).status_code, 403)
+        self.assertEqual(self.client.get(export_url).status_code, 200)

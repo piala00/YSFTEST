@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.text import slugify
 
+from apps.core import droits as d
 from apps.reporting.exports import exporter_excel
 
 from .models_inventaire import (
@@ -22,11 +23,17 @@ def _erreur(request, exc):
     messages.error(request, " ".join(exc.messages) if isinstance(exc, ValidationError) else str(exc))
 
 
+def _peut_modifier(request):
+    droits = getattr(request, "droits", None)
+    return bool(droits and droits.permet("garage.immobilisations", d.ECRIRE))
+
+
 @login_required
 def inventaires_physiques(request):
     inventaires = InventairePhysiqueImmobilisation.objects.prefetch_related("lignes")[:100]
     return render(request, "garage/inventaires_physiques.html", {
         "inventaires": inventaires,
+        "peut_modifier": _peut_modifier(request),
         "aujourdhui": timezone.localdate(),
     })
 
@@ -92,6 +99,7 @@ def inventaire_physique_detail(request, pk):
         "nombre_comptees": sum(1 for ligne in lignes if ligne.present is not None),
         "nombre_absentes": sum(1 for ligne in lignes if ligne.present is False),
         "nombre_anomalies": sum(1 for ligne in lignes if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"]),
+        "peut_modifier": _peut_modifier(request),
         "aujourdhui": timezone.localdate(),
     })
 

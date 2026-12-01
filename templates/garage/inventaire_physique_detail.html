@@ -13,8 +13,10 @@
 </div>
 {% if inventaire.statut == "VALIDE" %}
 <div class="alert alert-success">Inventaire clôturé le {{ inventaire.valide_le|date:"d/m/Y H:i" }}. Les constats sont figés ; aucune écriture comptable n'a été générée automatiquement.</div>
-{% else %}
+{% elif peut_modifier %}
 <div class="alert alert-info">Enregistrez une observation pour chaque bien. La clôture est refusée tant qu'une ligne n'a pas été comptée ou justifiée.</div>
+{% else %}
+<div class="alert alert-secondary">Campagne en cours : consultation seule pour votre profil.</div>
 {% endif %}
 {% for l in lignes %}
 <div class="card card-body mb-2">
@@ -30,7 +32,7 @@
   </div>
   {% if l.ecarts and l.present != None %}<div class="small mt-2"><strong>Écarts :</strong> {{ l.ecarts|join:", " }}</div>{% endif %}
   {% if l.commentaire %}<p class="small mt-2 mb-0">{{ l.commentaire }}</p>{% endif %}
-  {% if inventaire.statut == "BROUILLON" %}
+  {% if inventaire.statut == "BROUILLON" and peut_modifier %}
   <form method="post" class="border-top pt-3 mt-3">
     {% csrf_token %}<input type="hidden" name="action" value="observer"><input type="hidden" name="ligne" value="{{ l.pk }}">
     <div class="row g-2">
@@ -43,14 +45,16 @@
     </div>
     <button class="btn btn-sm btn-outline-primary mt-2">Enregistrer le constat</button>
   </form>
-  {% else %}
+  {% elif l.present != None %}
   <div class="small border-top pt-2 mt-2">Présence : {% if l.present %}Trouvé{% else %}Absent{% endif %} · État : {{ l.get_etat_display|default:"—" }} · Observé le {{ l.observe_le|date:"d/m/Y H:i"|default:"—" }} · Par {{ l.observe_par|default:"—" }}</div>
+  {% else %}
+  <div class="small border-top pt-2 mt-2 text-muted">Observation non saisie.</div>
   {% endif %}
 </div>
 {% empty %}
 <div class="card card-body text-muted">Aucun bien à inventorier.</div>
 {% endfor %}
-{% if inventaire.statut == "BROUILLON" %}
+{% if inventaire.statut == "BROUILLON" and peut_modifier %}
 <form method="post" class="card card-body mt-3">
   {% csrf_token %}<input type="hidden" name="action" value="cloturer">
   <p class="mb-2">La clôture fige toutes les observations. Les écarts restent à traiter dans une procédure comptable distincte après validation.</p>

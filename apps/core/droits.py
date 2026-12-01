@@ -199,6 +199,12 @@ def element_de_la_page(request, module, element_actif=None):
         type_tiers = tiers.type_tiers if tiers else request.GET.get("type", Tiers.CLIENT)
         return "tiers.clients" if type_tiers == Tiers.CLIENT else "tiers.fournisseurs"
     index = _par_nom_url(module)
+    # Les inventaires physiques sont rattachés au même droit Garage > Immobilisations.
+    # Sans cette correspondance, les routes hors menu seraient ignorées par le middleware.
+    if module.code == "garage" and (
+        court == "inventaires_physiques" or court.startswith("inventaire_physique_")
+    ):
+        return index.get("garage:immobilisations")
     # Tous les écrans et traitements d'immobilisations dépendent du même droit
     # « Garage › Structure › Immobilisations », y compris les routes d'action
     # qui ne correspondent pas directement à un lien de menu.
@@ -240,6 +246,8 @@ def operation_demandee(request):
         return SUPPRIMER
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         return ECRIRE
+    if court == "inventaire_physique_creer":
+        return ECRIRE              # le nom français ne suit pas le suffixe Django _create
     if court.endswith(("_create", "_update")) or court in ("article_parametres", "reglement_rattacher"):
         return ECRIRE              # ouvrir un formulaire de saisie, c'est déjà écrire
     if court.startswith("immobilisation_") and court != "immobilisation_detail":
