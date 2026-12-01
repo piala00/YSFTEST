@@ -176,10 +176,15 @@ class BudgetReelTests(TestCase):
         ])
         response = self.client.get(f"{reverse('analytique:budgets_comparatif')}?{params}")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["resultats"]["scenarios"]), 2)
+        scenarios = {s["budget"].nom: s for s in response.context["resultats"]["scenarios"]}
+        self.assertEqual(len(scenarios), 2)
         self.assertEqual(
-            response.context["resultats"]["scenarios"][0]["sensibilite"][2]["cellules"][0]["resultat"],
+            scenarios["Scénario prudent"]["sensibilite"][2]["cellules"][0]["resultat"],
             D("9200.00"),
+        )
+        self.assertEqual(
+            scenarios["Scénario ambitieux"]["sensibilite"][2]["cellules"][0]["resultat"],
+            D("12200.00"),
         )
         self.assertContains(response, "Hypothèses non comptabilisées")
         self.assertEqual(LigneBudget.objects.count(), lignes_avant)
