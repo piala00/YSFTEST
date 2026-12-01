@@ -409,6 +409,23 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertEqual([ligne["compte_source_sage"] for ligne in lignes], ["2450000", "2845000"])
 
+    def test_mapping_ignore_les_comptes_de_total_non_imputables(self):
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": "2000000", "CG_Type": "1",
+            "CG_Intitule": "Total immobilisations", "N_Nature": "11",
+        })
+        self._ecrire_tous()
+        rapport = auditer_dossier_mae(self.dossier)
+
+        lignes = generer_modele_mapping_comptes(rapport)
+        resultat = valider_mapping_comptes(
+            rapport, self._mapping_rempli(), self._comptes_erp(),
+        )
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual([ligne["compte_source_sage"] for ligne in lignes], ["2450000", "2845000"])
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
     def test_commande_controle_mapping_rempli_contre_le_plan_erp_sans_import(self):
         rapport_path = self.dossier / "rapport_mapping.json"
         mapping_path = self.dossier / "mapping_rempli.csv"
