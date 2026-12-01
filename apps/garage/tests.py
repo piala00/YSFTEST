@@ -1,11 +1,11 @@
 import datetime
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 
 from apps.commercial.models import Tiers
 from apps.comptabilite.models import Journal, LigneEcriture
@@ -2091,45 +2091,30 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 302)
 
 
+class InventairePhysiqueLectureSeuleTests(TestCase):
+    """Les campagnes et observations ne peuvent jamais être écrites dans une copie."""
 
-class AtomicAliasInventaireTests(SimpleTestCase):
-    """Les verrous d'inventaire doivent être portés par la base réellement ciblée."""
+    def test_observation_refuse_copie_miroir(self):
+        from apps.garage.models_inventaire import enregistrer_observation_inventaire
 
-    def test_transaction_utilise_alias_de_l_objet(self):
-        from apps.garage.models_inventaire import _atomic_sur_base_argument
+        ligne = SimpleNamespace(pk=1, _state=SimpleNamespace(db="miroir"))
+        with self.assertRaisesMessage(ValidationError, "lecture"):
+            enregistrer_observation_inventaire(ligne, present=True, etat="CONFORME")
 
-        objet = SimpleNamespace(_state=SimpleNamespace(db="miroir"))
-        contexte = MagicMock()
-        contexte.__exit__.return_value = False
+    def test_cloture_refuse_copie_miroir(self):
+        from apps.garage.models_inventaire import cloturer_inventaire_physique
 
-        @_atomic_sur_base_argument
-        def operation(instance):
-            return instance
+        inventaire = SimpleNamespace(pk=1, _state=SimpleNamespace(db="miroir"))
+        with self.assertRaisesMessage(ValidationError, "lecture"):
+            cloturer_inventaire_physique(inventaire)
 
-        with patch(
-            "apps.garage.models_inventaire.transaction.atomic",
-            return_value=contexte,
-        ) as atomic:
-            self.assertIs(operation(objet), objet)
-
-        atomic.assert_called_once_with(using="miroir")
-        contexte.__enter__.assert_called_once_with()
-        contexte.__exit__.assert_called_once_with(None, None, None)
-
-    def test_identifiant_seul_utilise_la_base_par_defaut(self):
-        from apps.garage.models_inventaire import _atomic_sur_base_argument
-
-        contexte = MagicMock()
-        contexte.__exit__.return_value = False
-
-        @_atomic_sur_base_argument
-        def operation(identifiant):
-            return identifiant
+    def test_ouverture_refuse_la_saisie_pendant_la_synchronisation_sage(self):
+        from apps.garage.models_inventaire import ouvrir_inventaire_physique
 
         with patch(
-            "apps.garage.models_inventaire.transaction.atomic",
-            return_value=contexte,
-        ) as atomic:
-            self.assertEqual(operation(17), 17)
-
-        atomic.assert_called_once_with(using="default")
+            "apps.core.synchronisation.verifier_saisie",
+            side_effect=ValidationError("saisie interdite"),
+        ) as verifier:
+            with self.assertRaisesMessage(ValidationError, "saisie interdite"):
+                ouvrir_inventaire_physique(datetime.date.today(), "Inventaire fictif")
+        verifier.assert_called_once_with("la saisie du garage")
