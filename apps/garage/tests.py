@@ -2516,3 +2516,48 @@ class ImmobilisationsTests(TestCase):
         self.assertNotIn(str(annule.uid).encode("ascii"), response.content)
         self.assertNotIn(annule.reference.encode("ascii"), response.content)
         self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+
+    def test_compteurs_inventaire_reutilisent_le_prefetch_sans_requete_par_campagne(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique,
+            enregistrer_bien_decouvert_inventaire,
+            annuler_bien_decouvert_inventaire,
+            InventairePhysiqueImmobilisation,
+        )
+
+        campagnes = [
+            ouvrir_inventaire_physique(timezone.localdate(), f"Campagne compteur {index}")
+            for index in range(3)
+        ]
+        actifs = []
+        for index, campagne in enumerate(campagnes):
+            actifs.append(enregistrer_bien_decouvert_inventaire(
+                campagne, designation=f"Bien découvert {index}", etat="CONFORME",
+            ))
+        annuler_bien_decouvert_inventaire(actifs[1], "Doublon de recette.")
+
+        with CaptureQueriesContext(connection) as capture:
+            chargees = list(
+                InventairePhysiqueImmobilisation.objects
+                .prefetch_related("lignes", "biens_decouverts")
+                .filter(pk__in=[campagne.pk for campagne in campagnes])
+                .order_by("pk")
+            )
+            compteurs = [
+                (campagne.nombre_lignes, campagne.nombre_comptees,
+                 campagne.nombre_absentes, campagne.nombre_biens_decouverts,
+                 campagne.nombre_anomalies)
+                for campagne in chargees
+            ]
+
+        # Une requête pour les campagnes, une pour les lignes et une pour
+        # les découvertes. Les propriétés ne doivent pas ajouter de COUNT
+        # corrélé par inventaire.
+        self.assertEqual(len(capture), 3, [q["sql"] for q in capture.captured_queries])
+        self.assertEqual([c[3] for c in compteurs], [1, 0, 1])
+        self.assertEqual([c[4] for c in compteurs], [1, 0, 1])
+

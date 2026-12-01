@@ -67,13 +67,17 @@ class InventairePhysiqueImmobilisation(models.Model):
 
     @property
     def nombre_biens_decouverts(self):
-        return self.biens_decouverts.filter(annule_le__isnull=True).count()
+        # Utiliser la collection préchargée lorsque la liste d'inventaires
+        # fait un prefetch_related("biens_decouverts"). Un filter().count()
+        # contourne le cache Django et déclenche une requête par campagne.
+        return sum(1 for bien in self.biens_decouverts.all() if bien.annule_le is None)
 
     @property
     def nombre_anomalies(self):
+        biens_actifs = sum(1 for bien in self.biens_decouverts.all() if bien.annule_le is None)
         return (
             sum(1 for ligne in self.lignes.all() if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"])
-            + self.biens_decouverts.filter(annule_le__isnull=True).count()
+            + biens_actifs
         )
 
 
