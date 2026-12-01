@@ -13,9 +13,9 @@ def main():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "erp.settings")
     import django
     django.setup()
-    from apps.garage import models, models_magasin, validation
+    from apps.garage import models, models_magasin, validation, views_inventaire
     from apps.reporting import exports
-    modules = [models, models_magasin, validation, exports]
+    modules = [models, models_magasin, validation, views_inventaire, exports]
     for module in modules:
         if Path(module.__file__).suffix.lower() != ".pyd":
             raise AssertionError(f"Module non natif : {module.__name__}")

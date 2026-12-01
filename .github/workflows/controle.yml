@@ -39,6 +39,8 @@ jobs:
           python-version: "3.13"
           cache: pip
       - run: pip install -r requirements.txt tblib
+      - name: Vérifier la cohérence des migrations Garage
+        run: python manage.py makemigrations garage --check --dry-run
       - name: Vérifier l'affectation stable des classes SQL Server
         run: python -m unittest tests.test_sqlserver_runner_partition -v
       - name: Vérifier la copie contrôlée du code dans l'installateur Windows
