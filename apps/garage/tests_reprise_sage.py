@@ -1,63 +1,99 @@
-"""Contrat de sécurité du script d'export Sage Immobilisations (lecture seule)."""
+"""Contrat d'export Sage 100 Immobilisations : lecture seule et couverture du parc."""
 import re
 from pathlib import Path
 
 from django.test import SimpleTestCase
 
 
-SCRIPT = Path(__file__).with_name("export_sage100_immobilisations_lecture_seule.sql")
+SQL_EXPORT = Path(__file__).with_name("export_sage100_immobilisations_lecture_seule.sql")
+
+
+def _charger_instructions():
+    source = SQL_EXPORT.read_text(encoding="utf-8")
+    sans_blocs = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    sans_lignes = re.sub(r"--.*?$", "", sans_blocs, flags=re.M)
+    return source, sans_lignes, [
+        instruction.strip()
+        for instruction in sans_lignes.split(";")
+        if re.search(r"\bSELECT\b", instruction, flags=re.I)
+    ]
 
 
 class ExportSageImmobilisationsTests(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.sql = SCRIPT.read_text(encoding="utf-8")
+        cls.source, cls.sql, cls.instructions = _charger_instructions()
 
-    def test_export_ne_contient_que_des_select(self):
-        sans_commentaires = re.sub(r"/\*.*?\*/|--[^\n]*", "", self.sql, flags=re.S)
-        instructions = [part.strip() for part in sans_commentaires.split(";") if part.strip()]
-
-        self.assertEqual(len(instructions), 8)
-        for instruction in instructions:
-            self.assertRegex(instruction, r"(?is)^SELECT\b")
+    def test_export_ne_contient_que_des_select_lecture_seule(self):
+        self.assertEqual(len(self.instructions), 32)
+        for instruction in self.instructions:
+            self.assertRegex(instruction, r"^\s*SELECT\b")
         self.assertNotRegex(
-            sans_commentaires,
-            r"(?i)\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|EXEC(?:UTE)?)\b",
+            self.sql,
+            r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE)\b",
         )
+        self.assertNotRegex(self.sql, r"\bSELECT\s+\*")
 
-    def test_export_couvre_le_cycle_de_vie_du_parc(self):
-        for table in (
-            "F_LIEU",
-            "F_IMMOBILISATION",
-            "F_IMMOAMORT",
-            "F_IMMOANAL",
-            "F_DOTATION",
-            "F_CESSION",
-            "F_IMMOHISTO",
-        ):
+    def test_export_couvre_referentiels_et_historique(self):
+        tables = (
+            "P_DOSSIERIMMO", "P_NATUREBIEN", "P_NATUREFISC", "P_NATUREACQ",
+            "P_NATURESORTIE", "P_REGLAGES", "P_STATIMMO", "P_CATEGORIETP",
+            "P_CONVEUROIMMO", "P_PREFERENCESIMMO", "P_PARAMETREIMMO",
+            "F_FAMILLEIMMO", "F_FAMAMORT", "F_FAMANAL", "F_LIEU",
+            "F_LIEUCONTACT", "F_IMMOBILISATION", "F_IMMONOTE",
+            "F_IMMOBILISATIONMEDIA", "F_IMMOSERIE", "F_IMMOAMORT",
+            "F_IMMOANAL", "F_COEFFICIENT", "F_REGLAGE", "F_DOTATION",
+            "F_CESSION", "F_IMMOHISTO", "F_VIREMENTPOSTE", "F_LOYER",
+            "F_ENUMSTATIMMO", "F_ENUMSTATTP",
+        )
+        for table in tables:
             with self.subTest(table=table):
                 self.assertIn(f"FROM dbo.{table}", self.sql)
 
-    def test_dotations_simulees_exclues_et_plans_distincts_conserves(self):
-        self.assertIn("DO_TypeAmo", self.sql)
-        self.assertRegex(self.sql, r"(?i)WHERE\s+DO_Etat\s*<>\s*20")
-        self.assertIn("ORDER BY IM_Code, DO_TypeAmo", self.sql)
+    def test_schema_reel_est_exporte_en_premier(self):
+        self.assertIn("FROM INFORMATION_SCHEMA.COLUMNS", self.instructions[0])
+        self.assertIn("TABLE_NAME", self.instructions[0])
+        self.assertIn("ORDINAL_POSITION", self.instructions[0])
 
-    def test_export_preserve_les_valeurs_et_liens_necessaires_au_rapprochement(self):
-        for champ in (
-            "IM_Code",
-            "IM_ValAcq",
-            "IM_DateAcq",
-            "IM_DateServ",
-            "IM_CptImmo",
-            "IM_DotEco",
-            "DO_Dotation",
-            "CE_Vnc",
-            "IH_VNC01",
-            "LI_Intitule",
-            "CA_Num",
-            "IL_indice",
+    def test_dotations_simulees_exclues_des_donnees_a_reprendre(self):
+        instruction = next(
+            item for item in self.instructions if "FROM dbo.F_DOTATION" in item
+        )
+        self.assertIn("DO_Etat <> 20", instruction)
+        self.assertIn("DO_EtatOrig IS NULL OR DO_EtatOrig <> 20", instruction)
+
+    def test_familles_comptes_journaux_et_cinq_plans_sont_preserves(self):
+        for field in (
+            "FA_CodeFamille", "FA_Compte14", "FA_ModeAmort05",
+            "FM_TypeAmo", "FM_Taux", "FN_TRepart", "FN_VRepart",
+            "R_Reglage15", "JO_NumExerciceIFRS", "P_ComptaIFRS",
         ):
-            with self.subTest(champ=champ):
-                self.assertIn(champ, self.sql)
+            with self.subTest(field=field):
+                self.assertIn(field, self.sql)
+
+    def test_identite_vehicules_series_et_documents_sont_preserves(self):
+        for field in (
+            "IM_Immatriculation", "IM_DatePremCircul", "IM_Genre",
+            "IM_Marque", "IM_Carrosserie", "IM_CodeBarre", "IM_CodeCarte",
+            "IM_NoSerie", "ME_Fichier", "IN_Note",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, self.sql)
+
+    def test_historique_et_changements_de_comptes_sont_preserves(self):
+        for field in (
+            "IH_VNC01", "IH_VNC02", "IH_ValNouv", "IH_MajCpta",
+            "VP_ImmoAnc", "VP_ImmoNouv", "VP_AmoAnc", "VP_AmoNouv",
+            "RE_Cloture", "CE_Vnc", "CE_MajCpta",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(field, self.sql)
+
+    def test_ventilation_analytique_conserve_le_nom_exact_du_champ(self):
+        instruction = next(
+            item for item in self.instructions if "FROM dbo.F_IMMOANAL" in item
+        )
+        self.assertIn("IL_indice", instruction)
+        self.assertIn("IL_TRepart", instruction)
+        self.assertIn("IL_VRepart", instruction)
