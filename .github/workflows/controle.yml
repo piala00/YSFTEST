@@ -204,7 +204,7 @@ jobs:
       - name: Tests ciblés — cessions et mises au rebut des immobilisations (SQL Server)
         if: matrix.shard == 0
         timeout-minutes: 4
-        run: python -u manage.py test apps.garage.tests.ImmobilisationsTests apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_ajout_ligne_concurrent_avec_cloture_est_serialise apps.garage.tests_pneus.PneusTests apps.garage.tests_pneus.PneusConcurrentTests --noinput -v2
+        run: python -u manage.py test apps.garage.tests.ImmobilisationsTests apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_ajout_ligne_concurrent_avec_cloture_est_serialise apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_ajout_bien_non_reference_concurrent_avec_cloture_est_serialise apps.garage.tests_pneus.PneusTests apps.garage.tests_pneus.PneusConcurrentTests --noinput -v2
       - name: Tests ciblés — activité des chauffeurs (SQL Server)
         if: matrix.shard == 0
         timeout-minutes: 4

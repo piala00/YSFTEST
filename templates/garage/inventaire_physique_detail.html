@@ -51,7 +51,7 @@
       <div class="col-md-2"><label class="form-label small">Emplacement</label><input class="form-control form-control-sm" name="emplacement_constate" maxlength="100"></div>
       <div class="col-md-1"><label class="form-label small">Véhicule</label><input class="form-control form-control-sm" name="vehicule_immatriculation_constatee" maxlength="30"></div>
       <div class="col-md-2"><label class="form-label small">État</label><select class="form-select form-select-sm" name="etat" required><option value="CONFORME">Conforme</option><option value="A_REPARER">À réparer</option><option value="HORS_SERVICE">Hors service</option><option value="A_VERIFIER">À vérifier</option></select></div>
-      <div class="col-md-2"><label class="form-label small">Estimation (FCFA)</label><input class="form-control form-control-sm" name="valeur_estimee" inputmode="numeric" placeholder="Facultatif"></div>
+      <div class="col-md-2"><label class="form-label small">Estimation (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="valeur_estimee" inputmode="numeric" placeholder="Facultatif"></div>
       <div class="col-md-10"><label class="form-label small">Commentaire / provenance</label><input class="form-control form-control-sm" name="commentaire" maxlength="250"></div>
     </div>
     <button class="btn btn-sm btn-outline-primary mt-2">Enregistrer le bien trouvé</button>

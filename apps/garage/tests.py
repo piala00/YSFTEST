@@ -1952,6 +1952,10 @@ class ImmobilisationsTests(TestCase):
         jour = timezone.localdate()
         inventaire = ouvrir_inventaire_physique(jour, "Parc découvert sans fiche")
         self.assertEqual(inventaire.lignes.count(), 0)
+        with self.assertRaisesMessage(ValidationError, "inventaire vide"):
+            cloturer_inventaire_physique(inventaire)
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.BROUILLON)
         nombre_actifs = Immobilisation.objects.count()
         nombre_ecritures = Ecriture.objects.count()
         identifiant = uuid.uuid4()
@@ -1971,6 +1975,11 @@ class ImmobilisationsTests(TestCase):
 
         self.assertEqual(rejoue.pk, bien.pk)
         self.assertEqual(BienNonReferenceInventorie.objects.filter(inventaire=inventaire).count(), 1)
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.nombre_lignes, 1)
+        self.assertEqual(inventaire.nombre_comptees, 1)
+        self.assertEqual(inventaire.nombre_anomalies, 1)
+        self.assertEqual(inventaire.nombre_absentes, 0)
         self.assertEqual(Immobilisation.objects.count(), nombre_actifs)
         self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
         self.assertEqual(bien.valeur_estimee, Decimal("350000"))
@@ -1983,6 +1992,21 @@ class ImmobilisationsTests(TestCase):
                 inventaire, uid=uuid.uuid4(), designation="Autre matériel découvert",
             )
         self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+    def test_bien_trouve_sans_fiche_refuse_estimation_negative_ou_non_finie(self):
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            enregistrer_bien_non_reference_inventorie, ouvrir_inventaire_physique,
+        )
+
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Validation des estimations")
+        for valeur in ("-1", "NaN", "Infinity"):
+            with self.subTest(valeur=valeur), self.assertRaises(ValidationError):
+                enregistrer_bien_non_reference_inventorie(
+                    inventaire, uid=uuid.uuid4(), designation="Matériel fictif",
+                    etat="CONFORME", valeur_estimee=valeur,
+                )
 
     def test_bien_trouve_sans_fiche_refuse_la_reutilisation_uid_avec_un_autre_contenu(self):
         from django.core.exceptions import ValidationError

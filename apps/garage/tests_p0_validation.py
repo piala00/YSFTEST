@@ -302,3 +302,71 @@ class ValidationGarageConcurrenteP0Tests(DonneesGarageP0, TransactionTestCase):
             self.assertEqual(ordre.cout_comptabilise, 2000)
             self.assertIsNone(ordre.ecriture_id)
             self.assertEqual(Ecriture.objects.count() - nombre_ecritures, 1)
+
+    def test_ajout_bien_non_reference_concurrent_avec_cloture_est_serialise(self):
+        from apps.garage.models_inventaire import (
+            BienNonReferenceInventorie, InventairePhysiqueImmobilisation,
+            cloturer_inventaire_physique, enregistrer_bien_non_reference_inventorie,
+            ouvrir_inventaire_physique,
+        )
+
+        inventaire = ouvrir_inventaire_physique(self.date, "Inventaire concurrent fictif")
+        self.assertEqual(inventaire.lignes.count(), 0)
+        uid = uuid.uuid4()
+        nombre_ecritures = Ecriture.objects.count()
+        barriere = Barrier(2, timeout=20)
+
+        def ajouter():
+            close_old_connections()
+            try:
+                connexion = connections["default"]
+                with connexion.cursor() as curseur:
+                    if connexion.vendor in ("microsoft", "mssql"):
+                        curseur.execute("SET LOCK_TIMEOUT 15000")
+                    elif connexion.vendor == "postgresql":
+                        curseur.execute("SET lock_timeout = '15s'")
+                courant = InventairePhysiqueImmobilisation.objects.get(pk=inventaire.pk)
+                barriere.wait()
+                try:
+                    enregistrer_bien_non_reference_inventorie(
+                        courant, uid=uid, designation="Groupe électrogène découvert",
+                        reference_constatee="OBS-CONCURRENT", etat="CONFORME",
+                    )
+                    return "ajoute"
+                except ValidationError:
+                    return "refuse"
+            finally:
+                connections["default"].close()
+
+        def cloturer():
+            close_old_connections()
+            try:
+                connexion = connections["default"]
+                with connexion.cursor() as curseur:
+                    if connexion.vendor in ("microsoft", "mssql"):
+                        curseur.execute("SET LOCK_TIMEOUT 15000")
+                    elif connexion.vendor == "postgresql":
+                        curseur.execute("SET lock_timeout = '15s'")
+                courant = InventairePhysiqueImmobilisation.objects.get(pk=inventaire.pk)
+                barriere.wait()
+                try:
+                    cloturer_inventaire_physique(courant)
+                    return "cloture"
+                except ValidationError:
+                    return "refuse"
+            finally:
+                connections["default"].close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(ajouter), pool.submit(cloturer)]
+            resultats = [future.result(timeout=45) for future in futures]
+
+        self.assertEqual(resultats[0], "ajoute")
+        self.assertIn(resultats[1], ("cloture", "refuse"))
+        inventaire.refresh_from_db()
+        self.assertEqual(BienNonReferenceInventorie.objects.filter(inventaire=inventaire).count(), 1)
+        if resultats[1] == "cloture":
+            self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.VALIDE)
+        else:
+            self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.BROUILLON)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)

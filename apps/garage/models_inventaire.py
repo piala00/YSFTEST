@@ -55,15 +55,18 @@ class InventairePhysiqueImmobilisation(models.Model):
 
     @property
     def nombre_lignes(self):
-        return self.lignes.count() + self.biens_non_references.count()
+        return len(self.lignes.all()) + len(self.biens_non_references.all())
 
     @property
     def nombre_comptees(self):
-        return self.lignes.filter(present__isnull=False).count() + self.biens_non_references.count()
+        return (
+            sum(1 for ligne in self.lignes.all() if ligne.present is not None)
+            + len(self.biens_non_references.all())
+        )
 
     @property
     def nombre_absentes(self):
-        return self.lignes.filter(present=False).count()
+        return sum(1 for ligne in self.lignes.all() if ligne.present is False)
 
     @property
     def nombre_anomalies(self):
@@ -71,7 +74,7 @@ class InventairePhysiqueImmobilisation(models.Model):
             1 for ligne in self.lignes.all()
             if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"]
         )
-        return anomalies + self.biens_non_references.count()
+        return anomalies + len(self.biens_non_references.all())
 
 
 class LigneInventairePhysiqueImmobilisation(models.Model):
@@ -218,8 +221,14 @@ class BienNonReferenceInventorie(models.Model):
             erreurs["etat"] = "Choisissez l'état physique constaté."
         elif self.etat != LigneInventairePhysiqueImmobilisation.CONFORME and not self.commentaire.strip():
             erreurs["commentaire"] = "Commentez un bien à réparer, hors service ou à vérifier."
-        if self.valeur_estimee is not None and self.valeur_estimee < ZERO:
-            erreurs["valeur_estimee"] = "L'estimation ne peut pas être négative."
+        if self.valeur_estimee is not None:
+            try:
+                estimation = Decimal(str(self.valeur_estimee))
+            except (InvalidOperation, TypeError, ValueError):
+                erreurs["valeur_estimee"] = "L'estimation doit être un montant numérique."
+            else:
+                if not estimation.is_finite() or estimation < ZERO:
+                    erreurs["valeur_estimee"] = "L'estimation doit être un montant fini et positif ou nul."
         if erreurs:
             raise ValidationError(erreurs)
 
@@ -325,6 +334,8 @@ def enregistrer_bien_non_reference_inventorie(
             estimation = Decimal(str(valeur_estimee).strip().replace(" ", "").replace(",", "."))
         except (InvalidOperation, TypeError, ValueError):
             raise ValidationError("L'estimation doit être un montant numérique.") from None
+        if not estimation.is_finite():
+            raise ValidationError("L'estimation doit être un montant fini.")
 
     valeurs = {
         "reference_constatee": (reference_constatee or "").strip(),

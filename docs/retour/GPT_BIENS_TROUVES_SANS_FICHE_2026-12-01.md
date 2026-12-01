@@ -24,6 +24,12 @@ L'estimation est explicitement marquée « non comptabilisée ». Aucun compte, 
 
 Aucun actif n'est créé, aucune fiche existante n'est modifiée, aucune écriture n'est générée. La reconnaissance comptable éventuelle doit passer par une procédure séparée, avec pièces justificatives et validation de la comptabilité. Le QR/barcode et l'application mobile hors ligne restent des lots distincts.
 
+## Concurrence et performances
+
+- L'ajout et la clôture prennent le verrou de la campagne dans le même ordre ; le test concurrent SQL Server vérifie qu'un bien ne peut pas être ajouté après une clôture réussie et qu'une campagne vide ne peut pas être clôturée.
+- Le listing précharge les lignes d'actifs et les constats non référencés ; les compteurs parcourent les objets préchargés pour éviter une requête par campagne.
+- Les estimations non finies et négatives sont refusées côté service et modèle.
+
 ## Tests ajoutés
 
 - Campagne sans actif inscrit, ajout d'un bien non référencé, clôture et refus d'ajout après clôture.

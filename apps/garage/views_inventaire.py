@@ -32,7 +32,9 @@ def _peut_modifier(request):
 
 @login_required
 def inventaires_physiques(request):
-    inventaires = InventairePhysiqueImmobilisation.objects.prefetch_related("lignes")[:100]
+    inventaires = InventairePhysiqueImmobilisation.objects.prefetch_related(
+        "lignes", "biens_non_references",
+    )[:100]
     return render(request, "garage/inventaires_physiques.html", {
         "inventaires": inventaires,
         "peut_modifier": _peut_modifier(request),
@@ -48,10 +50,14 @@ def inventaire_physique_creer(request):
             inventaire = ouvrir_inventaire_physique(
                 date_inventaire, request.POST.get("intitule", ""), utilisateur=request.user,
             )
-            messages.success(
-                request,
-                f"Inventaire {inventaire.reference} ouvert : {inventaire.nombre_lignes} bien(s) à compter.",
-            )
+            if inventaire.nombre_lignes:
+                message = f"Inventaire {inventaire.reference} ouvert : {inventaire.nombre_lignes} constat(s) à suivre."
+            else:
+                message = (
+                    f"Inventaire {inventaire.reference} ouvert : aucun actif inscrit au registre "
+                    "à cette date ; vous pouvez déclarer les biens trouvés sans fiche."
+                )
+            messages.success(request, message)
             return redirect("garage:inventaire_physique_detail", pk=inventaire.pk)
         except (ValidationError, ValueError) as exc:
             _erreur(request, exc)
@@ -62,12 +68,7 @@ def inventaire_physique_creer(request):
 
 @login_required
 def inventaire_physique_detail(request, pk):
-    inventaire = get_object_or_404(
-        InventairePhysiqueImmobilisation.objects.prefetch_related(
-            "lignes__immobilisation", "biens_non_references__observe_par",
-        ),
-        pk=pk,
-    )
+    inventaire = get_object_or_404(InventairePhysiqueImmobilisation, pk=pk)
     if request.method == "POST":
         try:
             action = request.POST.get("action", "")
@@ -135,10 +136,7 @@ def inventaire_physique_detail(request, pk):
 @login_required
 def inventaire_physique_export(request, pk):
     """Exporte les actifs et les biens découverts sans fiche, sans écriture comptable."""
-    inventaire = get_object_or_404(
-        InventairePhysiqueImmobilisation.objects.prefetch_related("biens_non_references__observe_par"),
-        pk=pk,
-    )
+    inventaire = get_object_or_404(InventairePhysiqueImmobilisation, pk=pk)
     lignes = inventaire.lignes.select_related(
         "immobilisation", "observe_par",
     ).order_by("numero", "pk")
