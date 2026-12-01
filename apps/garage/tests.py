@@ -2246,7 +2246,7 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(reponse.status_code, 302)
         page = self.client.get(url)
         self.assertContains(page, "Compresseur sans numéro patrimonial")
-        self.assertContains(page, "Bien découvert sans fiche")
+        self.assertContains(page, "Biens découverts sans fiche")
         self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
 
     def test_export_excel_inclut_les_biens_decouverts_sans_fiche_comme_texte(self):
