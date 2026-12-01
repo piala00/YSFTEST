@@ -199,12 +199,12 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
     def test_script_sql_mae_est_strictement_en_lecture_seule(self):
         script = Path(__file__).with_name("export_sage100_comptabilite_lecture_seule.sql").read_text(encoding="utf-8")
-        sans_commentaires = re.sub(r"/\\*.*?\\*/|--.*?$", "", script, flags=re.S | re.M)
+        sans_commentaires = re.sub(r"/\*.*?\*/|--.*?$", "", script, flags=re.S | re.M)
 
-        self.assertEqual(len(re.findall(r"\\bSELECT\\b", sans_commentaires, flags=re.I)), 8)
+        self.assertEqual(len(re.findall(r"\bSELECT\b", sans_commentaires, flags=re.I)), 8)
         self.assertNotRegex(
             sans_commentaires,
-            r"\\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\\b",
+            r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\b",
         )
         for champ in ("EC_NoLink", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
             self.assertIn(champ, sans_commentaires)
