@@ -309,6 +309,9 @@ class Immobilisation(models.Model):
     emplacement = models.CharField(max_length=100, blank=True)
     date_acquisition = models.DateField()
     date_mise_en_service = models.DateField(null=True, blank=True)
+    reprise_sage_a_rapprocher = models.BooleanField(
+        "Reprise Sage à rapprocher", default=False, editable=False,
+    )
     valeur_origine = models.DecimalField("Valeur d'origine (FCFA)", max_digits=14, decimal_places=0)
     valeur_residuelle = models.DecimalField("Valeur résiduelle (FCFA)", max_digits=14, decimal_places=0, default=ZERO)
     duree_mois = models.PositiveIntegerField("Durée d'utilisation (mois)", null=True, blank=True)
@@ -576,6 +579,10 @@ def comptabiliser_ajustement_depreciation(
 
     pk = getattr(immobilisation, "pk", immobilisation)
     fiche = Immobilisation.objects.select_for_update().select_related("vehicule").get(pk=pk)
+    if fiche.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 et les dépréciations Sage avant toute évaluation comptable."
+        )
     affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
         immobilisation_nouvelle=fiche,
     ).first()
@@ -954,6 +961,10 @@ def calculer_dotation(
     immobilisation, date_debut, date_fin, unites_oeuvre_consommees=None,
 ):
     """Calcule la dotation du mode retenu, sans créer d'écriture comptable."""
+    if immobilisation.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 et les dotations Sage avant tout calcul d'amortissement."
+        )
     if not date_debut or not date_fin or date_fin < date_debut:
         raise ValidationError("Indiquez une période valide.")
     if not immobilisation.date_mise_en_service or not immobilisation.duree_mois:
@@ -1007,6 +1018,10 @@ def comptabiliser_dotation(
         "compte_immobilisation", "compte_amortissement", "compte_dotation", "journal", "vehicule",
     ).get(pk=pk)
     fiche.full_clean()
+    if fiche.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 et les dotations Sage avant toute dotation."
+        )
     sortie_en_cours = SortieImmobilisation.objects.filter(immobilisation=fiche).first()
     if sortie_en_cours:
         if sortie_en_cours.ecriture_sortie_id:
@@ -1397,6 +1412,10 @@ def enregistrer_cession(
     fiche = Immobilisation.objects.select_for_update().select_related(
         "compte_immobilisation", "compte_amortissement", "vehicule",
     ).get(pk=pk)
+    if fiche.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 et les dotations Sage avant toute sortie du patrimoine."
+        )
     if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
         raise ValidationError("Une cession ou sortie est déjà enregistrée pour cette immobilisation.")
     affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(

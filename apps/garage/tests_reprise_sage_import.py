@@ -3,11 +3,16 @@ import csv
 import tempfile
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import TestCase
 
 from apps.comptabilite.models import Compte, Ecriture, Journal
-from apps.garage.models_magasin import DotationAmortissement, Immobilisation
+from apps.garage.models_magasin import (
+    DotationAmortissement, Immobilisation, calculer_dotation,
+    comptabiliser_dotation, comptabiliser_ajustement_depreciation,
+    comptabiliser_sortie,
+)
 from apps.garage.models_reprise_sage import RepriseSageImmobilisation
 from apps.garage.reprise_sage_csv import FICHIERS_REQUIS, auditer_dossier
 from apps.garage.reprise_sage_import import importer_immobilisations_sage
@@ -175,6 +180,7 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertEqual(fiche.designation, "Autocar")
         self.assertEqual(fiche.valeur_origine, 12500000)
         self.assertEqual(fiche.compte_immobilisation, self.compte_immo)
+        self.assertTrue(fiche.reprise_sage_a_rapprocher)
         self.assertIsNone(fiche.compte_amortissement_id)
         self.assertIsNone(fiche.compte_dotation_id)
         self.assertIsNone(fiche.journal_id)
@@ -279,3 +285,19 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertFalse(resultat["import_fiches_erp_autorise"])
         self.assertEqual(Immobilisation.objects.count(), 0)
         self.assertEqual(RepriseSageImmobilisation.objects.count(), 0)
+
+    def test_operations_comptables_bloquees_jusqua_rapprochement_ouverture(self):
+        self._importer(appliquer=True)
+        fiche = Immobilisation.objects.get()
+        with self.assertRaisesMessage(ValidationError, "Rapprochez les soldes"):
+            calculer_dotation(fiche, fiche.date_mise_en_service, fiche.date_mise_en_service)
+        with self.assertRaisesMessage(ValidationError, "Rapprochez les soldes"):
+            comptabiliser_dotation(fiche.pk, fiche.date_mise_en_service, fiche.date_mise_en_service)
+        with self.assertRaisesMessage(ValidationError, "Rapprochez les soldes"):
+            comptabiliser_ajustement_depreciation(
+                fiche.pk, fiche.date_acquisition, 1000, None, None, None,
+            )
+        with self.assertRaisesMessage(ValidationError, "Rapprochez les soldes"):
+            comptabiliser_sortie(
+                fiche.pk, "CESSION", fiche.date_acquisition, None, None,
+            )

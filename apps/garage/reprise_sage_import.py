@@ -123,6 +123,7 @@ def _empreinte_erp_fiche(fiche):
         "emplacement": fiche.emplacement,
         "date_acquisition": fiche.date_acquisition,
         "date_mise_en_service": fiche.date_mise_en_service,
+        "reprise_sage_a_rapprocher": fiche.reprise_sage_a_rapprocher,
         "valeur_origine": fiche.valeur_origine,
         "valeur_residuelle": fiche.valeur_residuelle,
         "duree_mois": fiche.duree_mois,
@@ -412,6 +413,7 @@ def importer_immobilisations_sage(
             "emplacement": emplacement,
             "date_acquisition": date_acquisition,
             "date_mise_en_service": date_service,
+            "reprise_sage_a_rapprocher": True,
             "valeur_origine": valeur,
             "valeur_residuelle": residuel,
             "duree_mois": None,
@@ -520,7 +522,7 @@ def importer_immobilisations_sage(
 
     champs_modifiables = [
         "designation", "reference_serie", "emplacement", "date_acquisition",
-        "date_mise_en_service", "valeur_origine", "valeur_residuelle",
+        "date_mise_en_service", "reprise_sage_a_rapprocher", "valeur_origine", "valeur_residuelle",
         "duree_mois", "mode_amortissement", "compte_immobilisation",
         "compte_amortissement", "compte_dotation", "journal", "vehicule",
         "modifie_le",

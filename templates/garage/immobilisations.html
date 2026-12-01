@@ -13,12 +13,12 @@
 {% for i in fiches %}
 <tr>
   <td><a href="{% url 'garage:immobilisation_detail' i.pk %}">{{ i.numero }}</a></td>
-  <td>{{ i.designation }}{% if i.vehicule %}<div class="text-muted small">{{ i.vehicule.immatriculation }}</div>{% endif %}</td>
+  <td>{{ i.designation }}{% if i.reprise_sage_a_rapprocher %}<div><span class="badge bg-warning text-dark">Reprise Sage — soldes à rapprocher</span></div>{% endif %}{% if i.vehicule %}<div class="text-muted small">{{ i.vehicule.immatriculation }}</div>{% endif %}</td>
   <td>{{ i.date_acquisition|date:"d/m/Y" }}</td>
   <td>{{ i.date_mise_en_service|date:"d/m/Y"|default:"—" }}</td>
   <td class="num">{{ i.valeur_origine|montant }}</td>
-  <td class="num">{{ i.amortissements_cumules|montant }}</td>
-  <td class="num fw-semibold">{{ i.valeur_nette_comptable|montant }}</td><td>{% if i.sortie and i.sortie.ecriture_sortie_id %}<span class="badge bg-secondary">{{ i.sortie.get_type_sortie_display }} · {{ i.sortie.date_sortie|date:"d/m/Y" }}</span>{% elif i.sortie %}<span class="badge bg-warning text-dark">Cession facturée · sortie en attente</span>{% else %}<span class="badge bg-success">En service</span>{% endif %}</td>
+  <td class="num">{% if i.reprise_sage_a_rapprocher %}<span class="text-warning">À reprendre</span>{% else %}{{ i.amortissements_cumules|montant }}{% endif %}</td>
+  <td class="num fw-semibold">{% if i.reprise_sage_a_rapprocher %}<span class="badge bg-warning text-dark">VNC indisponible</span>{% else %}{{ i.valeur_nette_comptable|montant }}{% endif %}</td><td>{% if i.sortie and i.sortie.ecriture_sortie_id %}<span class="badge bg-secondary">{{ i.sortie.get_type_sortie_display }} · {{ i.sortie.date_sortie|date:"d/m/Y" }}</span>{% elif i.sortie %}<span class="badge bg-warning text-dark">Cession facturée · sortie en attente</span>{% else %}<span class="badge bg-success">En service</span>{% endif %}</td>
 </tr>
 {% empty %}
 <tr><td colspan="8" class="text-center text-muted p-4">Aucune immobilisation. Les achats affectés à « Matériel durable » apparaîtront ici après validation.</td></tr>

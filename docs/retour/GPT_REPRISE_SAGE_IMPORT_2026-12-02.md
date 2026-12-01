@@ -47,3 +47,13 @@ Application après validation du rapport :
 
 Les tests automatisés utilisent des CSV synthétiques et une base Django migrée.
 Aucune base Sage réelle n'a été importée ni modifiée dans cette recette.
+
+
+## Sécurité de la phase d'ouverture
+
+Chaque fiche créée porte le marqueur technique « reprise Sage à rapprocher ».
+La liste et la fiche détail n'affichent pas la VNC comme définitive et signalent
+les amortissements/dépréciations à reprendre. Les calculs et écritures de
+dotation, dépréciation et sortie sont bloqués tant que les soldes d'ouverture
+et les dotations historiques ne sont pas rapprochés. Le marqueur ne peut être
+levé que par une phase comptable ultérieure, après contrôle des comptes 2/28/29.
