@@ -1,6 +1,6 @@
 /*
 ERP Transport Afrique Centrale — pré-contrôle du grand livre Sage 100 (.MAE)
-Référence : Sage 100 V12.10, Structure des bases Sage 100, actualisation janvier 2026.
+Références de structure : Sage 100 V8.00 (manuel 2021) et V12.10 (manuel 2026).
 
 LECTURE SEULE. Le script ne crée, ne modifie ni ne supprime aucune donnée.
 Exécuter dans la base comptable .MAE, après vérification du nom de base.
@@ -16,8 +16,9 @@ EXPORTER CHAQUE GRILLE DE RÉSULTATS DANS UN CSV DISTINCT :
 08_mouvements_journaux.csv
 
 Avant les exports, contrôler le premier résultat (INFORMATION_SCHEMA.COLUMNS).
-Ce script cible les champs documentés de Sage 100 V12.10. Pour V9/V11, comparer
-le schéma réel et adapter les colonnes manquantes avant d'exécuter les autres SELECT.
+Ce script utilise les champs présents dans la documentation Sage 100 V8.00 (2021)
+et V12.10 (2026). Le contrôle COL_LENGTH ci-dessous arrête le script avant les
+exports si une colonne requise manque dans l'installation V9/V11/V12 réelle.
 
 La date d'arrêt est facultative : NULL = toutes les écritures disponibles ;
 remplacer NULL par une date ISO, par exemple '2026-12-31', pour borner les exports.
@@ -44,18 +45,60 @@ WHERE TABLE_SCHEMA = 'dbo'
   )
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
+-- Arrêt explicite si le schéma local ne possède pas tous les champs utilisés.
+IF COL_LENGTH('dbo.F_COMPTEG', 'CG_Num') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEG', 'CG_Type') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEG', 'CG_Intitule') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEG', 'N_Nature') IS NULL
+   OR COL_LENGTH('dbo.F_JOURNAUX', 'JO_Num') IS NULL
+   OR COL_LENGTH('dbo.F_JOURNAUX', 'JO_Intitule') IS NULL
+   OR COL_LENGTH('dbo.F_JOURNAUX', 'CG_Num') IS NULL
+   OR COL_LENGTH('dbo.F_JOURNAUX', 'JO_Type') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEA', 'N_Analytique') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEA', 'CA_Num') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEA', 'CA_Intitule') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEA', 'CA_Type') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEGA', 'CG_Num') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEGA', 'N_Analytique') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEGA', 'CA_Num') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEGA', 'CG_ATRepart') IS NULL
+   OR COL_LENGTH('dbo.F_COMPTEGA', 'CG_AVRepart') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'JO_Num') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_No') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'JM_Date') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Jour') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Date') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Piece') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_RefPiece') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'CG_Num') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'CT_Num') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Intitule') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Sens') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Montant') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_CType') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_ANType') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREC', 'EC_Cloture') IS NULL
+   OR COL_LENGTH('dbo.F_JMOUV', 'JO_Num') IS NULL
+   OR COL_LENGTH('dbo.F_JMOUV', 'JM_Date') IS NULL
+   OR COL_LENGTH('dbo.F_JMOUV', 'JM_Cloture') IS NULL
+   OR COL_LENGTH('dbo.F_JMOUV', 'JM_Impression') IS NULL
+BEGIN
+    THROW 51000, 'Schéma Sage .MAE incompatible : consulter le premier résultat INFORMATION_SCHEMA.COLUMNS avant tout export.', 1;
+END;
+
 -- 02. Plan comptable : comptes généraux, nature et type (détail/total).
-SELECT CG_Num, CG_Type, CG_Intitule, N_Nature, CG_Sommeil
+SELECT CG_Num, CG_Type, CG_Intitule, N_Nature
 FROM dbo.F_COMPTEG
 ORDER BY CG_Num, CG_Type;
 
 -- 03. Journaux : code, libellé, type et compte de trésorerie éventuel.
-SELECT JO_Num, JO_Intitule, CG_Num, JO_Type, JO_NumPiece
+SELECT JO_Num, JO_Intitule, CG_Num, JO_Type
 FROM dbo.F_JOURNAUX
 ORDER BY JO_Num;
 
 -- 04. Sections analytiques : le numéro de plan fait partie de l'identité.
-SELECT N_Analytique, CA_Num, CA_Intitule, CA_Type, N_Analyse, CA_Sommeil
+SELECT N_Analytique, CA_Num, CA_Intitule, CA_Type
 FROM dbo.F_COMPTEA
 ORDER BY N_Analytique, CA_Num, CA_Type;
 
@@ -82,8 +125,7 @@ SELECT
     e.EC_Montant,
     ISNULL(e.EC_CType, 0) AS EC_CType,
     ISNULL(e.EC_ANType, 0) AS EC_ANType,
-    e.EC_Cloture,
-    e.EC_Norme
+    e.EC_Cloture
 FROM dbo.F_ECRITUREC AS e
 WHERE e.CG_Num LIKE '2%'
   AND (
