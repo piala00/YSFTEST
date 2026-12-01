@@ -75,9 +75,9 @@ FROM dbo.F_IMMOAMORT
 ORDER BY IM_Code, IA_TypeAmo, IA_Annee;
 
 -- 05 — Ventilations analytiques attachées aux immobilisations.
-SELECT IM_Code, IL_Indice, N_Analytique, CA_Num, IL_TRepart, IL_VRepart
+SELECT IM_Code, IL_indice, N_Analytique, CA_Num, IL_TRepart, IL_VRepart
 FROM dbo.F_IMMOANAL
-ORDER BY IM_Code, IL_Indice, N_Analytique, CA_Num;
+ORDER BY IM_Code, IL_indice, N_Analytique, CA_Num;
 
 -- 06 — Dotations historiques.
 -- DO_Etat = 20 correspond aux simulations : elles sont exclues de la reprise.
