@@ -1,0 +1,190 @@
+"""Validation explicite du mapping des comptes Sage vers le plan ERP.
+
+Cette étape est une barrière de contrôle en lecture seule. Elle ne crée aucune
+fiche d'immobilisation et n'autorise jamais l'import comptable.
+"""
+from pathlib import Path
+import unicodedata
+
+from .reprise_sage_csv import ErreurExportCSV, _lire_csv
+
+
+CHAMPS_MAPPING_REQUIS = (
+    "compte_source_sage",
+    "compte_erp_cible",
+    "role_comptable_a_valider",
+    "validation",
+)
+
+ROLES_COMPTABLES = {
+    "IMMOBILISATION",
+    "AMORTISSEMENT",
+    "DEPRECIATION",
+    "DOTATION",
+    "REPRISE_DEPRECIATION",
+    "AUTRE",
+}
+
+
+def _normaliser(valeur):
+    texte = unicodedata.normalize("NFKD", str(valeur or ""))
+    return "".join(caractere for caractere in texte if not unicodedata.combining(caractere)).strip().upper()
+
+
+def _prefixe_compatible(numero, role):
+    if role == "IMMOBILISATION":
+        return numero.startswith("2") and not numero.startswith(("28", "29"))
+    prefixes = {
+        "AMORTISSEMENT": "28",
+        "DEPRECIATION": "29",
+        "DOTATION": "68",
+        "REPRISE_DEPRECIATION": "79",
+    }
+    prefixe = prefixes.get(role)
+    return prefixe is None or numero.startswith(prefixe)
+
+
+def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
+    """Contrôle un mapping rempli manuellement contre .MAE et le plan ERP actif.
+
+    Chaque compte source issu du rapport .IMO doit apparaître exactement une
+    fois. Les comptes cibles peuvent être partagés par plusieurs sources, mais
+    doivent exister et être actifs. Les rôles imposent les classes SYSCOHADA
+    attendues ; AUTRE reste possible uniquement avec une approbation explicite.
+    """
+    erreurs = []
+    avertissements = [
+        "Contrôle de mapping en lecture seule : aucune fiche, dotation ou écriture n'est créée.",
+        "Une validation du mapping ne vaut pas autorisation d'import ; l'importateur transactionnel reste désactivé.",
+    ]
+    resultat = {
+        "source": "Mapping Sage 100 .IMO/.MAE vers le plan comptable ERP",
+        "mode": "CONTROLE_MAPPING_LECTURE_SEULE",
+        "lignes_mapping": 0,
+        "comptes_sources_attendus": 0,
+        "comptes_sources_valides": 0,
+        "comptes_cibles_distincts": 0,
+        "correspondances": [],
+        "erreurs": erreurs,
+        "avertissements": avertissements,
+        "mapping_valide": False,
+        "import_erp_autorise": False,
+        "statut": "MAPPING_A_CORRIGER",
+    }
+
+    if not isinstance(rapport_mae, dict) or not rapport_mae.get("controle_source_ok"):
+        erreurs.append("Le rapport .MAE doit être contrôlé sans erreur.")
+    rapprochement = rapport_mae.get("rapprochement_immobilisations", {}) if isinstance(rapport_mae, dict) else {}
+    if not rapprochement.get("effectue"):
+        erreurs.append("Le rapport .MAE doit contenir le rapprochement d'un rapport .IMO contrôlé.")
+
+    sources = sorted({
+        str(code or "").strip()
+        for code in rapprochement.get("comptes_sources", [])
+        if str(code or "").strip()
+    }) if isinstance(rapprochement, dict) else []
+    resultat["comptes_sources_attendus"] = len(sources)
+    if not sources:
+        erreurs.append("Aucun compte source .IMO n'est disponible pour le mapping.")
+
+    comptes_mae = {}
+    if isinstance(rapport_mae, dict):
+        comptes_mae = rapport_mae.get("comptes", {}).get("par_code", {}) or {}
+    for code in sources:
+        compte_source = comptes_mae.get(code)
+        if compte_source is None:
+            erreurs.append(f"Compte source Sage absent du plan .MAE : {code}.")
+        elif str(compte_source.get("type", "")) != "0":
+            erreurs.append(f"Compte source Sage non imputable (type Total) : {code}.")
+
+    cibles = {}
+    for compte in comptes_erp or []:
+        numero = str(compte.get("numero", "") or "").strip()
+        if numero:
+            cibles[numero] = {
+                "intitule": str(compte.get("intitule", "") or ""),
+                "actif": bool(compte.get("actif", False)),
+            }
+
+    chemin = Path(chemin_mapping).expanduser()
+    if not chemin.is_file():
+        erreurs.append(f"Fichier de mapping absent : {chemin}.")
+        resultat["erreurs"] = erreurs
+        return resultat
+    try:
+        entetes, lignes, _, encodage = _lire_csv(chemin, "auto")
+    except (OSError, ErreurExportCSV) as exc:
+        erreurs.append(f"Fichier de mapping illisible : {exc}.")
+        resultat["erreurs"] = erreurs
+        return resultat
+
+    manquantes = [champ for champ in CHAMPS_MAPPING_REQUIS if champ not in entetes]
+    if manquantes:
+        erreurs.append("Colonnes de mapping absentes : " + ", ".join(manquantes) + ".")
+        resultat["erreurs"] = erreurs
+        return resultat
+
+    resultat["lignes_mapping"] = len(lignes)
+    resultat["encodage_mapping"] = encodage
+    sources_attendues = set(sources)
+    sources_vues = set()
+    cibles_utilisees = set()
+
+    for index, ligne in enumerate(lignes, start=2):
+        source = str(ligne.get("compte_source_sage", "") or "").strip()
+        cible = str(ligne.get("compte_erp_cible", "") or "").strip()
+        role = _normaliser(ligne.get("role_comptable_a_valider", ""))
+        validation = _normaliser(ligne.get("validation", ""))
+
+        if not source:
+            erreurs.append(f"Mapping ligne {index} : compte_source_sage vide.")
+            continue
+        if source in sources_vues:
+            erreurs.append(f"Mapping ligne {index} : compte source dupliqué {source}.")
+            continue
+        sources_vues.add(source)
+        if source not in sources_attendues:
+            erreurs.append(f"Mapping ligne {index} : compte source absent du rapport .IMO : {source}.")
+        if not cible:
+            erreurs.append(f"Mapping ligne {index} : compte_erp_cible obligatoire pour {source}.")
+            continue
+        if not cible.isdigit():
+            erreurs.append(f"Mapping ligne {index} : compte ERP non numérique ({cible!r}).")
+            continue
+        compte_cible = cibles.get(cible)
+        if compte_cible is None:
+            erreurs.append(f"Mapping ligne {index} : compte ERP inexistant : {cible}.")
+            continue
+        if not compte_cible["actif"]:
+            erreurs.append(f"Mapping ligne {index} : compte ERP inactif : {cible}.")
+        if role not in ROLES_COMPTABLES:
+            erreurs.append(
+                f"Mapping ligne {index} : rôle invalide pour {source}; rôles admis : "
+                + ", ".join(sorted(ROLES_COMPTABLES)) + "."
+            )
+        elif role != "AUTRE":
+            if not _prefixe_compatible(source, role):
+                erreurs.append(f"Mapping ligne {index} : le rôle {role} ne correspond pas à la classe du compte Sage {source}.")
+            if not _prefixe_compatible(cible, role):
+                erreurs.append(f"Mapping ligne {index} : le compte ERP {cible} n'appartient pas à la classe attendue pour {role}.")
+        if validation != "APPROUVE":
+            erreurs.append(f"Mapping ligne {index} : approbation explicite APPROUVE requise pour {source}.")
+
+        cibles_utilisees.add(cible)
+        resultat["correspondances"].append({
+            "compte_source_sage": source,
+            "compte_erp_cible": cible,
+            "intitule_erp": compte_cible["intitule"],
+            "role": role,
+            "validation": validation,
+        })
+
+    absents = sorted(sources_attendues - sources_vues)
+    if absents:
+        erreurs.append("Comptes sources sans correspondance : " + ", ".join(absents[:30]) + ".")
+    resultat["comptes_sources_valides"] = len(sources_vues & sources_attendues)
+    resultat["comptes_cibles_distincts"] = len(cibles_utilisees)
+    resultat["mapping_valide"] = not erreurs and len(sources_vues) == len(sources_attendues)
+    resultat["import_erp_autorise"] = False
+    resultat["statut"] = "MAPPING_CONTROLE_A_VALIDER_PAR_EXPERT_COMPTABLE" if resultat["mapping_valide"] else "MAPPING_A_CORRIGER"
+    return resultat

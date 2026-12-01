@@ -101,3 +101,25 @@ Le pré-contrôle applique donc une règle prudente :
 - Une famille dupliquée est rejetée et ne peut fournir de compte candidat non ambigu.
 
 Le rapport .MAE expose les soldes des comptes candidats dans une rubrique distincte de celle des comptes individuels. Les écarts restent indicatifs et ne déclenchent aucune affectation ni écriture. Cette distinction évite de confondre un défaut de saisie de la fiche, une valeur par défaut de famille et une modification volontaire du compte sur le bien.
+
+## Validation explicite du mapping des comptes avant import
+
+Après les rapports .IMO et .MAE contrôlés, compléter le CSV de mapping produit par la commande de prévisualisation. Chaque compte source doit avoir une cible ERP active, un rôle explicite et la valeur APPROUVE dans la colonne validation.
+
+Commande de contrôle (lecture seule) :
+
+    python manage.py valider_mapping_reprise_sage_immobilisations "D:\Exports\rapport_mae.json" "D:\Exports\mapping_comptes.csv" --rapport "D:\Exports\mapping_controle.json"
+
+Rôles admis et classes attendues :
+
+- IMMOBILISATION : compte source et cible de classe 2, hors comptes 28 et 29.
+- AMORTISSEMENT : comptes 28.
+- DEPRECIATION : comptes 29.
+- DOTATION : comptes 68.
+- REPRISE_DEPRECIATION : comptes 79.
+- AUTRE : autre rôle explicitement documenté et approuvé.
+
+Les cibles peuvent être regroupées : plusieurs comptes Sage peuvent pointer vers un même compte ERP si cette décision est validée. En revanche, un compte source ne peut apparaître qu'une seule fois. Le contrôle refuse les sources absentes du rapport .IMO, les comptes cibles inexistants ou inactifs, les rôles incompatibles et les lignes non approuvées.
+
+Cette commande valide uniquement le mapping. Elle ne crée aucune immobilisation, ne génère aucune dotation et ne passe aucune écriture. L'import transactionnel idempotent reste une étape distincte, conditionnée au rapprochement réel des soldes 2/28/29 et à l'approbation métier.
+
