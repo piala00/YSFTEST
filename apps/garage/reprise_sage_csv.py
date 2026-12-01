@@ -222,6 +222,7 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "relations_orphelines": {},
         "comptes_sources": [],
         "sections_analytiques_sources": [],
+        "sections_analytiques_par_plan": [],
         "valeur_origine_par_compte_immo": {},
         "valeur_origine_par_famille": {},
         "immobilisations_sans_compte_immo": 0,
@@ -358,9 +359,21 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
             if valeur:
                 comptes.add(valeur)
     rapport["comptes_sources"] = sorted(comptes)
+    ventilations_analytiques = tables.get("23_ventilations_analytiques.csv", [])
     rapport["sections_analytiques_sources"] = sorted(
-        _valeurs(tables.get("23_ventilations_analytiques.csv", []), "CA_Num")
+        _valeurs(ventilations_analytiques, "CA_Num")
     )
+    rapport["sections_analytiques_par_plan"] = [
+        {"N_Analytique": plan, "CA_Num": code}
+        for plan, code in sorted({
+            (
+                ligne.get("N_Analytique", "").strip(),
+                ligne.get("CA_Num", "").strip(),
+            )
+            for ligne in ventilations_analytiques
+            if ligne.get("N_Analytique", "").strip() and ligne.get("CA_Num", "").strip()
+        })
+    ]
 
     repartition_origine = _repartir_valeur_origine(actifs)
     total_origine = repartition_origine["total"]
