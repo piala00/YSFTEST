@@ -680,7 +680,10 @@ def generer_modele_mapping_comptes(rapport: dict) -> list[dict]:
     """Construit un modèle vide sans jamais inventer une cible SYSCOHADA."""
     rapprochement = rapport.get("rapprochement_immobilisations", {})
     comptes = rapport.get("comptes", {}).get("par_code", {})
-    codes = {code for code in comptes if _cle(code).startswith("2")}
+    codes = {
+        code for code, source in comptes.items()
+        if _cle(code).startswith("2") and source.get("type") == 0
+    }
     codes.update(_cle(code) for code in rapprochement.get("comptes_sources", []) if _cle(code))
     lignes = []
     for code in sorted(codes):
@@ -716,7 +719,10 @@ def valider_mapping_comptes(
 
     comptes_source = rapport.get("comptes", {}).get("par_code", {})
     rapprochement = rapport.get("rapprochement_immobilisations", {})
-    codes_sources = {_cle(code) for code in comptes_source if _cle(code).startswith("2")}
+    codes_sources = {
+        _cle(code) for code, info in comptes_source.items()
+        if _cle(code).startswith("2") and info.get("type") == 0
+    }
     codes_sources.update(
         _cle(code) for code in rapprochement.get("comptes_sources", []) if _cle(code)
     )
