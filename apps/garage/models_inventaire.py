@@ -248,14 +248,27 @@ def enregistrer_observation_inventaire(
     """Enregistre le constat physique en conservant le snapshot comptable initial."""
     pk = getattr(ligne, "pk", ligne)
     ligne_modele = LigneInventairePhysiqueImmobilisation
+    if pk is None:
+        relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
     if getattr(getattr(ligne, "_state", None), "db", None) not in (None, "default"):
         relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
+
+    # Toutes les opérations verrouillent d'abord la campagne, puis ses lignes.
+    # La clôture suit déjà cet ordre ; le conserver ici évite un interblocage
+    # observation (ligne -> campagne) contre clôture (campagne -> lignes).
     if not isinstance(ligne, ligne_modele):
-        ligne = ligne_modele.objects.get(pk=pk)
-    relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
-    inventaire = InventairePhysiqueImmobilisation.objects.select_for_update().get(pk=ligne.inventaire_id)
+        ligne = ligne_modele.objects.only("inventaire_id").get(pk=pk)
+    inventaire = InventairePhysiqueImmobilisation.objects.get(pk=ligne.inventaire_id)
+    relire_piece(inventaire, "Cet inventaire", requis=True)
     if inventaire.statut != InventairePhysiqueImmobilisation.BROUILLON:
         raise ValidationError("Cet inventaire est déjà clôturé ; ses observations sont immuables.")
+
+    # Relire la ligne après le verrou parent : on ne conserve aucune valeur
+    # d'observation potentiellement périmée fournie par l'écran.
+    ligne = ligne_modele.objects.get(pk=pk, inventaire_id=inventaire.pk)
+    relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
+    if ligne.inventaire_id != inventaire.pk:
+        raise ValidationError("Cette ligne ne fait plus partie de cet inventaire.")
     courante = ligne
     if present not in (True, False):
         raise ValidationError("Indiquez si le bien a été retrouvé.")

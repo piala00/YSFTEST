@@ -1899,6 +1899,44 @@ class ImmobilisationsTests(TestCase):
                 reference_serie_constatee="", emplacement_constate="Bureau siège",
             )
 
+    def test_observation_verrouille_campagne_avant_ligne(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_observation_inventaire,
+            LigneInventairePhysiqueImmobilisation,
+        )
+
+        jour = timezone.localdate()
+        fiche = self.fiche(
+            designation="Compresseur verrouillage",
+            date_acquisition=jour - datetime.timedelta(days=30),
+            date_mise_en_service=jour - datetime.timedelta(days=30),
+        )
+        inventaire = ouvrir_inventaire_physique(jour, "Ordre de verrouillage")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+
+        with CaptureQueriesContext(connection) as capture:
+            enregistrer_observation_inventaire(
+                ligne, present=True,
+                etat=LigneInventairePhysiqueImmobilisation.CONFORME,
+            )
+
+        requetes = [q["sql"].lower() for q in capture.captured_queries]
+        verrou_campagne = next(
+            i for i, sql in enumerate(requetes)
+            if "garage_inventairephysiqueimmobilisation" in sql
+        )
+        verrou_ligne = next(
+            i for i, sql in enumerate(requetes)
+            if "garage_ligneinventairephysiqueimmobilisation" in sql
+        )
+        self.assertLess(
+            verrou_campagne, verrou_ligne,
+            "L'observation doit verrouiller la campagne avant sa ligne, comme la clôture.",
+        )
+
     def test_inventaire_physique_signale_serie_emplacement_et_etat_sans_corriger_fiche(self):
         from django.utils import timezone
         from apps.comptabilite.models import Ecriture
