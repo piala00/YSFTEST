@@ -1,0 +1,319 @@
+"""Audit en lecture seule des exports CSV Sage 100 Immobilisations (.IMO).
+
+Ce module ne dépend pas de Django et ne touche à aucune base. Il vérifie les
+fichiers issus de export_sage100_immobilisations_lecture_seule.sql avant toute
+étude de correspondance ou reprise dans l'ERP.
+"""
+from __future__ import annotations
+
+import csv
+import io
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+
+COMPTES_FAMILLE = tuple(f"FA_Compte{i:02d}" for i in range(1, 15))
+COMPTES_IMMOBILISATION = tuple(f"IM_Compte{i:02d}" for i in range(1, 15))
+
+# Fichiers indispensables au contrôle des identités, des plans, des mouvements
+# historiques et des liens. Les autres jeux du script SQL restent exportés mais
+# ne conditionnent pas ce premier audit.
+FICHIERS_REQUIS = {
+    "13_familles.csv": ("FA_CodeFamille",) + COMPTES_FAMILLE,
+    "14_familles_amortissement.csv": ("FA_CodeFamille", "FM_TypeAmo", "FM_Annee", "FM_Taux"),
+    "15_familles_analytique.csv": (
+        "FA_CodeFamille", "FN_Indice", "N_Analytique", "CA_Num", "FN_TRepart", "FN_VRepart",
+    ),
+    "16_lieux.csv": ("LI_No",),
+    "18_immobilisations.csv": (
+        "IM_Code", "IM_Intitule", "FA_CodeFamille", "LI_No", "IM_ValAcq", "IM_CptImmo",
+    ) + COMPTES_IMMOBILISATION,
+    "20_documents.csv": ("IM_Code", "ME_Fichier"),
+    "21_numeros_serie.csv": ("IM_Code", "IM_NoSerie"),
+    "22_plans_amortissement.csv": ("IM_Code", "IA_TypeAmo", "IA_Annee", "IA_Taux"),
+    "23_ventilations_analytiques.csv": (
+        "IM_Code", "IL_indice", "N_Analytique", "CA_Num", "IL_TRepart", "IL_VRepart",
+    ),
+    "26_dotations.csv": (
+        "IM_Code", "DO_TypeAmo", "DO_DebutExo", "DO_FinExo", "DO_Etat", "DO_EtatOrig", "DO_Dotation",
+    ),
+    "27_cessions.csv": ("IM_Code", "CE_Date", "CE_Vnc", "CE_MajCpta"),
+    "28_historiques.csv": ("IM_Code", "IH_Date", "IH_Type", "IH_ValPrec", "IH_ValNouv", "IH_MajCpta"),
+    "29_virements_poste.csv": ("IM_Code", "VP_Date", "VP_ImmoAnc", "VP_ImmoNouv", "VP_AmoAnc", "VP_AmoNouv"),
+}
+
+FICHIERS_LIES = (
+    "20_documents.csv",
+    "21_numeros_serie.csv",
+    "22_plans_amortissement.csv",
+    "23_ventilations_analytiques.csv",
+    "26_dotations.csv",
+    "27_cessions.csv",
+    "28_historiques.csv",
+    "29_virements_poste.csv",
+)
+
+
+class ErreurExportCSV(ValueError):
+    """Un jeu de résultats CSV est illisible ou ne respecte pas son contrat."""
+
+
+def _decoder(contenu: bytes) -> tuple[str, str]:
+    for encodage in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            return contenu.decode(encodage), encodage
+        except UnicodeDecodeError:
+            continue
+    raise ErreurExportCSV("encodage non reconnu (UTF-8, UTF-16 ou Windows-1252 attendu)")
+
+
+def _lire_csv(chemin: Path, separateur: str = "auto") -> tuple[list[str], list[dict[str, str]], str, str]:
+    texte, encodage = _decoder(chemin.read_bytes())
+    if not texte.strip():
+        raise ErreurExportCSV("fichier vide, en-tête absent")
+
+    if separateur == "auto":
+        echantillon = "\n".join(texte.splitlines()[:25])
+        try:
+            dialecte = csv.Sniffer().sniff(echantillon, delimiters=",;\t")
+            delimiteur = dialecte.delimiter
+        except csv.Error:
+            delimiteur = ","
+    else:
+        delimiteur = separateur
+
+    lecteur = csv.DictReader(io.StringIO(texte), delimiter=delimiteur)
+    if not lecteur.fieldnames:
+        raise ErreurExportCSV("en-tête CSV absent")
+    entetes = [str(nom or "").strip().lstrip("\ufeff") for nom in lecteur.fieldnames]
+    if any(not nom for nom in entetes):
+        raise ErreurExportCSV("une colonne possède un nom vide")
+    doublons = [nom for nom, nombre in Counter(entetes).items() if nombre > 1]
+    if doublons:
+        raise ErreurExportCSV("colonnes dupliquées : " + ", ".join(sorted(doublons)))
+    lecteur.fieldnames = entetes
+
+    lignes = []
+    for numero, ligne in enumerate(lecteur, start=2):
+        extras = ligne.pop(None, None)
+        if extras and any(str(valeur or "").strip() for valeur in extras):
+            raise ErreurExportCSV(f"ligne {numero} : colonnes supplémentaires détectées")
+        normalisee = {cle: str(valeur or "").strip() for cle, valeur in ligne.items() if cle is not None}
+        if any(normalisee.values()):
+            lignes.append(normalisee)
+    return entetes, lignes, delimiteur, encodage
+
+
+def _decimaliser(valeur: str) -> Decimal:
+    texte = (valeur or "").strip().replace("\u00a0", "").replace(" ", "")
+    if not texte:
+        return Decimal("0")
+    if "," in texte and "." in texte:
+        if texte.rfind(",") > texte.rfind("."):
+            texte = texte.replace(".", "").replace(",", ".")
+        else:
+            texte = texte.replace(",", "")
+    elif "," in texte:
+        texte = texte.replace(",", ".")
+    try:
+        nombre = Decimal(texte)
+    except InvalidOperation as exc:
+        raise ValueError(f"montant non numérique : {valeur!r}") from exc
+    if not nombre.is_finite():
+        raise ValueError(f"montant non fini : {valeur!r}")
+    return nombre
+
+
+def _valeurs(lignes: list[dict[str, str]], champ: str) -> set[str]:
+    return {ligne.get(champ, "").strip() for ligne in lignes if ligne.get(champ, "").strip()}
+
+
+def _ajouter_orphelins(erreurs: list[str], nom: str, lignes: list[dict[str, str]],
+                       codes_actifs: set[str], champ: str = "IM_Code") -> dict:
+    orphelins = sorted({ligne.get(champ, "").strip() for ligne in lignes
+                        if ligne.get(champ, "").strip() and ligne.get(champ, "").strip() not in codes_actifs})
+    if orphelins:
+        exemples = ", ".join(orphelins[:10])
+        erreurs.append(f"{nom} : {len(orphelins)} référence(s) inconnue(s) ({exemples}).")
+    return {"nombre": len(orphelins), "exemples": orphelins[:10]}
+
+
+def auditer_dossier(dossier, separateur: str = "auto") -> dict:
+    """Retourne un rapport source sans créer ni modifier de données ERP/Sage.
+
+    Le séparateur accepte auto, virgule, point-virgule ou tabulation.
+    """
+    racine = Path(dossier).expanduser()
+    erreurs: list[str] = []
+    avertissements = [
+        "Prévisualisation strictement en lecture seule : aucune base ni écriture comptable n'est modifiée.",
+        "Les plans Sage restent distincts ; aucun plan économique, fiscal, natif ou IFRS n'est fusionné.",
+        "La correspondance des comptes et journaux doit être validée avec la base comptable .MAE.",
+        "Le rapprochement des soldes des comptes 2/28 est obligatoire avant toute reprise comptable.",
+    ]
+    rapport = {
+        "source": "Sage 100 Immobilisations (.IMO)",
+        "mode": "PREVISUALISATION_LECTURE_SEULE",
+        "dossier": str(racine),
+        "fichiers": {},
+        "immobilisations": 0,
+        "plans": {"lignes": 0, "types_distincts": [], "lignes_par_type": {}},
+        "dotations": {"lignes": 0, "lignes_par_plan": {}},
+        "mouvements": {"cessions": 0, "historiques": 0, "virements_poste": 0},
+        "relations_orphelines": {},
+        "comptes_sources": [],
+        "sections_analytiques_sources": [],
+        "totaux_source_fcfa": {"valeur_origine": "0", "dotations": "0"},
+        "erreurs": erreurs,
+        "avertissements": avertissements,
+        "controle_source_ok": False,
+        "import_erp_autorise": False,
+        "statut": "SOURCE_A_CORRIGER",
+    }
+
+    if not racine.is_dir():
+        erreurs.append(f"Le dossier d'export n'existe pas ou n'est pas un répertoire : {racine}")
+        return rapport
+
+    tables: dict[str, list[dict[str, str]]] = {}
+    for nom, colonnes_requises in FICHIERS_REQUIS.items():
+        chemin = racine / nom
+        if not chemin.is_file():
+            erreurs.append(f"Fichier requis absent : {nom}.")
+            continue
+        try:
+            entetes, lignes, delimiteur, encodage = _lire_csv(chemin, separateur)
+        except (OSError, ErreurExportCSV) as exc:
+            erreurs.append(f"{nom} : {exc}")
+            continue
+        manquantes = [colonne for colonne in colonnes_requises if colonne not in entetes]
+        if manquantes:
+            erreurs.append(f"{nom} : colonnes requises absentes : {', '.join(manquantes)}.")
+            continue
+        tables[nom] = lignes
+        rapport["fichiers"][nom] = {
+            "lignes": len(lignes),
+            "separateur": "TAB" if delimiteur == "\t" else delimiteur,
+            "encodage": encodage,
+        }
+
+    actifs = tables.get("18_immobilisations.csv", [])
+    rapport["immobilisations"] = len(actifs)
+    codes_liste = [ligne.get("IM_Code", "").strip() for ligne in actifs]
+    codes_vides = sum(not code for code in codes_liste)
+    if codes_vides:
+        erreurs.append(f"18_immobilisations.csv : {codes_vides} fiche(s) sans IM_Code.")
+    doublons = sorted(code for code, nombre in Counter(code for code in codes_liste if code).items() if nombre > 1)
+    if doublons:
+        erreurs.append("18_immobilisations.csv : IM_Code dupliqués : " + ", ".join(doublons[:10]) + ".")
+    if tables and not actifs:
+        erreurs.append("18_immobilisations.csv : aucune immobilisation à contrôler.")
+    codes_actifs = {code for code in codes_liste if code}
+
+    familles = _valeurs(tables.get("13_familles.csv", []), "FA_CodeFamille")
+    lieux = _valeurs(tables.get("16_lieux.csv", []), "LI_No")
+    familles_inconnues = sorted({ligne.get("FA_CodeFamille", "").strip() for ligne in actifs
+                                 if ligne.get("FA_CodeFamille", "").strip()
+                                 and ligne.get("FA_CodeFamille", "").strip() not in familles})
+    lieux_inconnus = sorted({ligne.get("LI_No", "").strip() for ligne in actifs
+                             if ligne.get("LI_No", "").strip()
+                             and ligne.get("LI_No", "").strip() not in lieux})
+    if familles_inconnues:
+        erreurs.append(f"Immobilisations : familles inconnues ({len(familles_inconnues)}) : "
+                       + ", ".join(familles_inconnues[:10]) + ".")
+    if lieux_inconnus:
+        erreurs.append(f"Immobilisations : lieux inconnus ({len(lieux_inconnus)}) : "
+                       + ", ".join(lieux_inconnus[:10]) + ".")
+    rapport["relations_orphelines"]["familles"] = {"nombre": len(familles_inconnues), "exemples": familles_inconnues[:10]}
+    rapport["relations_orphelines"]["lieux"] = {"nombre": len(lieux_inconnus), "exemples": lieux_inconnus[:10]}
+
+    for nom in ("14_familles_amortissement.csv", "15_familles_analytique.csv"):
+        if nom in tables:
+            rapport["relations_orphelines"][nom] = _ajouter_orphelins(
+                erreurs, nom, tables[nom], familles, champ="FA_CodeFamille",
+            )
+    for nom in FICHIERS_LIES:
+        if nom in tables:
+            rapport["relations_orphelines"][nom] = _ajouter_orphelins(
+                erreurs, nom, tables[nom], codes_actifs,
+            )
+
+    plans = tables.get("22_plans_amortissement.csv", [])
+    types_plan = sorted(_valeurs(plans, "IA_TypeAmo"))
+    par_type = Counter(ligne.get("IA_TypeAmo", "").strip() for ligne in plans if ligne.get("IA_TypeAmo", "").strip())
+    plans_par_bien = Counter(ligne.get("IM_Code", "").strip() for ligne in plans if ligne.get("IM_Code", "").strip())
+    rapport["plans"] = {
+        "lignes": len(plans),
+        "types_distincts": types_plan,
+        "lignes_par_type": dict(sorted(par_type.items())),
+        "maximum_lignes_par_bien": max(plans_par_bien.values(), default=0),
+    }
+    if len(types_plan) > 5:
+        avertissements.append(f"{len(types_plan)} types de plans détectés ; vérifier le schéma source Sage avant mapping.")
+
+    dotations = tables.get("26_dotations.csv", [])
+    dotations_simulees = []
+    par_plan = Counter()
+    for index, ligne in enumerate(dotations, start=2):
+        etat = ligne.get("DO_Etat", "").strip().removesuffix(".0")
+        etat_orig = ligne.get("DO_EtatOrig", "").strip().removesuffix(".0")
+        if etat == "20" or etat_orig == "20":
+            dotations_simulees.append(index)
+        type_plan = ligne.get("DO_TypeAmo", "").strip()
+        if type_plan:
+            par_plan[type_plan] += 1
+    if dotations_simulees:
+        erreurs.append(f"26_dotations.csv : {len(dotations_simulees)} dotation(s) simulée(s) (état 20) ; export à refaire.")
+    rapport["dotations"] = {
+        "lignes": len(dotations),
+        "lignes_par_plan": dict(sorted(par_plan.items())),
+        "simulations_detectees": len(dotations_simulees),
+    }
+
+    rapport["mouvements"] = {
+        "cessions": len(tables.get("27_cessions.csv", [])),
+        "historiques": len(tables.get("28_historiques.csv", [])),
+        "virements_poste": len(tables.get("29_virements_poste.csv", [])),
+        "documents_attaches": len(tables.get("20_documents.csv", [])),
+        "numeros_serie": len(tables.get("21_numeros_serie.csv", [])),
+        "ventilations_analytiques": len(tables.get("23_ventilations_analytiques.csv", [])),
+    }
+
+    comptes = set()
+    for ligne in actifs:
+        for champ in ("IM_CptImmo",) + COMPTES_IMMOBILISATION:
+            valeur = ligne.get(champ, "").strip()
+            if valeur:
+                comptes.add(valeur)
+    for ligne in tables.get("13_familles.csv", []):
+        for champ in COMPTES_FAMILLE:
+            valeur = ligne.get(champ, "").strip()
+            if valeur:
+                comptes.add(valeur)
+    rapport["comptes_sources"] = sorted(comptes)
+    rapport["sections_analytiques_sources"] = sorted(
+        _valeurs(tables.get("23_ventilations_analytiques.csv", []), "CA_Num")
+    )
+
+    total_origine = Decimal("0")
+    for index, ligne in enumerate(actifs, start=2):
+        try:
+            total_origine += _decimaliser(ligne.get("IM_ValAcq", ""))
+        except ValueError as exc:
+            erreurs.append(f"18_immobilisations.csv ligne {index} : {exc}.")
+    total_dotations = Decimal("0")
+    for index, ligne in enumerate(dotations, start=2):
+        try:
+            total_dotations += _decimaliser(ligne.get("DO_Dotation", ""))
+        except ValueError as exc:
+            erreurs.append(f"26_dotations.csv ligne {index} : {exc}.")
+    rapport["totaux_source_fcfa"] = {
+        "valeur_origine": str(total_origine),
+        "dotations": str(total_dotations),
+    }
+
+    rapport["controle_source_ok"] = not erreurs
+    rapport["statut"] = "SOURCE_CONTROLEE_RECONCILIATION_REQUISE" if not erreurs else "SOURCE_A_CORRIGER"
+    rapport["import_erp_autorise"] = False
+    return rapport
