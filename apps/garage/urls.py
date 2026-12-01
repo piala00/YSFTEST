@@ -24,6 +24,7 @@ urlpatterns = [
     path("immobilisations/", views_magasin.immobilisations, name="immobilisations"),
     path("inventaires-physiques/", views_inventaire.inventaires_physiques, name="inventaires_physiques"),
     path("inventaires-physiques/nouveau/", views_inventaire.inventaire_physique_creer, name="inventaire_physique_creer"),
+    path("inventaires-physiques/<int:pk>/export.xlsx", views_inventaire.inventaire_physique_export, name="inventaire_physique_export"),
     path("inventaires-physiques/<int:pk>/", views_inventaire.inventaire_physique_detail, name="inventaire_physique_detail"),
     path("immobilisations/nouvelle/", views_magasin.immobilisation_creer, name="immobilisation_creer"),
     path("immobilisations/<int:pk>/", views_magasin.immobilisation_detail, name="immobilisation_detail"),
