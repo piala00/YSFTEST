@@ -73,6 +73,20 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             {"JO_Num": "OD", "JM_Date": "2024-01-01", "JM_Cloture": "0", "JM_Impression": "0"},
             {"JO_Num": "AN", "JM_Date": "2025-01-01", "JM_Cloture": "2", "JM_Impression": "2"},
         ]
+        self.tables["09_mouvements_analytiques.csv"] = [
+            {
+                "EC_No": "1", "CG_Num": "2450000", "JO_Num": "OD", "JM_Date": "2024-01-01",
+                "EC_Sens": "0", "EC_Montant": "12500000", "EC_CType": "0", "EC_ANType": "0",
+                "N_Analytique": "1", "EA_Ligne": "1", "CA_Num": "VEHICULE",
+                "EA_Montant": "12500000", "EA_Quantite": "1",
+            },
+            {
+                "EC_No": "3", "CG_Num": "2450000", "JO_Num": "AN", "JM_Date": "2025-01-01",
+                "EC_Sens": "0", "EC_Montant": "12500000", "EC_CType": "0", "EC_ANType": "1",
+                "N_Analytique": "1", "EA_Ligne": "1", "CA_Num": "VEHICULE",
+                "EA_Montant": "12500000", "EA_Quantite": "1",
+            },
+        ]
         self._ecrire_tous()
 
     def tearDown(self):
@@ -129,6 +143,58 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertEqual(rapport["mouvements"]["avec_lien_historique"], 2)
         self.assertEqual(rapport["mouvements"]["par_type_an"], {"0": 2, "1": 2})
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link"], "1")
+
+
+    def test_imputations_analytiques_sont_rattachees_aux_ecritures_et_plans(self):
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        analytique = rapport["mouvements_analytiques"]
+        self.assertEqual(analytique["nombre"], 2)
+        self.assertEqual(analytique["ecritures_avec_analytique"], 2)
+        self.assertEqual(analytique["ecritures_sans_analytique"], 2)
+        self.assertEqual(analytique["par_plan"], [{
+            "plan": 1,
+            "nombre_lignes": 2,
+            "sections": ["VEHICULE"],
+            "total_montant": "25000000",
+            "total_quantite": "2",
+        }])
+
+    def test_imputation_analytique_orpheline_est_refusee(self):
+        self.tables["09_mouvements_analytiques.csv"][0]["EC_No"] = "999"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("EC_No absent des mouvements de classe 2" in erreur for erreur in rapport["erreurs"]))
+
+    def test_imputation_analytique_exige_section_imputable_et_cle_unique(self):
+        self.tables["09_mouvements_analytiques.csv"][0]["CA_Num"] = "INCONNUE"
+        self.tables["09_mouvements_analytiques.csv"].append(
+            self.tables["09_mouvements_analytiques.csv"][0].copy()
+        )
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        texte = "\n".join(rapport["erreurs"])
+        self.assertIn("section inconnue 1/INCONNUE", texte)
+        self.assertIn("clé EC_No/N_Analytique/EA_Ligne dupliquée", texte)
+
+    def test_imputation_analytique_conserve_la_coherence_de_l_ecriture_source(self):
+        self.tables["09_mouvements_analytiques.csv"][0]["CG_Num"] = "2845000"
+        self.tables["09_mouvements_analytiques.csv"][0]["EC_Montant"] = "12500001"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        texte = "\n".join(rapport["erreurs"])
+        self.assertIn("CG_Num ne correspond pas à EC_No 1", texte)
+        self.assertIn("EC_Montant ne correspond pas à EC_No 1", texte)
 
     def test_total_exporte_incoherent_est_refuse(self):
         self.tables["07_soldes_comptes_2_28.csv"][0]["total_debit"] = "24999999"
@@ -313,8 +379,10 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         script = Path(__file__).with_name("export_sage100_comptabilite_lecture_seule.sql").read_text(encoding="utf-8")
         sans_commentaires = re.sub(r"/\*.*?\*/|--.*?$", "", script, flags=re.S | re.M)
 
-        self.assertEqual(len(re.findall(r"\bSELECT\b", sans_commentaires, flags=re.I)), 8)
+        self.assertEqual(len(re.findall(r"\bSELECT\b", sans_commentaires, flags=re.I)), 9)
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink')", sans_commentaires)
+        self.assertIn("COL_LENGTH('dbo.F_ECRITUREA', 'EA_Ligne')", sans_commentaires)
+        self.assertIn("INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No", sans_commentaires)
         self.assertIn("THROW 51000", sans_commentaires)
         self.assertNotRegex(
             sans_commentaires,

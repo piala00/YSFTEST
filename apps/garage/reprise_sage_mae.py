@@ -30,6 +30,11 @@ FICHIERS_MAE_REQUIS = {
         "solde_debit_moins_credit", "date_arret",
     ),
     "08_mouvements_journaux.csv": ("JO_Num", "JM_Date", "JM_Cloture", "JM_Impression"),
+    "09_mouvements_analytiques.csv": (
+        "EC_No", "CG_Num", "JO_Num", "JM_Date", "EC_Sens", "EC_Montant",
+        "EC_CType", "EC_ANType", "N_Analytique", "EA_Ligne", "CA_Num",
+        "EA_Montant", "EA_Quantite",
+    ),
 }
 
 
@@ -107,6 +112,12 @@ def auditer_dossier_mae(
             "avec_lien_historique": 0,
             "exemples_liens": [],
         },
+        "mouvements_analytiques": {
+            "nombre": 0,
+            "ecritures_avec_analytique": 0,
+            "ecritures_sans_analytique": 0,
+            "par_plan": [],
+        },
         "soldes": {"nombre": 0, "par_compte": [], "date_arret": None},
         "rapprochement_immobilisations": {
             "effectue": False,
@@ -154,6 +165,7 @@ def auditer_dossier_mae(
     sections = tables.get("04_sections_analytiques.csv", [])
     repartitions = tables.get("05_repartitions_analytiques.csv", [])
     mouvements = tables.get("06_mouvements_comptes_2_28.csv", [])
+    mouvements_analytiques = tables.get("09_mouvements_analytiques.csv", [])
     soldes = tables.get("07_soldes_comptes_2_28.csv", [])
 
     comptes_par_code = {}
@@ -310,6 +322,7 @@ def auditer_dossier_mae(
         "total_credit": Decimal("0"),
     })
     numeros_ecriture = set()
+    mouvements_par_no = {}
     liens = []
     types_an = Counter()
     dates_mouvements = []
@@ -364,6 +377,16 @@ def auditer_dossier_mae(
         except ValueError as exc:
             erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : {exc}.")
             continue
+        if numero:
+            mouvements_par_no.setdefault(numero, {
+                "compte": compte,
+                "journal": journal,
+                "periode": periode,
+                "sens": sens,
+                "montant": montant,
+                "ctype": ctype,
+                "type_an": type_an,
+            })
         if montant < 0:
             erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_Montant négatif.")
         if sens in (0, 1) and ctype in (0, 1) and compte:
@@ -385,6 +408,106 @@ def auditer_dossier_mae(
         "exemples_liens": liens[:25],
         "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None,
         "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None,
+    }
+
+
+    # F_ECRITUREA : conserver les imputations réellement saisies, par écriture
+    # et par plan. Une écriture sans analytique n'est pas automatiquement
+    # fautive : le paramétrage Sage peut réserver l'analytique à certains comptes.
+    lignes_analytiques_vues = set()
+    ecritures_avec_analytique = set()
+    totaux_analytiques = defaultdict(lambda: {
+        "nombre_lignes": 0,
+        "sections": set(),
+        "montant": Decimal("0"),
+        "quantite": Decimal("0"),
+    })
+    for index, ligne in enumerate(mouvements_analytiques, start=2):
+        ec_no = (ligne.get("EC_No", "") or "").strip()
+        mouvement = mouvements_par_no.get(ec_no)
+        if not ec_no:
+            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EC_No vide.")
+        elif mouvement is None:
+            erreurs.append(
+                f"09_mouvements_analytiques.csv ligne {index} : EC_No absent des mouvements de classe 2 ({ec_no})."
+            )
+
+        compte = _cle(ligne.get("CG_Num", ""))
+        journal = _cle(ligne.get("JO_Num", ""))
+        periode = _date(ligne.get("JM_Date", ""))
+        if mouvement is not None:
+            if compte != mouvement["compte"]:
+                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : CG_Num ne correspond pas à EC_No {ec_no}.")
+            if journal != mouvement["journal"]:
+                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : JO_Num ne correspond pas à EC_No {ec_no}.")
+            if periode != mouvement["periode"]:
+                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : JM_Date ne correspond pas à EC_No {ec_no}.")
+            sens_ligne = _entier(ligne.get("EC_Sens", ""), "EC_Sens analytique", erreurs, index)
+            ctype_ligne = _entier(ligne.get("EC_CType", ""), "EC_CType analytique", erreurs, index)
+            type_an_ligne = _entier(ligne.get("EC_ANType", ""), "EC_ANType analytique", erreurs, index)
+            if sens_ligne != mouvement["sens"] or ctype_ligne != mouvement["ctype"] or type_an_ligne != mouvement["type_an"]:
+                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : métadonnées comptables incohérentes pour EC_No {ec_no}.")
+            try:
+                montant_comptable = _decimaliser(ligne.get("EC_Montant", ""))
+            except ValueError as exc:
+                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EC_Montant invalide : {exc}.")
+            else:
+                if not _montants_equivalents(montant_comptable, mouvement["montant"]):
+                    erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EC_Montant ne correspond pas à EC_No {ec_no}.")
+
+        plan = _entier(ligne.get("N_Analytique", ""), "N_Analytique", erreurs, index)
+        numero_ligne = _entier(ligne.get("EA_Ligne", ""), "EA_Ligne", erreurs, index)
+        section = _cle(ligne.get("CA_Num", ""))
+        if plan is None or not 1 <= plan <= 10:
+            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : N_Analytique doit être compris entre 1 et 10.")
+        if numero_ligne is None or numero_ligne <= 0:
+            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EA_Ligne doit être strictement positif.")
+        if not section or len(section) > 13:
+            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : CA_Num vide ou supérieur à 13 caractères.")
+        section_info = sections_par_cle.get((plan, section))
+        if plan is not None and section and section_info is None:
+            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : section inconnue {plan}/{section}.")
+        elif section_info is not None:
+            type_section = _entier(section_info.get("CA_Type", ""), "CA_Type", [], index)
+            if type_section != 0:
+                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : section {plan}/{section} non imputable (CA_Type différent de 0).")
+
+        cle_ligne = (ec_no, plan, numero_ligne)
+        if cle_ligne in lignes_analytiques_vues:
+            erreurs.append(
+                f"09_mouvements_analytiques.csv ligne {index} : clé EC_No/N_Analytique/EA_Ligne dupliquée {cle_ligne}."
+            )
+        lignes_analytiques_vues.add(cle_ligne)
+
+        try:
+            montant_analytique = _decimaliser(ligne.get("EA_Montant", ""))
+            quantite_analytique = _decimaliser(ligne.get("EA_Quantite", ""))
+        except ValueError as exc:
+            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : montant ou quantité invalide : {exc}.")
+            continue
+        if mouvement is not None and plan is not None and 1 <= plan <= 10:
+            ecritures_avec_analytique.add(ec_no)
+            total = totaux_analytiques[plan]
+            total["nombre_lignes"] += 1
+            if section:
+                total["sections"].add(section)
+            total["montant"] += montant_analytique
+            total["quantite"] += quantite_analytique
+
+    rapport["mouvements_analytiques"] = {
+        "nombre": len(mouvements_analytiques),
+        "ecritures_avec_analytique": len(ecritures_avec_analytique),
+        "ecritures_sans_analytique": len(set(mouvements_par_no) - ecritures_avec_analytique),
+        "par_plan": [
+            {
+                "plan": plan,
+                "nombre_lignes": total["nombre_lignes"],
+                "sections": sorted(total["sections"]),
+                "total_montant": str(total["montant"]),
+                "total_quantite": str(total["quantite"]),
+            }
+            for plan, total in sorted(totaux_analytiques.items())
+        ],
     }
 
     soldes_fournis = {}

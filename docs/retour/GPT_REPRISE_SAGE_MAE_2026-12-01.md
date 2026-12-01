@@ -24,12 +24,14 @@ Documentation officielle :
 - [Sage 100 — structure de F_COMPTEG et F_JOURNAUX](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=39).
 - [Sage 100 — sections et répartitions analytiques](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=49).
 - [Sage 100 — F_JMOUV : périodes, clôture, impression et unicité (actualisation 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=104).
+- [Sage 100 — F_ECRITUREA : écritures analytiques, clé et domaines (V12.10, 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=109).
+- [Sage 100 — jointures F_ECRITUREA vers F_ECRITUREC et F_COMPTEA (V12.10, 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=407).
 
 ## Export .MAE
 
 Fichier : apps/garage/export_sage100_comptabilite_lecture_seule.sql
 
-Le script fournit huit jeux de résultats à exporter dans des CSV distincts :
+Le script fournit neuf jeux de résultats à exporter dans des CSV distincts :
 
 | Fichier | Contenu |
 |---|---|
@@ -41,6 +43,7 @@ Le script fournit huit jeux de résultats à exporter dans des CSV distincts :
 | 06_mouvements_comptes_2_28.csv | Écritures détaillées des comptes commençant par 2 |
 | 07_soldes_comptes_2_28.csv | Débits, crédits et solde net par compte et type de centralisation |
 | 08_mouvements_journaux.csv | État de clôture des périodes par journal |
+| 09_mouvements_analytiques.csv | Imputations analytiques des écritures des comptes de classe 2, reliées par EC_No |
 
 La variable @DateArret est initialisée à NULL (toutes les écritures disponibles). Pour borner l'export, remplacer NULL par une date, par exemple '2026-12-31'.
 
@@ -54,7 +57,7 @@ Le détail exporté est limité aux comptes de classe 2. Il ne permet donc pas d
 
     python manage.py previsualiser_reprise_sage_immobilisations "D:\Exports\IMO" --rapport "D:\Exports\rapport_imo.json"
 
-2. Exécuter le script .MAE dans la base comptable, exporter les huit résultats dans D:\Exports\MAE, puis lancer :
+2. Exécuter le script .MAE dans la base comptable, exporter les neuf résultats dans D:\Exports\MAE, puis lancer :
 
     python manage.py previsualiser_reprise_sage_comptabilite "D:\Exports\MAE" --rapport-immobilisations "D:\Exports\rapport_imo.json" --rapport "D:\Exports\rapport_mae.json" --mapping "D:\Exports\mapping_comptes.csv"
 
@@ -72,11 +75,14 @@ Les options --rapport et --mapping sont facultatives. Le modèle de mapping lais
 - Correspondance analytique par couple (N_Analytique, CA_Num) quand le rapport .IMO contient ce numéro de plan ; les anciens rapports ne contenant que CA_Num restent acceptés mais les homonymes sont signalés comme ambigus.
 - Recalcul des débits, crédits et soldes depuis le détail, puis comparaison avec le jeu de synthèse SQL. Une tolérance d'un centime est utilisée pour absorber les écarts de représentation des montants flottants Sage, sans masquer un écart d'un franc.
 - Comptage des écritures d'à-nouveaux et conservation des liens EC_NoLink.
+- Contrôle de F_ECRITUREA : rattachement à une écriture de classe 2 par EC_No, cohérence du compte/journal/période, unicité (EC_No, N_Analytique, EA_Ligne), plan 1 à 10, EA_Ligne positif et section CA_Type=0 existante.
+- Synthèse des imputations par plan (lignes, sections, montants et quantités) et mesure des écritures sans analytique ; leur absence n'est pas bloquante sans obligation analytique confirmée pour le compte.
+- Les montants EA_Montant sont rapportés par plan sans imposer une égalité automatique à EC_Montant : la règle de répartition doit être confirmée selon le paramétrage Sage du dossier.
 
 Le rapprochement de la valeur brute d'acquisition .IMO avec le solde net du grand livre .MAE est présenté comme un écart indicatif à expliquer, pas comme une égalité obligatoire : les cessions, amortissements, dépréciations, virements de poste et autres mouvements interviennent entre ces deux valeurs.
 
 ## État et prochaine étape
 
-Le contrôle renvoie toujours import_erp_autorise = false. Il ne s'agit pas encore d'un importateur.
+Le contrôle renvoie toujours import_erp_autorise = false. Il ne s'agit pas encore d'un importateur. Les écritures analytiques de classe 2 sont désormais exportées et contrôlées par leur clé réelle ; aucune ventilation n'est générée ou recalculée par l'ERP.
 
 Avant de développer l'import transactionnel, il faut obtenir les vrais exports .IMO et .MAE de la société, valider les correspondances compte par compte et plan par plan, rapprocher les soldes 2/28 à la date de bascule, et approuver les écarts. L'import futur devra être idempotent, conserver les identifiants historiques et être testé avec rollback complet.

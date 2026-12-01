@@ -14,6 +14,7 @@ EXPORTER CHAQUE GRILLE DE RÉSULTATS DANS UN CSV DISTINCT :
 06_mouvements_comptes_2_28.csv
 07_soldes_comptes_2_28.csv
 08_mouvements_journaux.csv
+09_mouvements_analytiques.csv
 
 Avant les exports, contrôler le premier résultat (INFORMATION_SCHEMA.COLUMNS).
 Ce script utilise les champs présents dans la documentation Sage 100 V8.00 (2021)
@@ -41,7 +42,7 @@ FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = 'dbo'
   AND TABLE_NAME IN (
       'F_COMPTEG', 'F_JOURNAUX', 'F_COMPTEA',
-      'F_COMPTEGA', 'F_ECRITUREC', 'F_JMOUV'
+      'F_COMPTEGA', 'F_ECRITUREC', 'F_JMOUV', 'F_ECRITUREA'
   )
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
@@ -83,6 +84,12 @@ IF COL_LENGTH('dbo.F_COMPTEG', 'CG_Num') IS NULL
    OR COL_LENGTH('dbo.F_JMOUV', 'JM_Date') IS NULL
    OR COL_LENGTH('dbo.F_JMOUV', 'JM_Cloture') IS NULL
    OR COL_LENGTH('dbo.F_JMOUV', 'JM_Impression') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREA', 'EC_No') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREA', 'N_Analytique') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREA', 'EA_Ligne') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREA', 'CA_Num') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREA', 'EA_Montant') IS NULL
+   OR COL_LENGTH('dbo.F_ECRITUREA', 'EA_Quantite') IS NULL
 BEGIN
     THROW 51000, 'Schéma Sage .MAE incompatible : consulter le premier résultat INFORMATION_SCHEMA.COLUMNS avant tout export.', 1;
 END;
@@ -160,3 +167,28 @@ ORDER BY e.CG_Num, ISNULL(e.EC_CType, 0);
 SELECT JO_Num, JM_Date, JM_Cloture, JM_Impression
 FROM dbo.F_JMOUV
 ORDER BY JO_Num, JM_Date;
+
+-- 09. Imputations analytiques des écritures de classe 2.
+-- Les champs comptables répétés permettent de vérifier le rattachement EC_No.
+SELECT
+    e.EC_No,
+    e.CG_Num,
+    e.JO_Num,
+    e.JM_Date,
+    e.EC_Sens,
+    e.EC_Montant,
+    ISNULL(e.EC_CType, 0) AS EC_CType,
+    ISNULL(e.EC_ANType, 0) AS EC_ANType,
+    a.N_Analytique,
+    a.EA_Ligne,
+    a.CA_Num,
+    a.EA_Montant,
+    a.EA_Quantite
+FROM dbo.F_ECRITUREA AS a
+INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No
+WHERE e.CG_Num LIKE '2%'
+  AND (
+      @DateArret IS NULL
+      OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret
+  )
+ORDER BY e.CG_Num, e.JM_Date, e.EC_No, a.N_Analytique, a.EA_Ligne;
