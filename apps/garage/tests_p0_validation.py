@@ -302,3 +302,96 @@ class ValidationGarageConcurrenteP0Tests(DonneesGarageP0, TransactionTestCase):
             self.assertEqual(ordre.cout_comptabilise, 2000)
             self.assertIsNone(ordre.ecriture_id)
             self.assertEqual(Ecriture.objects.count() - nombre_ecritures, 1)
+
+    def test_ajout_bien_non_reference_concurrent_avec_cloture_est_serialise(self):
+        from apps.garage.models_magasin import Immobilisation
+        from apps.garage.models_inventaire import (
+            BienNonReferenceInventorie, InventairePhysiqueImmobilisation,
+            cloturer_inventaire_physique, enregistrer_bien_non_reference_inventorie,
+            enregistrer_observation_inventaire, ouvrir_inventaire_physique,
+        )
+
+        def compte(numero, intitule):
+            objet, _ = Compte.objects.get_or_create(numero=numero, defaults={"intitule": intitule})
+            if not objet.actif:
+                objet.actif = True
+                objet.save(update_fields=["actif"])
+            return objet
+
+        fiche = Immobilisation(
+            designation="Actif fictif pour test de concurrence",
+            date_acquisition=self.date,
+            date_mise_en_service=self.date,
+            valeur_origine=100000,
+            valeur_residuelle=0,
+            duree_mois=12,
+            compte_immobilisation=compte("244", "Matériel et mobilier"),
+            compte_amortissement=compte("2844", "Amortissements du matériel"),
+            compte_dotation=compte("6813", "Dotations aux amortissements"),
+            journal=Journal.objects.get(code="OD"),
+        )
+        fiche.full_clean()
+        fiche.save()
+        inventaire = ouvrir_inventaire_physique(self.date, "Inventaire concurrent fictif")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+        enregistrer_observation_inventaire(
+            ligne,
+            present=True,
+            etat="CONFORME",
+            reference_serie_constatee=ligne.reference_serie,
+            emplacement_constate=ligne.emplacement,
+            vehicule_immatriculation_constatee=ligne.vehicule_immatriculation,
+        )
+        uid = uuid.uuid4()
+        nombre_ecritures = Ecriture.objects.count()
+        barriere = Barrier(2, timeout=20)
+
+        def ajouter():
+            close_old_connections()
+            try:
+                connexion = connections["default"]
+                with connexion.cursor() as curseur:
+                    if connexion.vendor in ("microsoft", "mssql"):
+                        curseur.execute("SET LOCK_TIMEOUT 15000")
+                    elif connexion.vendor == "postgresql":
+                        curseur.execute("SET lock_timeout = '15s'")
+                courant = InventairePhysiqueImmobilisation.objects.get(pk=inventaire.pk)
+                barriere.wait()
+                try:
+                    enregistrer_bien_non_reference_inventorie(
+                        courant, uid=uid, designation="Groupe électrogène découvert",
+                        reference_constatee="OBS-CONCURRENT", etat="CONFORME",
+                    )
+                    return "ajoute"
+                except ValidationError:
+                    return "refuse"
+            finally:
+                connections["default"].close()
+
+        def cloturer():
+            close_old_connections()
+            try:
+                connexion = connections["default"]
+                with connexion.cursor() as curseur:
+                    if connexion.vendor in ("microsoft", "mssql"):
+                        curseur.execute("SET LOCK_TIMEOUT 15000")
+                    elif connexion.vendor == "postgresql":
+                        curseur.execute("SET lock_timeout = '15s'")
+                courant = InventairePhysiqueImmobilisation.objects.get(pk=inventaire.pk)
+                barriere.wait()
+                cloturer_inventaire_physique(courant)
+                return "cloture"
+            finally:
+                connections["default"].close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(ajouter), pool.submit(cloturer)]
+            resultats = [future.result(timeout=45) for future in futures]
+
+        self.assertIn(resultats[0], ("ajoute", "refuse"))
+        self.assertEqual(resultats[1], "cloture")
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.VALIDE)
+        nombre_constats = BienNonReferenceInventorie.objects.filter(inventaire=inventaire).count()
+        self.assertEqual(nombre_constats, 1 if resultats[0] == "ajoute" else 0)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)

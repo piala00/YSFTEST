@@ -6,18 +6,59 @@
   <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-success" href="{% url 'garage:inventaire_physique_export' inventaire.pk %}">Exporter Excel</a><a class="btn btn-sm btn-light" href="{% url 'garage:inventaires_physiques' %}">Retour aux inventaires</a></div>
 </div>
 <div class="row g-2 mb-3">
-  <div class="col-md-3"><div class="card card-body"><div class="text-muted small">Biens attendus</div><strong>{{ lignes|length }}</strong></div></div>
-  <div class="col-md-3"><div class="card card-body"><div class="text-muted small">Comptés</div><strong>{{ nombre_comptees }}</strong></div></div>
-  <div class="col-md-3"><div class="card card-body"><div class="text-muted small">Absents</div><strong>{{ nombre_absentes }}</strong></div></div>
-  <div class="col-md-3"><div class="card card-body"><div class="text-muted small">Anomalies</div><strong>{{ nombre_anomalies }}</strong></div></div>
+  <div class="col"><div class="card card-body"><div class="text-muted small">Biens inscrits au registre</div><strong>{{ lignes|length }}</strong></div></div>
+  <div class="col"><div class="card card-body"><div class="text-muted small">Comptés</div><strong>{{ nombre_comptees }}</strong></div></div>
+  <div class="col"><div class="card card-body"><div class="text-muted small">Absents</div><strong>{{ nombre_absentes }}</strong></div></div>
+  <div class="col"><div class="card card-body"><div class="text-muted small">Anomalies</div><strong>{{ nombre_anomalies }}</strong></div></div>
+  <div class="col"><div class="card card-body"><div class="text-muted small">Trouvés sans fiche</div><strong>{{ biens_non_references|length }}</strong></div></div>
 </div>
 {% if inventaire.statut == "VALIDE" %}
 <div class="alert alert-success">Inventaire clôturé le {{ inventaire.valide_le|date:"d/m/Y H:i" }}. Les constats sont figés ; aucune écriture comptable n'a été générée automatiquement.</div>
 {% elif peut_modifier %}
-<div class="alert alert-info">Enregistrez une observation pour chaque bien. La clôture est refusée tant qu'une ligne n'a pas été comptée ou justifiée.</div>
+<div class="alert alert-info">Enregistrez une observation pour chaque bien inscrit au registre. Vous pouvez aussi déclarer un bien trouvé sans fiche. La clôture est refusée tant qu'une ligne attendue n'a pas été comptée ou justifiée.</div>
 {% else %}
 <div class="alert alert-secondary">Campagne en cours : consultation seule pour votre profil.</div>
 {% endif %}
+
+<div class="card card-body mb-3">
+  <div class="d-flex flex-wrap justify-content-between gap-2">
+    <div><h2 class="h5 mb-1">Biens trouvés sans fiche d'immobilisation</h2><p class="small text-muted mb-0">Constat de terrain uniquement. Une estimation éventuelle n'est pas une valeur comptable et ne crée aucun actif.</p></div>
+  </div>
+  {% if biens_non_references %}
+  <div class="table-responsive mt-3">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Référence constatée</th><th>Désignation</th><th>Série</th><th>Emplacement</th><th>Véhicule</th><th>État</th><th>Estimation non comptabilisée</th><th>Observation</th></tr></thead>
+      <tbody>
+      {% for b in biens_non_references %}
+      <tr>
+        <td>{{ b.reference_constatee|default:"—" }}</td><td>{{ b.designation }}</td><td>{{ b.reference_serie_constatee|default:"—" }}</td>
+        <td>{{ b.emplacement_constate|default:"—" }}</td><td>{{ b.vehicule_immatriculation_constatee|default:"—" }}</td>
+        <td>{{ b.get_etat_display }}</td><td>{% if b.valeur_estimee != None %}{{ b.valeur_estimee|montant }} FCFA{% else %}—{% endif %}</td>
+        <td>{{ b.commentaire|default:"—" }}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="small text-muted mt-3 mb-0">Aucun bien sans fiche déclaré.</p>{% endif %}
+  {% if inventaire.statut == "BROUILLON" and peut_modifier %}
+  <form method="post" class="border-top pt-3 mt-3">
+    {% csrf_token %}<input type="hidden" name="action" value="bien_non_reference"><input type="hidden" name="uid" value="{{ uid_bien_non_reference }}">
+    <div class="row g-2">
+      <div class="col-md-2"><label class="form-label small">Référence constatée</label><input class="form-control form-control-sm" name="reference_constatee" maxlength="50"></div>
+      <div class="col-md-3"><label class="form-label small">Désignation du bien</label><input class="form-control form-control-sm" name="designation" maxlength="150" required></div>
+      <div class="col-md-2"><label class="form-label small">N° de série</label><input class="form-control form-control-sm" name="reference_serie_constatee" maxlength="100"></div>
+      <div class="col-md-2"><label class="form-label small">Emplacement</label><input class="form-control form-control-sm" name="emplacement_constate" maxlength="100"></div>
+      <div class="col-md-1"><label class="form-label small">Véhicule</label><input class="form-control form-control-sm" name="vehicule_immatriculation_constatee" maxlength="30"></div>
+      <div class="col-md-2"><label class="form-label small">État</label><select class="form-select form-select-sm" name="etat" required><option value="CONFORME">Conforme</option><option value="A_REPARER">À réparer</option><option value="HORS_SERVICE">Hors service</option><option value="A_VERIFIER">À vérifier</option></select></div>
+      <div class="col-md-2"><label class="form-label small">Estimation (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="valeur_estimee" inputmode="numeric" placeholder="Facultatif"></div>
+      <div class="col-md-10"><label class="form-label small">Commentaire / provenance</label><input class="form-control form-control-sm" name="commentaire" maxlength="250"></div>
+    </div>
+    <button class="btn btn-sm btn-outline-primary mt-2">Enregistrer le bien trouvé</button>
+  </form>
+  {% endif %}
+</div>
+
 {% for l in lignes %}
 <div class="card card-body mb-2">
   <div class="d-flex flex-wrap justify-content-between gap-2">
@@ -52,7 +93,7 @@
   {% endif %}
 </div>
 {% empty %}
-<div class="card card-body text-muted">Aucun bien à inventorier.</div>
+<div class="card card-body text-muted">Aucun bien inscrit au registre à cette date. Vous pouvez néanmoins déclarer un bien trouvé sans fiche ci-dessus.</div>
 {% endfor %}
 {% if inventaire.statut == "BROUILLON" and peut_modifier %}
 <form method="post" class="card card-body mt-3">
