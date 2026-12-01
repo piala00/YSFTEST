@@ -47,7 +47,7 @@
           <th class="num">En avance</th>
           <th class="num">Sans départ constaté</th>
           <th class="num">Km mesurés</th>
-          <th class="num">Relevés</th>
+          <th class="num">Relevés km / arrivées</th>
         </tr>
       </thead>
       <tbody>
@@ -64,7 +64,7 @@
           <td class="num">{{ l.departs_avance }}</td>
           <td class="num">{{ l.departs_non_partis }}</td>
           <td class="num">{{ l.km_total }}</td>
-          <td class="num">{{ l.departs_avec_compteur }}/{{ l.departs_clotures }}</td>
+          <td class="num">{{ l.departs_avec_compteur }}/{{ l.departs_arrives }}</td>
         </tr>
         {% empty %}
         <tr><td colspan="12" class="text-muted text-center p-4">Aucun départ sur cette période.</td></tr>
@@ -84,7 +84,7 @@
           <td class="num">{{ totaux.departs_avance }}</td>
           <td class="num">{{ totaux.departs_non_partis }}</td>
           <td class="num">{{ totaux.km_total }}</td>
-          <td class="num">{{ totaux.departs_avec_compteur }}/{{ totaux.departs_clotures }}</td>
+          <td class="num">{{ totaux.departs_avec_compteur }}/{{ totaux.departs_arrives }}</td>
         </tr>
       </tfoot>
       {% endif %}
