@@ -1,0 +1,78 @@
+# Pré-contrôle des immobilisations Sage 100 (.IMO + .MAE)
+
+Date : 1 décembre 2026  
+Périmètre : prévisualisation en lecture seule ; aucun import ni aucune écriture comptable.
+
+## Objectif
+
+Le pré-contrôle .IMO vérifie le parc immobilisé (fiches, familles, lieux, plans, dotations, cessions, historiques et ventilations). Le pré-contrôle .MAE vérifie ensuite que les comptes, journaux et sections analytiques référencés existent dans le plan comptable et le plan analytique de la comptabilité.
+
+Cette étape prépare le rapprochement des comptes SYSCOHADA de classes 2 et 28. Elle ne crée pas d'immobilisation, de dotation, de mouvement ni d'écriture d'ouverture dans l'ERP.
+
+## Référence et compatibilité
+
+Le script SQL livré ici cible les champs documentés de Sage 100 V12.10 (manuel officiel « Structure des bases Sage 100 », dernière actualisation janvier 2026). Les champs EC_NoLink, EC_Sens, EC_Montant, EC_CType et EC_ANType sont conservés pour la traçabilité des écritures et reports à nouveau.
+
+- V12.10 : schéma de référence du script.
+- V9/V11 : ne pas exécuter les SELECT suivants sans comparer le premier résultat INFORMATION_SCHEMA.COLUMNS au schéma réellement installé. Adapter uniquement après contrôle des colonnes présentes.
+- Aucun test n'a été réalisé sur une base Sage réelle pendant cette session ; les tests automatisés utilisent des CSV synthétiques.
+
+Documentation officielle :
+- [Sage 100 — Structure des bases Sage 100 V12.10](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937) — actualisation janvier 2026.
+- [Sage 100 — structure de F_ECRITUREC et sens débit/crédit](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=102).
+- [Sage 100 — structure de F_COMPTEG et F_JOURNAUX](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=39).
+- [Sage 100 — sections et répartitions analytiques](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=49).
+
+## Export .MAE
+
+Fichier : apps/garage/export_sage100_comptabilite_lecture_seule.sql
+
+Le script fournit huit jeux de résultats à exporter dans des CSV distincts :
+
+| Fichier | Contenu |
+|---|---|
+| 01_colonnes_mae.csv | Schéma réellement installé |
+| 02_comptes_generaux.csv | Plan comptable, type et nature |
+| 03_journaux.csv | Journaux et compte de trésorerie éventuel |
+| 04_sections_analytiques.csv | Sections, avec numéro de plan |
+| 05_repartitions_analytiques.csv | Répartition des comptes vers les sections |
+| 06_mouvements_comptes_2_28.csv | Écritures détaillées des comptes commençant par 2 |
+| 07_soldes_comptes_2_28.csv | Débits, crédits et solde net par compte et type de centralisation |
+| 08_mouvements_journaux.csv | État de clôture des périodes par journal |
+
+La variable @DateArret est initialisée à NULL (toutes les écritures disponibles). Pour borner l'export, remplacer NULL par une date, par exemple '2026-12-31'.
+
+Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées. Le script conserve EC_NoLink et EC_ANType. Un lien vers une écriture d'un exercice précédent peut légitimement pointer hors du jeu CSV exporté ; il n'est donc pas rejeté au seul motif que sa cible n'est pas dans ce dossier.
+
+Le détail exporté est limité aux comptes de classe 2. Il ne permet donc pas de vérifier l'équilibre débit/crédit de chaque pièce complète : cette vérification exige l'export de toutes les lignes de tous les comptes du journal concerné.
+
+## Commandes de prévisualisation
+
+1. Exporter les 32 jeux CSV de la base .IMO avec export_sage100_immobilisations_lecture_seule.sql, puis lancer :
+
+    python manage.py previsualiser_reprise_sage_immobilisations "D:\Exports\IMO" --rapport "D:\Exports\rapport_imo.json"
+
+2. Exécuter le script .MAE dans la base comptable, exporter les huit résultats dans D:\Exports\MAE, puis lancer :
+
+    python manage.py previsualiser_reprise_sage_comptabilite "D:\Exports\MAE" --rapport-immobilisations "D:\Exports\rapport_imo.json" --rapport "D:\Exports\rapport_mae.json" --mapping "D:\Exports\mapping_comptes.csv"
+
+Les options --rapport et --mapping sont facultatives. Le modèle de mapping laisse compte_erp_cible et role_comptable_a_valider vides : aucune correspondance SYSCOHADA n'est inventée.
+
+## Contrôles effectués
+
+- Unicité des comptes, journaux, couples plan/section et mouvements EC_No.
+- Existence des comptes et journaux utilisés par les mouvements.
+- Refus d'une écriture imputée à un compte de type Total.
+- Validation de EC_Sens, EC_CType, EC_ANType, du mois et du jour comptable.
+- Existence des comptes et sections analytiques de l'export .IMO.
+- Correspondance analytique par couple (N_Analytique, CA_Num) quand le rapport .IMO contient ce numéro de plan ; les anciens rapports ne contenant que CA_Num restent acceptés mais les homonymes sont signalés comme ambigus.
+- Recalcul des débits, crédits et soldes depuis le détail, puis comparaison avec le jeu de synthèse SQL. Une tolérance d'un centime est utilisée pour absorber les écarts de représentation des montants flottants Sage, sans masquer un écart d'un franc.
+- Comptage des écritures d'à-nouveaux et conservation des liens EC_NoLink.
+
+Le rapprochement de la valeur brute d'acquisition .IMO avec le solde net du grand livre .MAE est présenté comme un écart indicatif à expliquer, pas comme une égalité obligatoire : les cessions, amortissements, dépréciations, virements de poste et autres mouvements interviennent entre ces deux valeurs.
+
+## État et prochaine étape
+
+Le contrôle renvoie toujours import_erp_autorise = false. Il ne s'agit pas encore d'un importateur.
+
+Avant de développer l'import transactionnel, il faut obtenir les vrais exports .IMO et .MAE de la société, valider les correspondances compte par compte et plan par plan, rapprocher les soldes 2/28 à la date de bascule, et approuver les écarts. L'import futur devra être idempotent, conserver les identifiants historiques et être testé avec rollback complet.
