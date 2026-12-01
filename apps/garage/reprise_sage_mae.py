@@ -7,7 +7,7 @@ toute correspondance ou reprise du parc immobilisé.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -54,10 +54,18 @@ def _date(valeur: str):
     texte = (valeur or "").strip()
     if not texte:
         return None
-    try:
-        return date.fromisoformat(texte[:10])
-    except ValueError:
-        return None
+    for format_date in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y%m%d"):
+        try:
+            return datetime.strptime(texte[:10], format_date).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _montants_equivalents(a: Decimal, b: Decimal) -> bool:
+    # EC_Montant peut être stocké comme flottant dans Sage ; une tolérance
+    # d'un centime évite les faux écarts binaires sans masquer un écart comptable.
+    return abs(a - b) <= Decimal("0.01")
 
 
 def auditer_dossier_mae(
@@ -383,9 +391,9 @@ def auditer_dossier_mae(
         net = calcule["total_debit"] - calcule["total_credit"]
         if (
             calcule["nombre_lignes"] != fourni["nombre_lignes"]
-            or calcule["total_debit"] != fourni["total_debit"]
-            or calcule["total_credit"] != fourni["total_credit"]
-            or net != fourni["solde_debit_moins_credit"]
+            or not _montants_equivalents(calcule["total_debit"], fourni["total_debit"])
+            or not _montants_equivalents(calcule["total_credit"], fourni["total_credit"])
+            or not _montants_equivalents(net, fourni["solde_debit_moins_credit"])
         ):
             erreurs.append(f"07_soldes_comptes_2_28.csv : total incohérent pour {cle[0]}/EC_CType={cle[1]}.")
     if date_arret:
