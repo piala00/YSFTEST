@@ -57,6 +57,7 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
             "IH_VNC01",
             "LI_Intitule",
             "CA_Num",
+            "IL_indice",
         ):
             with self.subTest(champ=champ):
                 self.assertIn(champ, self.sql)
