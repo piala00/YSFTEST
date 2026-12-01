@@ -18,10 +18,10 @@
 <dt class="col-6">Amortissements cumulés</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}À reprendre{% else %}{{ fiche.amortissements_cumules|montant }}{% endif %}</dd>
 <dt class="col-6">Dépréciations cumulées</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}À rapprocher{% else %}{{ fiche.depreciations_cumulees|montant }}{% endif %}</dd>
 <dt class="col-6">Valeur nette comptable</dt><dd class="col-6 fw-semibold">{% if fiche.reprise_sage_a_rapprocher %}Non disponible avant rapprochement{% else %}{{ fiche.valeur_nette_comptable|montant }}{% endif %}</dd>
-<dt class="col-6">Durée</dt><dd class="col-6">{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}</dd>
-<dt class="col-6">Mode d'amortissement</dt><dd class="col-6">{{ fiche.get_mode_amortissement_display }}</dd>
+<dt class="col-6">Durée</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}En attente de rapprochement{% else %}{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}{% endif %}</dd>
+<dt class="col-6">Mode d'amortissement</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}Plan Sage conservé — activation en attente{% else %}{{ fiche.get_mode_amortissement_display }}{% endif %}</dd>
 {% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<dt class="col-6">Unité d'œuvre</dt><dd class="col-6">{{ fiche.unite_oeuvre_libelle }}</dd><dt class="col-6">Unités prévues</dt><dd class="col-6">{{ fiche.unites_oeuvre_prevues }}</dd><dt class="col-6">Unités consommées</dt><dd class="col-6">{{ fiche.unites_oeuvre_cumulees }}</dd><dt class="col-6">Unités restantes</dt><dd class="col-6">{{ fiche.unites_oeuvre_restantes }}</dd>{% endif %}
-<dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{{ fin_exclusive|date:"d/m/Y"|default:"—" }}</dd>
+<dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}À calculer après rapprochement{% else %}{{ fin_exclusive|date:"d/m/Y"|default:"—" }}{% endif %}</dd>
 <dt class="col-6">Véhicule</dt><dd class="col-6">{{ fiche.vehicule|default:"—" }}</dd>
 <dt class="col-6">Emplacement</dt><dd class="col-6">{{ fiche.emplacement|default:"—" }}</dd>
 <dt class="col-6">Compte immobilisation</dt><dd class="col-6">{{ fiche.compte_immobilisation }}</dd>
