@@ -128,13 +128,30 @@ def _decimaliser(valeur: str) -> Decimal:
 
 
 
-def _repartir_valeur_origine(lignes: list[dict[str, str]]) -> dict:
-    """Ventile le coût d'acquisition Sage par compte 2 et famille, sans agréger les plans."""
+def _repartir_valeur_origine(
+    lignes: list[dict[str, str]],
+    familles_par_code: dict[str, dict[str, str]] | None = None,
+) -> dict:
+    """Ventile les valeurs par compte individuel ; les comptes famille restent des candidats.
+
+    Sage reprend les valeurs de famille par défaut dans la fiche immobilisation,
+    mais autorise leur modification au niveau du bien. Si IM_CptImmo est vide,
+    FA_AEImmo ne prouve donc pas le compte réellement affecté : il est présenté
+    séparément pour validation humaine, sans être imputé au compte effectif.
+    """
+    familles_par_code = familles_par_code or {}
     total = Decimal("0")
     par_compte: dict[str, dict] = {}
+    par_compte_famille_a_confirmer: dict[str, dict] = {}
     par_famille: dict[str, dict] = {}
     sans_compte = 0
-    sans_famille = 0
+    resolutions = {
+        "compte_individuel_renseigne": 0,
+        "compte_individuel_absent_avec_defaut_famille": 0,
+        "compte_individuel_absent_sans_defaut_famille": 0,
+        "exemples_a_confirmer": [],
+        "exemples_sans_compte": [],
+    }
     erreurs = []
 
     for numero_ligne, ligne in enumerate(lignes, start=2):
@@ -153,16 +170,42 @@ def _repartir_valeur_origine(lignes: list[dict[str, str]]) -> dict:
             )
             groupe["immobilisations"] += 1
             groupe["valeur_origine_fcfa"] += montant
+            resolutions["compte_individuel_renseigne"] += 1
         else:
             sans_compte += 1
+            famille_info = familles_par_code.get(famille, {})
+            compte_famille = famille_info.get("FA_AEImmo", "").strip()
+            if compte_famille:
+                groupe = par_compte_famille_a_confirmer.setdefault(
+                    compte_famille,
+                    {"immobilisations": 0, "valeur_origine_fcfa": Decimal("0")},
+                )
+                groupe["immobilisations"] += 1
+                groupe["valeur_origine_fcfa"] += montant
+                resolutions["compte_individuel_absent_avec_defaut_famille"] += 1
+                if len(resolutions["exemples_a_confirmer"]) < 25:
+                    resolutions["exemples_a_confirmer"].append({
+                        "ligne": numero_ligne,
+                        "immobilisation": ligne.get("IM_Code", "").strip(),
+                        "famille": famille,
+                        "compte_famille_propose": compte_famille,
+                        "valeur_origine_fcfa": str(montant),
+                    })
+            else:
+                resolutions["compte_individuel_absent_sans_defaut_famille"] += 1
+                if len(resolutions["exemples_sans_compte"]) < 25:
+                    resolutions["exemples_sans_compte"].append({
+                        "ligne": numero_ligne,
+                        "immobilisation": ligne.get("IM_Code", "").strip(),
+                        "famille": famille,
+                    })
+
         if famille:
             groupe = par_famille.setdefault(
                 famille, {"immobilisations": 0, "valeur_origine_fcfa": Decimal("0")}
             )
             groupe["immobilisations"] += 1
             groupe["valeur_origine_fcfa"] += montant
-        else:
-            sans_famille += 1
 
     def serialiser(groupes):
         return {
@@ -176,12 +219,12 @@ def _repartir_valeur_origine(lignes: list[dict[str, str]]) -> dict:
     return {
         "total": total,
         "par_compte": serialiser(par_compte),
+        "par_compte_famille_a_confirmer": serialiser(par_compte_famille_a_confirmer),
         "par_famille": serialiser(par_famille),
         "sans_compte": sans_compte,
-        "sans_famille": sans_famille,
+        "resolutions": resolutions,
         "erreurs": erreurs,
     }
-
 
 def _valeurs(lignes: list[dict[str, str]], champ: str) -> set[str]:
     return {ligne.get(champ, "").strip() for ligne in lignes if ligne.get(champ, "").strip()}
@@ -210,7 +253,8 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "La correspondance des comptes et journaux doit être validée avec la base comptable .MAE.",
         "Le rapprochement des soldes des comptes 2/28 est obligatoire avant toute reprise comptable.",
         "Le cumul DO_Dotation additionne plusieurs plans ; il ne constitue pas un total comptable comparable au grand livre.",
-        "Les valeurs par IM_CptImmo et famille sont des bases de rapprochement ; le solde des comptes 2/28 doit être contrôlé séparément avec le grand livre .MAE.",
+        "IM_CptImmo est le compte porté par la fiche immobilisation ; FA_AEImmo est le compte par défaut de la famille, modifiable au niveau du bien. Si IM_CptImmo est vide, FA_AEImmo est présenté comme candidat à confirmer, jamais affecté automatiquement.",
+        "Le solde des comptes 2/28 doit être contrôlé séparément avec le grand livre .MAE.",
     ]
     rapport = {
         "source": "Sage 100 Immobilisations (.IMO)",
@@ -226,7 +270,9 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "sections_analytiques_sources": [],
         "sections_analytiques_par_plan": [],
         "valeur_origine_par_compte_immo": {},
+        "valeur_origine_par_compte_famille_a_confirmer": {},
         "valeur_origine_par_famille": {},
+        "resolution_comptes_immo": {},
         "immobilisations_sans_compte_immo": 0,
         "totaux_source_fcfa": {"valeur_origine_brute": "0", "dotations_tous_plans_brutes_non_comparables": "0"},
         "erreurs": erreurs,
@@ -275,7 +321,26 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         erreurs.append("18_immobilisations.csv : aucune immobilisation à contrôler.")
     codes_actifs = {code for code in codes_liste if code}
 
-    familles = _valeurs(tables.get("13_familles.csv", []), "FA_CodeFamille")
+    familles_lignes = tables.get("13_familles.csv", [])
+    familles = _valeurs(familles_lignes, "FA_CodeFamille")
+    familles_par_code = {}
+    doublons_familles = []
+    for index, ligne in enumerate(familles_lignes, start=2):
+        code_famille = ligne.get("FA_CodeFamille", "").strip()
+        if not code_famille:
+            erreurs.append(f"13_familles.csv ligne {index} : FA_CodeFamille vide.")
+        elif code_famille in familles_par_code:
+            doublons_familles.append(code_famille)
+        else:
+            familles_par_code[code_famille] = ligne
+    if doublons_familles:
+        erreurs.append(
+            "13_familles.csv : FA_CodeFamille dupliqués : "
+            + ", ".join(sorted(set(doublons_familles))[:10]) + "."
+        )
+        # Une famille dupliquée ne peut fournir aucun compte par défaut non ambigu.
+        for code_famille in set(doublons_familles):
+            familles_par_code.pop(code_famille, None)
     lieux = _valeurs(tables.get("16_lieux.csv", []), "LI_No")
     familles_absentes = set()
     lieux_absents = set()
@@ -380,16 +445,23 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         })
     ]
 
-    repartition_origine = _repartir_valeur_origine(actifs)
+    repartition_origine = _repartir_valeur_origine(actifs, familles_par_code)
     total_origine = repartition_origine["total"]
     rapport["valeur_origine_par_compte_immo"] = repartition_origine["par_compte"]
+    rapport["valeur_origine_par_compte_famille_a_confirmer"] = repartition_origine["par_compte_famille_a_confirmer"]
     rapport["valeur_origine_par_famille"] = repartition_origine["par_famille"]
+    rapport["resolution_comptes_immo"] = repartition_origine["resolutions"]
     rapport["immobilisations_sans_compte_immo"] = repartition_origine["sans_compte"]
     for index, message in repartition_origine["erreurs"]:
         erreurs.append(f"18_immobilisations.csv ligne {index} : {message}.")
     if repartition_origine["sans_compte"]:
+        resolutions = repartition_origine["resolutions"]
+        avec_defaut = resolutions["compte_individuel_absent_avec_defaut_famille"]
+        sans_defaut = resolutions["compte_individuel_absent_sans_defaut_famille"]
         erreurs.append(
-            f"18_immobilisations.csv : {repartition_origine['sans_compte']} fiche(s) sans IM_CptImmo."
+            f"18_immobilisations.csv : {repartition_origine['sans_compte']} fiche(s) sans IM_CptImmo ; "
+            f"{avec_defaut} compte(s) FA_AEImmo de famille proposé(s) à confirmer manuellement, "
+            f"{sans_defaut} sans compte de famille. Aucune affectation automatique."
         )
     total_dotations = Decimal("0")
     for index, ligne in enumerate(dotations, start=2):

@@ -258,6 +258,28 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             "12500000",
         )
 
+    def test_compte_famille_a_confirmer_est_rapproche_separement_du_grand_livre(self):
+        rapport_imo = {
+            "controle_source_ok": True,
+            "comptes_sources": ["2450000"],
+            "sections_analytiques_sources": [],
+            "sections_analytiques_par_plan": [],
+            "valeur_origine_par_compte_immo": {},
+            "valeur_origine_par_compte_famille_a_confirmer": {
+                "2450000": {"immobilisations": 1, "valeur_origine_fcfa": "12500000"},
+            },
+        }
+
+        rapport = auditer_dossier_mae(self.dossier, rapport_immobilisations=rapport_imo)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        candidats = rapport["rapprochement_immobilisations"]["valeurs_famille_a_confirmer_vs_soldes_nets"]
+        self.assertEqual(len(candidats), 1)
+        self.assertEqual(candidats[0]["compte"], "2450000")
+        self.assertIn("FA_AEImmo", candidats[0]["source_compte"])
+        self.assertEqual(candidats[0]["valeur_origine_imo_a_confirmer"], "12500000")
+        self.assertEqual(len(candidats[0]["soldes_mae_par_type"]), 1)
+
     def test_ancien_rapport_imo_signale_une_section_ambigue_entre_plans(self):
         self.tables["04_sections_analytiques.csv"].append({
             "N_Analytique": "2", "CA_Num": "VEHICULE",

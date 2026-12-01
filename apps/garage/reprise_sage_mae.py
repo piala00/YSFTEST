@@ -127,6 +127,7 @@ def auditer_dossier_mae(
             "sections_absentes_mae": [],
             "sections_ambigues": [],
             "valeurs_brutes_vs_soldes_nets": [],
+            "valeurs_famille_a_confirmer_vs_soldes_nets": [],
         },
         "erreurs": erreurs,
         "avertissements": avertissements,
@@ -647,6 +648,24 @@ def auditer_dossier_mae(
                         if len(soldes_par_compte.get(_cle(code), [])) == 1 else None
                     ),
                 })
+            comparaisons_famille = []
+            for code, valeurs in sorted(
+                rapport_immobilisations.get("valeur_origine_par_compte_famille_a_confirmer", {}).items()
+            ):
+                compte = _cle(code)
+                brut = _decimaliser(str(valeurs.get("valeur_origine_fcfa", "0")))
+                soldes_compte = soldes_par_compte.get(compte, [])
+                comparaisons_famille.append({
+                    "compte": compte,
+                    "source_compte": "FA_AEImmo (compte par défaut de famille ; affectation individuelle à confirmer)",
+                    "immobilisations": valeurs.get("immobilisations", 0),
+                    "valeur_origine_imo_a_confirmer": str(brut),
+                    "soldes_mae_par_type": soldes_compte,
+                    "ecart_indicatif_non_conclusif": (
+                        str(Decimal(soldes_compte[0]["solde_debit_moins_credit"]) - brut)
+                        if len(soldes_compte) == 1 else None
+                    ),
+                })
             rapport["rapprochement_immobilisations"] = {
                 "effectue": True,
                 "comptes_sources": comptes_sources,
@@ -656,6 +675,7 @@ def auditer_dossier_mae(
                 "sections_absentes_mae": sections_absentes,
                 "sections_ambigues": sections_ambigues,
                 "valeurs_brutes_vs_soldes_nets": comparaisons,
+                "valeurs_famille_a_confirmer_vs_soldes_nets": comparaisons_famille,
             }
 
     rapport["controle_source_ok"] = not erreurs

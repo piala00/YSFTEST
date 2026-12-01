@@ -66,7 +66,7 @@ Les options --rapport et --mapping sont facultatives. Le modèle de mapping lais
 ## Contrôles effectués
 
 - Unicité des comptes, journaux, couples plan/section et mouvements EC_No.
-- Le compte de valeur d'immobilisation défini sur la famille est lu dans `FA_AEImmo`, distinct de `FA_Compte01` (amortissement économique) et `FA_Compte02` (dotation économique) ; ces comptes sont tous conservés pour le rapprochement .MAE.
+- Le compte de valeur d'immobilisation de famille est `FA_AEImmo`, distinct de `FA_Compte01` (amortissement économique) et `FA_Compte02` (dotation économique). Sage indique que les valeurs de famille sont reprises par défaut dans la fiche immobilisation, où elles peuvent être modifiées. En conséquence, `IM_CptImmo` reste la source effective par bien ; si ce champ est vide, `FA_AEImmo` est affiché comme candidat séparé à confirmer, jamais affecté automatiquement. Les candidats sont rapprochés séparément des soldes .MAE.
 - Existence des comptes et journaux utilisés par les mouvements.
 - Existence de chaque couple (JO_Num, JM_Date) des écritures dans 08_mouvements_journaux.csv / F_JMOUV ; JM_Date doit être le premier jour du mois.
 - Validation des domaines JM_Cloture (0 à 2) et JM_Impression (0 à 2), ainsi que de l'unicité du couple journal/période.
@@ -87,3 +87,17 @@ Le rapprochement de la valeur brute d'acquisition .IMO avec le solde net du gran
 Le contrôle renvoie toujours import_erp_autorise = false. Il ne s'agit pas encore d'un importateur. Les écritures analytiques de classe 2 sont désormais exportées et contrôlées par leur clé réelle ; aucune ventilation n'est générée ou recalculée par l'ERP.
 
 Avant de développer l'import transactionnel, il faut obtenir les vrais exports .IMO et .MAE de la société, valider les correspondances compte par compte et plan par plan, rapprocher les soldes 2/28 à la date de bascule, et approuver les écarts. L'import futur devra être idempotent, conserver les identifiants historiques et être testé avec rollback complet.
+
+
+## Compte de valeur : fiche immobilisation et valeur par défaut de famille
+
+La documentation Sage 100 V12.10 (actualisée en janvier 2026) décrit FA_AEImmo comme le compte d'immobilisation économique de la famille et IM_CptImmo comme le compte d'immobilisation de la fiche. Sage précise que les renseignements de famille sont repris par défaut lors de la saisie d'une immobilisation, mais qu'ils peuvent être modifiés au niveau du bien.
+
+Le pré-contrôle applique donc une règle prudente :
+
+- Si IM_CptImmo est renseigné, la valeur d'acquisition est regroupée sous ce compte individuel.
+- Si IM_CptImmo est vide et que la famille possède FA_AEImmo, ce dernier est présenté comme compte candidat avec les immobilisations et montants concernés ; il n'est pas utilisé comme compte effectif sans confirmation.
+- Si les deux sont absents, la fiche est signalée sans compte candidat.
+- Une famille dupliquée est rejetée et ne peut fournir de compte candidat non ambigu.
+
+Le rapport .MAE expose les soldes des comptes candidats dans une rubrique distincte de celle des comptes individuels. Les écarts restent indicatifs et ne déclenchent aucune affectation ni écriture. Cette distinction évite de confondre un défaut de saisie de la fiche, une valeur par défaut de famille et une modification volontaire du compte sur le bien.

@@ -74,6 +74,62 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
             ],
         )
 
+    def test_compte_famille_est_signale_comme_candidat_sans_affectation_automatique(self):
+        self._ligne("13_familles.csv", FA_CodeFamille="MATERIEL", FA_AEImmo="245")
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-SANS-COMPTE", IM_Intitule="Autocar",
+            FA_CodeFamille="MATERIEL", LI_No="", IM_ValAcq="12500000", IM_CptImmo="",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertEqual(rapport["immobilisations_sans_compte_immo"], 1)
+        self.assertEqual(rapport["valeur_origine_par_compte_immo"], {})
+        self.assertEqual(
+            rapport["valeur_origine_par_compte_famille_a_confirmer"],
+            {"245": {"immobilisations": 1, "valeur_origine_fcfa": "12500000"}},
+        )
+        resolution = rapport["resolution_comptes_immo"]
+        self.assertEqual(resolution["compte_individuel_absent_avec_defaut_famille"], 1)
+        self.assertEqual(resolution["exemples_a_confirmer"][0]["compte_famille_propose"], "245")
+        self.assertTrue(any("Aucune affectation automatique" in erreur for erreur in rapport["erreurs"]))
+
+    def test_compte_individuel_prime_sur_compte_par_defaut_de_famille(self):
+        self._ligne("13_familles.csv", FA_CodeFamille="MATERIEL", FA_AEImmo="245")
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-OVERRIDE", IM_Intitule="Autocar",
+            FA_CodeFamille="MATERIEL", LI_No="", IM_ValAcq="12500000", IM_CptImmo="246",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual(
+            rapport["valeur_origine_par_compte_immo"],
+            {"246": {"immobilisations": 1, "valeur_origine_fcfa": "12500000"}},
+        )
+        self.assertEqual(rapport["valeur_origine_par_compte_famille_a_confirmer"], {})
+        self.assertEqual(rapport["resolution_comptes_immo"]["compte_individuel_renseigne"], 1)
+
+    def test_famille_dupliquee_ne_fournit_pas_de_compte_candidat(self):
+        self._ligne("13_familles.csv", FA_CodeFamille="MATERIEL", FA_AEImmo="245")
+        self._ligne("13_familles.csv", FA_CodeFamille="MATERIEL", FA_AEImmo="247")
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-AMBIGU", IM_Intitule="Autocar",
+            FA_CodeFamille="MATERIEL", LI_No="", IM_ValAcq="100", IM_CptImmo="",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertEqual(rapport["valeur_origine_par_compte_famille_a_confirmer"], {})
+        self.assertTrue(any("FA_CodeFamille dupliqués" in erreur for erreur in rapport["erreurs"]))
+        self.assertEqual(
+            rapport["resolution_comptes_immo"]["compte_individuel_absent_sans_defaut_famille"],
+            1,
+        )
+
     def test_fa_aeimmo_est_une_colonne_requise_du_referentiel_familles(self):
         colonnes = [c for c in FICHIERS_REQUIS["13_familles.csv"] if c != "FA_AEImmo"]
         with (self.dossier / "13_familles.csv").open("w", encoding="utf-8-sig", newline="") as flux:
