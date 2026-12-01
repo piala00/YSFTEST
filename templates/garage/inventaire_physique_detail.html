@@ -28,7 +28,7 @@
     <div class="col-md-3">Véhicule attendu : {{ l.vehicule_immatriculation|default:"—" }}</div>
     <div class="col-md-3">Amortissements : {{ l.amortissements_cumules|montant }} · Dépréciations : {{ l.depreciations_cumulees|montant }}</div>
   </div>
-  {% if l.ecarts and l.ecarts != "NON_COMPTE" %}<div class="small mt-2"><strong>Écarts :</strong> {{ l.ecarts|join:", " }}</div>{% endif %}
+  {% if l.ecarts and l.present != None %}<div class="small mt-2"><strong>Écarts :</strong> {{ l.ecarts|join:", " }}</div>{% endif %}
   {% if l.commentaire %}<p class="small mt-2 mb-0">{{ l.commentaire }}</p>{% endif %}
   {% if inventaire.statut == "BROUILLON" %}
   <form method="post" class="border-top pt-3 mt-3">

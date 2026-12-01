@@ -1,5 +1,6 @@
 # Inventaire physique du parc immobilisé : snapshot et constats sans écritures automatiques.
 import uuid
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import migrations, models
@@ -44,7 +45,7 @@ class Migration(migrations.Migration):
                 ("reference_serie", models.CharField(blank=True, max_length=100)),
                 ("emplacement", models.CharField(blank=True, max_length=100)),
                 ("vehicule_immatriculation", models.CharField(blank=True, max_length=30)),
-                ("valeur_origine", models.DecimalField(decimal_places=0, default=0, max_digits=14)),
+                ("valeur_origine", models.DecimalField(decimal_places=0, default=Decimal("0"), max_digits=14)),
                 ("amortissements_cumules", models.DecimalField(decimal_places=0, default=0, max_digits=14)),
                 ("depreciations_cumulees", models.DecimalField(decimal_places=0, default=0, max_digits=14)),
                 ("valeur_nette_comptable", models.DecimalField(decimal_places=0, default=0, max_digits=14)),
