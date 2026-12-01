@@ -11,14 +11,15 @@ Cette étape prépare le rapprochement des comptes SYSCOHADA de classes 2 et 28.
 
 ## Référence et compatibilité
 
-Le script SQL livré ici cible les champs documentés de Sage 100 V12.10 (manuel officiel « Structure des bases Sage 100 », dernière actualisation janvier 2026). Les champs EC_NoLink, EC_Sens, EC_Montant, EC_CType et EC_ANType sont conservés pour la traçabilité des écritures et reports à nouveau.
+Le script SQL utilise les champs documentés dans Sage 100 V8.00 (manuel de structure publié en 2021) et Sage 100 V12.10 (manuel actualisé en janvier 2026). Les champs EC_NoLink, EC_Sens, EC_Montant, EC_CType et EC_ANType sont conservés pour la traçabilité des écritures et reports à nouveau.
 
-- V12.10 : schéma de référence du script.
-- V9/V11 : ne pas exécuter les SELECT suivants sans comparer le premier résultat INFORMATION_SCHEMA.COLUMNS au schéma réellement installé. Adapter uniquement après contrôle des colonnes présentes.
+- V8.00 et V12.10 : références documentaires des champs utilisés.
+- V9/V11 : le premier résultat INFORMATION_SCHEMA.COLUMNS expose le schéma installé, puis COL_LENGTH vérifie chaque colonne requise. Si une colonne manque, le script s'arrête avant les exports. Ce garde-fou vérifie la présence des colonnes, pas l'équivalence fonctionnelle de toutes les versions ; il faut encore contrôler le résultat sur une copie de la base avant tout usage opérationnel.
 - Aucun test n'a été réalisé sur une base Sage réelle pendant cette session ; les tests automatisés utilisent des CSV synthétiques.
 
 Documentation officielle :
-- [Sage 100 — Structure des bases Sage 100 V12.10](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937) — actualisation janvier 2026.
+- [Sage 100 — Structure des fichiers V8.00](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=221108170917057) — document Sage publié en 2021, utilisé pour vérifier les domaines des champs de comptes, journaux, analytique et écritures.
+- [Sage 100 — Structure des bases V12.10](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937) — actualisation janvier 2026.
 - [Sage 100 — structure de F_ECRITUREC et sens débit/crédit](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=102).
 - [Sage 100 — structure de F_COMPTEG et F_JOURNAUX](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=39).
 - [Sage 100 — sections et répartitions analytiques](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=49).
