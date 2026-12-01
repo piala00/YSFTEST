@@ -653,21 +653,19 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure réelle CI #1332 (01/12/2026) : shard 0 = 403 tests / 542.576s ;
-        # shard 1 = 518 tests / 331.866s. Création des bases : 22.095s sur le shard 0 ;
-        # ouvertures de connexions cumulées : 0.246s / 0.203s. Les connexions ne dominent pas.
-        # Les deux classes les plus coûteuses encore concentrées sur le shard 0 sont :
-        # BaseSQLServerTests (66.269s) et DossierGenereReelTests (37.338s).
-        # Leur déplacement mesuré vers le shard 1 donne une projection d'environ
-        # 438.969s / 435.473s, sans découper les classes ni changer leurs fixtures.
-        # La simulation 61 jours (44.757s dans la suite, 41.605s ciblée) reste au shard 0.
+        # Mesure réelle CI #1389 (01/12/2026) : shard 0 = 417 tests / 446.108s ;
+        # shard 1 = 520 tests / 533.328s. Création des bases : 24.164s / 27.248s ;
+        # destruction : 3.727s / 3.579s ; connexions cumulées : 0.245s / 0.274s.
+        # BaseSQLServerTests coûte 63.355s sur le shard 1. Le déplacer au shard 0
+        # projette environ 509.463s / 469.973s, sans découper la classe ni ses fixtures.
+        # Les transactions imbriquées et les scénarios métier restent les coûts dominants.
         # Le délai GNU timeout reste 16m ; aucun test n'est retiré ni ignoré.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
