@@ -1780,3 +1780,196 @@ class ImmobilisationsTests(TestCase):
             1,
         )
         self.assertEqual(premiere_affectation.montant_remploye, Decimal("20000"))
+
+
+    def test_inventaire_physique_snapshot_exclut_biens_futurs_et_sortis(self):
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_magasin import SortieImmobilisation
+        from apps.garage.models_inventaire import ouvrir_inventaire_physique
+        from apps.comptabilite.services import creer_ecriture
+
+        jour = timezone.localdate()
+        ancien = jour - datetime.timedelta(days=365)
+        actif = self.fiche(
+            designation="Groupe électrogène inventorié",
+            reference_serie="SERIE-GEN-01",
+            emplacement="Dépôt Bertoua",
+            date_acquisition=ancien,
+            date_mise_en_service=ancien,
+        )
+        futur = self.fiche(
+            designation="Matériel futur",
+            date_acquisition=jour + datetime.timedelta(days=1),
+            date_mise_en_service=jour + datetime.timedelta(days=1),
+        )
+        sorti = self.fiche(
+            designation="Matériel déjà sorti",
+            date_acquisition=ancien,
+            date_mise_en_service=ancien,
+        )
+        ecriture_sortie = creer_ecriture(
+            self.journal, jour - datetime.timedelta(days=1), "Sortie fictive déjà comptabilisée",
+            [{"compte": self.compte_485, "debit": 1000},
+             {"compte": self.compte_81, "credit": 1000}],
+        )
+        SortieImmobilisation.objects.create(
+            immobilisation=sorti,
+            type_sortie=SortieImmobilisation.REBUT,
+            mode_comptable=SortieImmobilisation.HAO,
+            date_sortie=jour - datetime.timedelta(days=1),
+            amortissements_cumules=0,
+            valeur_nette_comptable=1000,
+            compte_valeur_sortie=self.compte_81,
+            journal_sortie=self.journal,
+            ecriture_sortie=ecriture_sortie,
+        )
+
+        inventaire = ouvrir_inventaire_physique(
+            jour, "Inventaire annuel fictif", utilisateur=None,
+        )
+        lignes = list(inventaire.lignes.select_related("immobilisation"))
+        self.assertEqual([ligne.immobilisation_id for ligne in lignes], [actif.pk])
+        self.assertNotIn(futur.pk, [ligne.immobilisation_id for ligne in lignes])
+        self.assertNotIn(sorti.pk, [ligne.immobilisation_id for ligne in lignes])
+        ligne = lignes[0]
+        self.assertEqual(ligne.numero, actif.numero)
+        self.assertEqual(ligne.reference_serie, "SERIE-GEN-01")
+        self.assertEqual(ligne.emplacement, "Dépôt Bertoua")
+        self.assertEqual(ligne.valeur_origine, Decimal("120000"))
+        self.assertEqual(ligne.valeur_nette_comptable, Decimal("120000"))
+
+    def test_inventaire_physique_refuse_cloture_sans_observation(self):
+        from django.utils import timezone
+        from django.core.exceptions import ValidationError
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, cloturer_inventaire_physique,
+            InventairePhysiqueImmobilisation,
+        )
+
+        jour = timezone.localdate()
+        self.fiche(
+            designation="Pompe fictive",
+            date_acquisition=jour - datetime.timedelta(days=30),
+            date_mise_en_service=jour - datetime.timedelta(days=30),
+        )
+        inventaire = ouvrir_inventaire_physique(jour, "Inventaire incomplet")
+        with self.assertRaisesMessage(ValidationError, "Observation manquante"):
+            cloturer_inventaire_physique(inventaire)
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.BROUILLON)
+
+    def test_inventaire_physique_absence_est_tracee_sans_ecriture_comptable(self):
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_observation_inventaire,
+            cloturer_inventaire_physique, LigneInventairePhysiqueImmobilisation,
+            InventairePhysiqueImmobilisation,
+        )
+
+        jour = timezone.localdate()
+        fiche = self.fiche(
+            designation="Ordinateur absent fictif",
+            emplacement="Bureau siège",
+            date_acquisition=jour - datetime.timedelta(days=365),
+            date_mise_en_service=jour - datetime.timedelta(days=365),
+        )
+        inventaire = ouvrir_inventaire_physique(jour, "Inventaire des bureaux")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+        nombre_ecritures = Ecriture.objects.count()
+
+        enregistrer_observation_inventaire(
+            ligne, present=False, commentaire="Non retrouvé lors du passage au bureau.",
+        )
+        resultat = cloturer_inventaire_physique(inventaire)
+        ligne.refresh_from_db()
+        fiche.refresh_from_db()
+
+        self.assertEqual(resultat.statut, InventairePhysiqueImmobilisation.VALIDE)
+        self.assertEqual(ligne.ecarts, ["ABSENT"])
+        self.assertEqual(inventaire.lignes.filter(present=False).count(), 1)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+        self.assertEqual(fiche.emplacement, "Bureau siège")
+        with self.assertRaisesMessage(ValidationError, "déjà clôturé"):
+            enregistrer_observation_inventaire(
+                ligne, present=True, etat=LigneInventairePhysiqueImmobilisation.CONFORME,
+                reference_serie_constatee="", emplacement_constate="Bureau siège",
+            )
+
+    def test_inventaire_physique_signale_serie_emplacement_et_etat_sans_corriger_fiche(self):
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_observation_inventaire,
+            cloturer_inventaire_physique, LigneInventairePhysiqueImmobilisation,
+        )
+
+        jour = timezone.localdate()
+        fiche = self.fiche(
+            designation="Compresseur fictif",
+            reference_serie="COMP-001",
+            emplacement="Atelier principal",
+            date_acquisition=jour - datetime.timedelta(days=400),
+            date_mise_en_service=jour - datetime.timedelta(days=400),
+        )
+        inventaire = ouvrir_inventaire_physique(jour, "Inventaire atelier")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+        nombre_ecritures = Ecriture.objects.count()
+
+        enregistrer_observation_inventaire(
+            ligne, present=True,
+            etat=LigneInventairePhysiqueImmobilisation.A_REPARER,
+            reference_serie_constatee="COMP-009",
+            emplacement_constate="Atelier annexe",
+            commentaire="Plaque de série différente ; contrôle technique demandé.",
+        )
+        cloturer_inventaire_physique(inventaire)
+        ligne.refresh_from_db()
+        fiche.refresh_from_db()
+
+        self.assertCountEqual(ligne.ecarts, ["SERIE", "EMPLACEMENT", "ETAT"])
+        self.assertEqual(fiche.reference_serie, "COMP-001")
+        self.assertEqual(fiche.emplacement, "Atelier principal")
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+    def test_ecran_inventaire_physique_cree_observe_et_cloture(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import InventairePhysiqueImmobilisation
+
+        jour = timezone.localdate()
+        fiche = self.fiche(
+            designation="Véhicule de service fictif",
+            date_acquisition=jour - datetime.timedelta(days=200),
+            date_mise_en_service=jour - datetime.timedelta(days=200),
+        )
+        utilisateur = get_user_model().objects.create_superuser(
+            "inventaire-physique", "inventaire-physique@example.com", "x",
+        )
+        self.client.force_login(utilisateur)
+        self.assertEqual(self.client.get(reverse("garage:inventaires_physiques")).status_code, 200)
+        reponse = self.client.post(
+            reverse("garage:inventaire_physique_creer"),
+            {"date_inventaire": jour.isoformat(), "intitule": "Inventaire recette écran"},
+        )
+        self.assertEqual(reponse.status_code, 302)
+        inventaire = InventairePhysiqueImmobilisation.objects.get(intitule="Inventaire recette écran")
+        ligne = inventaire.lignes.get(immobilisation=fiche)
+        nombre_ecritures = Ecriture.objects.count()
+        url = reverse("garage:inventaire_physique_detail", args=[inventaire.pk])
+        reponse = self.client.post(url, {
+            "action": "observer", "ligne": ligne.pk, "present": "oui",
+            "etat": "CONFORME", "reference_serie_constatee": "",
+            "emplacement_constate": "", "vehicule_immatriculation_constate": "",
+            "commentaire": "",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        reponse = self.client.post(url, {"action": "cloturer"})
+        self.assertEqual(reponse.status_code, 302)
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.VALIDE)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+        self.assertEqual(self.client.get(url).status_code, 200)

@@ -2,7 +2,7 @@ from django.urls import path
 
 from apps.core.urls_communes import urls_communes
 
-from . import views, views_magasin
+from . import views, views_inventaire, views_magasin
 
 app_name = "garage"
 
@@ -22,6 +22,9 @@ urlpatterns = [
     path("magasin/achats/nouveau/", views_magasin.achat_nouveau, name="magasin_achat"),
     path("magasin/sorties/", views_magasin.sorties, name="magasin_sorties"),
     path("immobilisations/", views_magasin.immobilisations, name="immobilisations"),
+    path("inventaires-physiques/", views_inventaire.inventaires_physiques, name="inventaires_physiques"),
+    path("inventaires-physiques/nouveau/", views_inventaire.inventaire_physique_creer, name="inventaire_physique_creer"),
+    path("inventaires-physiques/<int:pk>/", views_inventaire.inventaire_physique_detail, name="inventaire_physique_detail"),
     path("immobilisations/nouvelle/", views_magasin.immobilisation_creer, name="immobilisation_creer"),
     path("immobilisations/<int:pk>/", views_magasin.immobilisation_detail, name="immobilisation_detail"),
     path("immobilisations/<int:pk>/configurer/", views_magasin.immobilisation_configurer, name="immobilisation_configurer"),
