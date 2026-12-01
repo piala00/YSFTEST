@@ -39,6 +39,10 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self._ligne("22_plans_amortissement.csv", IM_Code="BUS-001", IA_TypeAmo="FISCAL", IA_Annee="2024", IA_Taux="25")
         self._ligne("22_plans_amortissement.csv", IM_Code="BUS-001", IA_TypeAmo="IFRS", IA_Annee="2024", IA_Taux="20")
         self._ligne(
+            "15_familles_analytique.csv", FA_CodeFamille="MATERIEL", FN_Indice="1",
+            N_Analytique="3", CA_Num="GARAGE", FN_TRepart="0", FN_VRepart="100",
+        )
+        self._ligne(
             "23_ventilations_analytiques.csv", IM_Code="BUS-001", IL_indice="1",
             N_Analytique="2", CA_Num="VEHICULE", IL_TRepart="0", IL_VRepart="100",
         )
@@ -60,7 +64,10 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertIn("2845", rapport["comptes_sources"])
         self.assertEqual(
             rapport["sections_analytiques_par_plan"],
-            [{"N_Analytique": "2", "CA_Num": "VEHICULE"}],
+            [
+                {"N_Analytique": "2", "CA_Num": "VEHICULE"},
+                {"N_Analytique": "3", "CA_Num": "GARAGE"},
+            ],
         )
 
     def test_famille_lieu_et_mouvements_orphelins_sont_signales(self):
