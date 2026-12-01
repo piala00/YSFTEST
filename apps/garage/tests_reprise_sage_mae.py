@@ -1,5 +1,6 @@
 """Tests du pré-contrôle en lecture seule des exports Sage 100 Comptabilité."""
 import csv
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -167,3 +168,43 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any("CG_Num dupliqués" in erreur for erreur in rapport["erreurs"]))
+
+    def test_centralisation_reste_separee_dans_les_soldes(self):
+        mouvement = self.tables["06_mouvements_comptes_2_28.csv"][0].copy()
+        mouvement.update({"EC_No": "5", "EC_CType": "1", "EC_Montant": "750"})
+        self.tables["06_mouvements_comptes_2_28.csv"].append(mouvement)
+        self.tables["07_soldes_comptes_2_28.csv"].append({
+            "CG_Num": "2450000", "EC_CType": "1", "nombre_lignes": "1",
+            "total_debit": "750", "total_credit": "0",
+            "solde_debit_moins_credit": "750", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual(
+            {(ligne["compte"], ligne["ec_ctype"]) for ligne in rapport["soldes"]["par_compte"]},
+            {("2450000", 0), ("2450000", 1), ("2845000", 0)},
+        )
+
+    def test_ecriture_apres_date_arret_est_refusee(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["JM_Date"] = "2026-01-01"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("dépasse la date d'arrêt" in erreur for erreur in rapport["erreurs"]))
+
+    def test_script_sql_mae_est_strictement_en_lecture_seule(self):
+        script = Path(__file__).with_name("export_sage100_comptabilite_lecture_seule.sql").read_text(encoding="utf-8")
+        sans_commentaires = re.sub(r"/\\*.*?\\*/|--.*?$", "", script, flags=re.S | re.M)
+
+        self.assertEqual(len(re.findall(r"\\bSELECT\\b", sans_commentaires, flags=re.I)), 8)
+        self.assertNotRegex(
+            sans_commentaires,
+            r"\\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\\b",
+        )
+        for champ in ("EC_NoLink", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
+            self.assertIn(champ, sans_commentaires)
