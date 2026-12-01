@@ -1,5 +1,6 @@
 """Écrans de recensement physique des immobilisations."""
 import datetime
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
