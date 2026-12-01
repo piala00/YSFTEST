@@ -29,6 +29,7 @@ FICHIERS_MAE_REQUIS = {
         "CG_Num", "EC_CType", "nombre_lignes", "total_debit", "total_credit",
         "solde_debit_moins_credit", "date_arret",
     ),
+    "08_mouvements_journaux.csv": ("JO_Num", "JM_Date", "JM_Cloture", "JM_Impression"),
 }
 
 
@@ -97,6 +98,7 @@ def auditer_dossier_mae(
         "fichiers": {},
         "comptes": {"nombre": 0, "par_code": {}},
         "journaux": {"nombre": 0, "codes": []},
+        "periodes_journaux": {"nombre": 0, "exemples": []},
         "sections_analytiques": {"nombre": 0, "par_code": {}},
         "repartitions_analytiques": {"nombre": 0},
         "mouvements": {
@@ -202,6 +204,48 @@ def auditer_dossier_mae(
         "codes": sorted(journaux_par_code),
     }
 
+    # Sage exige que chaque couple (JO_Num, JM_Date) d'une écriture existe
+    # dans F_JMOUV. Le jeu 08 exporte ces périodes ; le contrôler évite de
+    # valider un mouvement rattaché à un journal/période orphelin.
+    periodes_journaux = {}
+    for index, ligne in enumerate(tables.get("08_mouvements_journaux.csv", []), start=2):
+        journal = _cle(ligne.get("JO_Num", ""))
+        periode = _date(ligne.get("JM_Date", ""))
+        if not journal:
+            erreurs.append(f"08_mouvements_journaux.csv ligne {index} : JO_Num vide.")
+        elif journal not in journaux_par_code:
+            erreurs.append(f"08_mouvements_journaux.csv ligne {index} : journal inconnu {journal!r}.")
+        if periode is None:
+            erreurs.append(f"08_mouvements_journaux.csv ligne {index} : JM_Date invalide.")
+        elif periode.day != 1:
+            erreurs.append(f"08_mouvements_journaux.csv ligne {index} : JM_Date doit désigner le premier jour du mois.")
+
+        cloture = _entier(ligne.get("JM_Cloture", ""), "JM_Cloture", erreurs, index)
+        impression = _entier(ligne.get("JM_Impression", ""), "JM_Impression", erreurs, index)
+        if cloture not in (0, 1, 2):
+            erreurs.append(f"08_mouvements_journaux.csv ligne {index} : JM_Cloture hors domaine 0 à 2.")
+        if impression not in (0, 1, 2):
+            erreurs.append(f"08_mouvements_journaux.csv ligne {index} : JM_Impression hors domaine 0 à 2.")
+
+        if not journal or periode is None or periode.day != 1:
+            continue
+        cle = (journal, periode.isoformat())
+        if cle in periodes_journaux:
+            erreurs.append(
+                f"08_mouvements_journaux.csv ligne {index} : couple JO_Num/JM_Date dupliqué "
+                f"{journal}/{periode.isoformat()}."
+            )
+            continue
+        periodes_journaux[cle] = {"cloture": cloture, "impression": impression}
+
+    rapport["periodes_journaux"] = {
+        "nombre": len(periodes_journaux),
+        "exemples": [
+            {"journal": journal, "periode": periode, **etat}
+            for (journal, periode), etat in sorted(periodes_journaux.items())[:25]
+        ],
+    }
+
     sections_par_cle = {}
     sections_par_code = defaultdict(list)
     doublons_sections = []
@@ -294,6 +338,11 @@ def auditer_dossier_mae(
             erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : JM_Date invalide.")
         elif periode.day != 1:
             erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : JM_Date doit désigner le premier jour du mois.")
+        elif (journal, periode.isoformat()) not in periodes_journaux:
+            erreurs.append(
+                f"06_mouvements_comptes_2_28.csv ligne {index} : couple journal/période absent de "
+                f"F_JMOUV ({journal}/{periode.isoformat()})."
+            )
         if periode is not None and jour is not None:
             import calendar
             if not 1 <= jour <= calendar.monthrange(periode.year, periode.month)[1]:

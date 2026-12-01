@@ -69,6 +69,10 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 "solde_debit_moins_credit": "-5000000", "date_arret": "2025-12-31",
             },
         ]
+        self.tables["08_mouvements_journaux.csv"] = [
+            {"JO_Num": "OD", "JM_Date": "2024-01-01", "JM_Cloture": "0", "JM_Impression": "0"},
+            {"JO_Num": "AN", "JM_Date": "2025-01-01", "JM_Cloture": "2", "JM_Impression": "2"},
+        ]
         self._ecrire_tous()
 
     def tearDown(self):
@@ -86,10 +90,38 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
         self.assertFalse(rapport["import_erp_autorise"])
+        self.assertEqual(rapport["periodes_journaux"]["nombre"], 2)
         self.assertEqual(rapport["soldes"]["date_arret"], "2025-12-31")
         soldes = {ligne["compte"]: ligne for ligne in rapport["soldes"]["par_compte"]}
         self.assertEqual(soldes["2450000"]["solde_debit_moins_credit"], "25000000")
         self.assertEqual(soldes["2845000"]["solde_debit_moins_credit"], "-5000000")
+
+    def test_mouvement_doit_referencer_un_couple_journal_periode_existant(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["JM_Date"] = "2024-02-01"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("couple journal/période absent de F_JMOUV" in erreur for erreur in rapport["erreurs"]))
+
+    def test_periodes_journal_dupliquees_et_etats_hors_domaine_sont_refuses(self):
+        self.tables["08_mouvements_journaux.csv"].append(
+            self.tables["08_mouvements_journaux.csv"][0].copy()
+        )
+        self.tables["08_mouvements_journaux.csv"].append({
+            "JO_Num": "ZZ", "JM_Date": "2026-01-01", "JM_Cloture": "3", "JM_Impression": "3",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        texte = "\n".join(rapport["erreurs"])
+        self.assertIn("couple JO_Num/JM_Date dupliqué", texte)
+        self.assertIn("journal inconnu", texte)
+        self.assertIn("JM_Cloture hors domaine", texte)
+        self.assertIn("JM_Impression hors domaine", texte)
 
     def test_ec_nolink_et_types_de_report_a_nouveau_sont_conserves(self):
         rapport = auditer_dossier_mae(self.dossier)
