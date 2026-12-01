@@ -32,7 +32,7 @@ def _apres_enregistrement(sender, instance, created, update_fields=None, raw=Fal
 
 def connecter():
     from apps.core.models import Agence
-    from apps.transport.models import Billet, Chauffeur, Colis, Depart, DepenseVehicule, Gare, Ligne, Troncon, Vehicule
+    from apps.transport.models import Billet, Chauffeur, ClotureJournee, Colis, Depart, DepenseVehicule, Gare, Ligne, Troncon, Vehicule
 
     from apps.garage.models import OrdreReparation, PleinCarburant
 
@@ -41,5 +41,5 @@ def connecter():
     from apps.transport.models_incidents import Incident, FraisIncident
 
     for modele in (Agence, Gare, Ligne, Vehicule, Chauffeur, Depart, Billet, Troncon, Colis, DepenseVehicule, PleinCarburant,
-                   OrdreReparation, DemandeDepense, IncidentColis, Incident, FraisIncident):
+                   OrdreReparation, DemandeDepense, IncidentColis, Incident, FraisIncident, ClotureJournee):
         post_save.connect(_apres_enregistrement, sender=modele, dispatch_uid=f"echanges-{modele.__name__}")

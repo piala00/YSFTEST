@@ -13,7 +13,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from django.test import SimpleTestCase
+from django.core.management import call_command
+from django.test import SimpleTestCase, TestCase
 
 from . import lots
 from .scenario import RACINE, Dossier, lots_de
@@ -173,3 +174,97 @@ class SynchronisationRelaisInternetTests(SimpleTestCase):
             # Un mauvais jeton : la synchronisation le dit, sans rien casser
             sortie = dla.manage("echanges", "synchroniser", "--relais-url", url, "--relais-jeton", "faux")
             self.assertIn("401", sortie)
+
+
+class CloturesJourneeMultiSitesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("init_erp", "--activite", "transport", verbosity=0)
+
+    def test_siege_et_agences_peuvent_cloturer_le_meme_jour(self):
+        from django.utils import timezone
+        from apps.transport.models_caisse import ClotureJournee, cloturer_journee
+
+        jour = timezone.localdate()
+        dla = ClotureJournee.objects.create(date=jour, perimetre=ClotureJournee.AGENCE,
+                                            site_origine="DLA", cloture_par_nom="Chef Douala")
+        yde = ClotureJournee.objects.create(date=jour, perimetre=ClotureJournee.AGENCE,
+                                            site_origine="YDE", cloture_par_nom="Chef Yaoundé")
+        siege = cloturer_journee(jour, ClotureJournee.AGENCE, None, "Clôture du siège")
+        self.assertEqual(siege.site_origine, "")
+        self.assertEqual(ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE).count(), 3)
+        self.assertEqual({dla.site_origine, yde.site_origine, siege.site_origine}, {"", "DLA", "YDE"})
+
+        from django.db import IntegrityError, transaction
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                ClotureJournee.objects.create(date=jour, perimetre=ClotureJournee.AGENCE, site_origine="DLA")
+
+
+class SynchronisationCloturesJourneeTests(SimpleTestCase):
+    """Deux agences hors ligne remontent leur clôture au siège sans écrasement ni doublon."""
+
+    def test_deux_agences_et_le_siege_cloturent_la_meme_journee(self):
+        with tempfile.TemporaryDirectory() as travail:
+            siege, dla = _installer(travail)
+            yde = Dossier(travail, "yaounde")
+            yde.creer()
+            siege.manage("echanges", "agence", "--code", "YDE", "--nom", "Agence de Yaoundé", "--ville", "Yaoundé")
+            installation = lots_de(siege.manage(
+                "echanges", "installation", "--agence", "YDE", "--dossier", travail))[0]
+            yde.manage("echanges", "installer", installation)
+
+            def fermer(dossier, code, nom):
+                script = """
+import datetime, json
+from django.contrib.auth import get_user_model
+from apps.echanges.models import Evenement
+from apps.transport.models_caisse import cloturer_journee
+u = get_user_model().objects.create_user("chef-{code}", password="Mot-fictif-2026")
+u.first_name = "{nom}"
+u.save(update_fields=["first_name"])
+c = cloturer_journee(datetime.date(2026, 11, 30), "AGENCE", u, "Clôture {code}")
+print(json.dumps({{"uid": str(c.uid), "auteur": c.cloture_par_nom,
+                  "evenements": Evenement.objects.filter(type="cloture_journee", objet_uid=c.uid).count()}}))
+"""
+                return dossier.py(script.format(code=code, nom=nom))
+
+            dla_cloture = fermer(dla, "DLA", "Chef Douala")
+            yde_cloture = fermer(yde, "YDE", "Chef Yaoundé")
+            self.assertEqual(dla_cloture["evenements"], 1)
+            self.assertEqual(yde_cloture["evenements"], 1)
+
+            boite = Path(travail) / "boite"
+            sync = ("echanges", "synchroniser", "--dossier-partage", str(boite))
+            dla.manage(*sync)
+            yde.manage(*sync)
+            depots = sorted((boite / "SIEGE").glob("*.erpx.chiffre"))
+            self.assertEqual(len(depots), 2)
+            copies = [(f.name, f.read_bytes()) for f in depots]
+
+            bilan = siege.manage(*sync)
+            self.assertIn("2 lot(s) reçu(s)", bilan)
+            for nom, octets in copies:
+                (boite / "SIEGE" / nom).write_bytes(octets)
+            siege.manage(*sync)  # rejeu des mêmes lots chiffrés : aucun doublon métier
+
+            def lire_clotures():
+                return siege.py("""
+import datetime, json
+from apps.transport.models_caisse import ClotureJournee
+qs = ClotureJournee.objects.filter(date=datetime.date(2026, 11, 30), perimetre="AGENCE")
+print(json.dumps([{"site": c.site_origine, "uid": str(c.uid), "auteur": c.cloture_par_nom,
+                   "utilisateur_local": c.cloture_par_id} for c in qs.order_by("site_origine")]))
+""")
+
+            recues = lire_clotures()
+            self.assertEqual({c["site"] for c in recues}, {"DLA", "YDE"})
+            self.assertEqual({c["uid"] for c in recues}, {dla_cloture["uid"], yde_cloture["uid"]})
+            self.assertEqual({c["auteur"] for c in recues}, {"Chef Douala", "Chef Yaoundé"})
+            self.assertTrue(all(c["utilisateur_local"] is None for c in recues))
+
+            siege_cloture = fermer(siege, "SIEGE", "Chef Siège")
+            self.assertEqual(siege_cloture["evenements"], 1)
+            recues = lire_clotures()
+            self.assertEqual({c["site"] for c in recues}, {"", "DLA", "YDE"})
+            self.assertEqual(len(recues), 3)

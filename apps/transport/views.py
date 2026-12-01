@@ -504,6 +504,22 @@ def recette_journaliere(request, service=""):
     return render(request, "transport/recette.html", {"jour": jour, "gares": etats.recette_journaliere(jour), "service": service})
 
 
+def _clotures_agences_du_jour(jour, ClotureJournee):
+    """Statut reçu au siège, par agence et par périmètre ; l'absence n'est pas une preuve de non-clôture."""
+    from apps.core.models import Agence
+    from apps.echanges.publication import site_local
+
+    local = site_local()
+    if local is None or local.role != local.SIEGE:
+        return []
+    agences = list(Agence.objects.filter(role=Agence.AGENCE, actif=True, uid__isnull=False).order_by("rang", "code"))
+    codes = [a.code for a in agences]
+    recus = {(c.site_origine, c.perimetre): c for c in
+             ClotureJournee.objects.filter(date=jour, site_origine__in=codes).select_related("cloture_par")}
+    return [{"agence": a, "libelle": libelle, "cloture": recus.get((a.code, code))}
+            for a in agences for code, libelle in ClotureJournee.PERIMETRES]
+
+
 @login_required
 def rapport_journalier(request):
     from . import etats
@@ -514,7 +530,8 @@ def rapport_journalier(request):
     bloquants, signales = anomalies_du_jour(jour)
     return render(request, "transport/rapport_journalier.html", {
         "jour": jour, **etats.rapport_journalier(jour), "bloquants": bloquants, "signales": signales,
-        "cloture": ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE).first(),
+        "cloture": ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE, site_origine="").first(),
+        "clotures_agences": _clotures_agences_du_jour(jour, ClotureJournee),
         "sessions": SessionCaisse.objects.filter(ouverte_le__date=jour).select_related("agent")})
 
 
@@ -540,12 +557,22 @@ def rapport_journalier_imprimer(request):
     contexte = {"jour": jour, "agences": agences, "agence": agence, "local": local, "genere_le": timezone.now(),
                 "numero": f"RJ-{code}-{jour:%Y%m%d}", **etats.rapport_agence_a4(jour, site)}
     if agence:
-        contexte["etat"] = "Données reçues de l'agence par les échanges"
+        cloture = ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE,
+                                                site_origine=agence.code).select_related("cloture_par").first()
+        contexte["cloture_agence"] = cloture
+        if cloture:
+            auteur = cloture.cloture_par_nom or str(cloture.cloture_par or "—")
+            contexte["etat"] = (f"CLÔTURÉ localement le {timezone.localtime(cloture.cloture_le):%d/%m/%Y %H:%M} "
+                                f"par {auteur} — clôture reçue au siège")
+        else:
+            contexte["etat"] = "PROVISOIRE — aucune clôture d'agence reçue au siège"
         contexte["synchro"] = (f"dernière réception le {timezone.localtime(agence.derniere_reception):%d/%m/%Y %H:%M}"
                                if agence.derniere_reception else "aucun fichier reçu de cette agence")
     else:
-        cloture = ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE).select_related("cloture_par").first()
-        contexte["etat"] = (f"CLÔTURÉ le {timezone.localtime(cloture.cloture_le):%d/%m/%Y %H:%M} par {cloture.cloture_par or '—'}"
+        cloture = ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE,
+                                                site_origine="").select_related("cloture_par").first()
+        auteur = (cloture.cloture_par_nom or str(cloture.cloture_par or "—")) if cloture else ""
+        contexte["etat"] = (f"CLÔTURÉ le {timezone.localtime(cloture.cloture_le):%d/%m/%Y %H:%M} par {auteur}"
                             if cloture else "PROVISOIRE — journée non clôturée")
         if local is not None:
             dernier = max(LotEmis.objects.values_list("sequence_a", flat=True), default=0)
@@ -764,8 +791,9 @@ def cloture_journee(request, perimetre=""):
     for code, libelle in perimetres:
         bloquants, signales = anomalies_du_jour(jour, code)
         etats.append({"code": code, "libelle": libelle, "bloquants": bloquants, "signales": signales,
-                      "cloture": ClotureJournee.objects.filter(date=jour, perimetre=code).select_related("cloture_par").first()})
-    return render(request, "transport/cloture.html", {"jour": jour, "etats": etats})
+                      "cloture": ClotureJournee.objects.filter(date=jour, perimetre=code, site_origine="").select_related("cloture_par").first()})
+    return render(request, "transport/cloture.html", {
+        "jour": jour, "etats": etats, "clotures_agences": _clotures_agences_du_jour(jour, ClotureJournee)})
 
 
 # ---------------------------------------------------------------- Comptabilité analytique : Véhicules, Propriétaires

@@ -282,21 +282,25 @@ class TransfertFonds(models.Model):
 
 
 class ClotureJournee(models.Model):
-    """Clôture d'une journée par service, puis de l'agence (statut du rapport journalier)."""
+    """Clôture locale identifiée, remontée au siège comme un fait d'échange."""
 
     BILLETTERIE, COLIS, GARAGE, AGENCE = "BILLETTERIE", "COLIS", "GARAGE", "AGENCE"
-    PERIMETRES = [(BILLETTERIE, "Billetterie"), (COLIS, "Colis et expéditions"), (GARAGE, "Garage"), (AGENCE, "Agence (toute la journée)")]
+    PERIMETRES = [(BILLETTERIE, "Billetterie"), (COLIS, "Colis"), (GARAGE, "Garage"), (AGENCE, "Agence (toute la journée)")]
 
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    site_origine = models.CharField("Site d'origine", max_length=10, blank=True, default="", editable=False,
+                                    help_text="Vide : clôture de ce dossier ; sinon code de l'agence émettrice")
     date = models.DateField()
     perimetre = models.CharField("Service", max_length=12, choices=PERIMETRES)
     cloture_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
-    cloture_le = models.DateTimeField(auto_now_add=True)
+    cloture_par_nom = models.CharField(max_length=150, blank=True, default="")
+    cloture_le = models.DateTimeField(default=timezone.now)
     commentaire = models.CharField(max_length=250, blank=True)
     anomalies = models.JSONField(default=list, blank=True, help_text="Points ouverts au moment de la clôture (acceptés)")
 
     class Meta:
         ordering = ["-date", "perimetre"]
-        unique_together = [("date", "perimetre")]
+        unique_together = [("date", "perimetre", "site_origine")]
         verbose_name = "Clôture de journée"
 
 
@@ -383,10 +387,18 @@ def solde_tresorerie(compte, jusqua):
 
 @transaction.atomic
 def cloturer_journee(jour, perimetre, utilisateur, commentaire=""):
+    if perimetre not in dict(ClotureJournee.PERIMETRES):
+        raise ValidationError("Choisissez un périmètre de clôture valide.")
     bloquants, signales = anomalies_du_jour(jour, perimetre)
     if bloquants:
         raise ValidationError("Clôture impossible : " + " ; ".join(bloquants))
-    if ClotureJournee.objects.filter(date=jour, perimetre=perimetre).exists():
-        raise ValidationError("Cette journée est déjà clôturée pour ce service.")
-    return ClotureJournee.objects.create(date=jour, perimetre=perimetre, cloture_par=utilisateur, commentaire=commentaire,
-                                         anomalies=signales)
+    if ClotureJournee.objects.filter(date=jour, perimetre=perimetre, site_origine="").exists():
+        raise ValidationError("Cette journée est déjà clôturée pour ce service dans ce dossier.")
+    commentaire = (commentaire or "").strip()
+    if len(commentaire) > 250:
+        raise ValidationError("Le commentaire de clôture est limité à 250 caractères.")
+    nom = ""
+    if utilisateur is not None:
+        nom = (utilisateur.get_full_name() or utilisateur.get_username())[:150]
+    return ClotureJournee.objects.create(date=jour, perimetre=perimetre, site_origine="", cloture_par=utilisateur,
+                                         cloture_par_nom=nom, commentaire=commentaire, anomalies=signales)

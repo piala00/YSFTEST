@@ -54,5 +54,16 @@
 <h2 class="h6 mt-3">7. Points ouverts</h2>
 <div class="card"><div class="card-body small">{% for b in bloquants %}<div class="text-danger">{{ b }}</div>{% endfor %}{% for a in signales %}<div class="text-warning-emphasis">{{ a }}</div>{% endfor %}
   {% if not bloquants and not signales %}<span class="text-success">Aucun.</span>{% endif %}
-  {% if cloture %}<div class="text-muted mt-1">Journée clôturée par {{ cloture.cloture_par }} le {{ cloture.cloture_le|date:"d/m/Y H:i" }}{% if cloture.commentaire %} — {{ cloture.commentaire }}{% endif %}</div>{% endif %}</div></div>
+  {% if cloture %}<div class="text-muted mt-1">Journée clôturée par {{ cloture.cloture_par_nom|default:cloture.cloture_par }} le {{ cloture.cloture_le|date:"d/m/Y H:i" }}{% if cloture.commentaire %} — {{ cloture.commentaire }}{% endif %}</div>{% endif %}</div></div>
+{% if clotures_agences %}
+<h2 class="h6 mt-3">8. Clôtures reçues des agences</h2>
+<div class="card"><div class="table-responsive"><table class="table table-sm mb-0 small">
+<thead><tr><th>Agence</th><th>Périmètre</th><th>État centralisé</th><th>Dernière réception</th></tr></thead><tbody>
+{% for ligne in clotures_agences %}<tr><td>{{ ligne.agence.code }} — {{ ligne.agence.nom }}</td><td>{{ ligne.libelle }}</td>
+<td>{% if ligne.cloture %}<span class="text-success">Clôturé le {{ ligne.cloture.cloture_le|date:"d/m/Y H:i" }} par {{ ligne.cloture.cloture_par_nom|default:ligne.cloture.cloture_par|default:"—" }}</span>
+{% else %}<span class="text-warning-emphasis">Aucune clôture reçue — état non confirmé</span>{% endif %}</td>
+<td>{{ ligne.agence.derniere_reception|date:"d/m/Y H:i"|default:"—" }}</td></tr>{% endfor %}
+</tbody></table></div></div>
+<p class="small text-muted">Une absence de clôture reçue n'indique pas à elle seule que la journée est encore ouverte dans l'agence.</p>
+{% endif %}
 {% endblock %}
