@@ -1,5 +1,6 @@
 """Écrans de recensement physique des immobilisations."""
 import datetime
+import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -14,6 +15,7 @@ from apps.reporting.exports import exporter_excel
 from .models_inventaire import (
     InventairePhysiqueImmobilisation,
     cloturer_inventaire_physique,
+    enregistrer_bien_non_reference_inventorie,
     enregistrer_observation_inventaire,
     ouvrir_inventaire_physique,
 )
@@ -61,7 +63,9 @@ def inventaire_physique_creer(request):
 @login_required
 def inventaire_physique_detail(request, pk):
     inventaire = get_object_or_404(
-        InventairePhysiqueImmobilisation.objects.prefetch_related("lignes__immobilisation"),
+        InventairePhysiqueImmobilisation.objects.prefetch_related(
+            "lignes__immobilisation", "biens_non_references__observe_par",
+        ),
         pk=pk,
     )
     if request.method == "POST":
@@ -83,6 +87,21 @@ def inventaire_physique_detail(request, pk):
                     utilisateur=request.user,
                 )
                 messages.success(request, f"Observation enregistrée pour {ligne.numero}.")
+            elif action == "bien_non_reference":
+                bien = enregistrer_bien_non_reference_inventorie(
+                    inventaire,
+                    uid=request.POST.get("uid"),
+                    reference_constatee=request.POST.get("reference_constatee", ""),
+                    designation=request.POST.get("designation", ""),
+                    reference_serie_constatee=request.POST.get("reference_serie_constatee", ""),
+                    emplacement_constate=request.POST.get("emplacement_constate", ""),
+                    vehicule_immatriculation_constatee=request.POST.get("vehicule_immatriculation_constatee", ""),
+                    etat=request.POST.get("etat", ""),
+                    valeur_estimee=request.POST.get("valeur_estimee", ""),
+                    commentaire=request.POST.get("commentaire", ""),
+                    utilisateur=request.user,
+                )
+                messages.success(request, f"Bien trouvé sans fiche enregistré : {bien.designation}.")
             elif action == "cloturer":
                 cloturer_inventaire_physique(inventaire, utilisateur=request.user)
                 messages.success(request, f"Inventaire {inventaire.reference} clôturé.")
@@ -93,49 +112,69 @@ def inventaire_physique_detail(request, pk):
         return redirect("garage:inventaire_physique_detail", pk=pk)
 
     lignes = list(inventaire.lignes.select_related("immobilisation").order_by("numero", "pk"))
+    biens_non_references = list(
+        inventaire.biens_non_references.select_related("observe_par").order_by("designation", "pk")
+    )
+    nombre_anomalies = sum(
+        1 for ligne in lignes
+        if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"]
+    ) + len(biens_non_references)
     return render(request, "garage/inventaire_physique_detail.html", {
         "inventaire": inventaire,
         "lignes": lignes,
-        "nombre_comptees": sum(1 for ligne in lignes if ligne.present is not None),
+        "biens_non_references": biens_non_references,
+        "nombre_comptees": sum(1 for ligne in lignes if ligne.present is not None) + len(biens_non_references),
         "nombre_absentes": sum(1 for ligne in lignes if ligne.present is False),
-        "nombre_anomalies": sum(1 for ligne in lignes if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"]),
+        "nombre_anomalies": nombre_anomalies,
         "peut_modifier": _peut_modifier(request),
         "aujourdhui": timezone.localdate(),
+        "uid_bien_non_reference": str(uuid.uuid4()),
     })
 
 
 @login_required
 def inventaire_physique_export(request, pk):
-    """Exporte le snapshot et les constats dans un classeur XLSX en lecture seule."""
-    inventaire = get_object_or_404(InventairePhysiqueImmobilisation, pk=pk)
+    """Exporte les actifs et les biens découverts sans fiche, sans écriture comptable."""
+    inventaire = get_object_or_404(
+        InventairePhysiqueImmobilisation.objects.prefetch_related("biens_non_references__observe_par"),
+        pk=pk,
+    )
     lignes = inventaire.lignes.select_related(
         "immobilisation", "observe_par",
     ).order_by("numero", "pk")
+    biens_non_references = inventaire.biens_non_references.select_related(
+        "observe_par",
+    ).order_by("designation", "pk")
 
     entetes = [
-        "UID immobilisation", "N° immobilisation", "Désignation",
+        "Type de constat", "UID immobilisation", "UID constat non référencé",
+        "N° immobilisation / référence constatée", "Désignation",
         "Série attendue", "Emplacement attendu", "Véhicule attendu",
         "Valeur brute (FCFA)", "Amortissements cumulés (FCFA)",
         "Dépréciations cumulées (FCFA)", "VNC (FCFA)",
-        "Présence", "État constaté", "Série constatée",
-        "Emplacement constaté", "Véhicule constaté", "Écarts",
-        "Commentaire", "Observé le", "Observé par",
+        "Valeur estimée (non comptabilisée)", "Présence", "État constaté",
+        "Série constatée", "Emplacement constaté", "Véhicule constaté",
+        "Écarts", "Commentaire", "Observé le", "Observé par",
     ]
     donnees = []
+
+    def horodatage(valeur):
+        if not valeur:
+            return ""
+        if timezone.is_aware(valeur):
+            valeur = timezone.localtime(valeur)
+        return valeur.strftime("%d/%m/%Y %H:%M:%S")
+
     for ligne in lignes:
         presence = (
             "Présent" if ligne.present is True
             else "Absent" if ligne.present is False
             else "À compter"
         )
-        observe_le = (
-            timezone.localtime(ligne.observe_le).strftime("%d/%m/%Y %H:%M:%S")
-            if ligne.observe_le and timezone.is_aware(ligne.observe_le)
-            else ligne.observe_le.strftime("%d/%m/%Y %H:%M:%S")
-            if ligne.observe_le else ""
-        )
         donnees.append([
+            "Immobilisation",
             str(ligne.immobilisation.uid),
+            "",
             ligne.numero,
             ligne.designation,
             ligne.reference_serie,
@@ -145,6 +184,7 @@ def inventaire_physique_export(request, pk):
             ligne.amortissements_cumules,
             ligne.depreciations_cumulees,
             ligne.valeur_nette_comptable,
+            "",
             presence,
             ligne.get_etat_display() if ligne.etat else "",
             ligne.reference_serie_constatee,
@@ -152,16 +192,34 @@ def inventaire_physique_export(request, pk):
             ligne.vehicule_immatriculation_constatee,
             ", ".join(ligne.ecarts) if ligne.present is not None else "",
             ligne.commentaire,
-            observe_le,
+            horodatage(ligne.observe_le),
             str(ligne.observe_par) if ligne.observe_par_id else "",
         ])
-
-    def horodatage(valeur):
-        if not valeur:
-            return ""
-        if timezone.is_aware(valeur):
-            valeur = timezone.localtime(valeur)
-        return valeur.strftime("%d/%m/%Y %H:%M:%S")
+    for bien in biens_non_references:
+        donnees.append([
+            "Bien trouvé sans fiche",
+            "",
+            str(bien.uid),
+            bien.reference_constatee,
+            bien.designation,
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "",
+            bien.valeur_estimee if bien.valeur_estimee is not None else "",
+            "Trouvé",
+            bien.get_etat_display(),
+            bien.reference_serie_constatee,
+            bien.emplacement_constate,
+            bien.vehicule_immatriculation_constatee,
+            "SANS_FICHE",
+            bien.commentaire,
+            horodatage(bien.observe_le),
+            str(bien.observe_par) if bien.observe_par_id else "",
+        ])
 
     criteres = [
         ("Référence", inventaire.reference),
@@ -173,6 +231,8 @@ def inventaire_physique_export(request, pk):
         ("Créé par", str(inventaire.cree_par) if inventaire.cree_par_id else ""),
         ("Clôturé le", horodatage(inventaire.valide_le)),
         ("Clôturé par", str(inventaire.valide_par) if inventaire.valide_par_id else ""),
+        ("Biens trouvés sans fiche", biens_non_references.count()),
+        ("Ajustements comptables automatiques", "Aucun"),
     ]
     nom = slugify(inventaire.reference) or f"inventaire-{inventaire.pk}"
     return exporter_excel(

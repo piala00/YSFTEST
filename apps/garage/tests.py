@@ -1,4 +1,5 @@
 import datetime
+import uuid
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -1937,6 +1938,70 @@ class ImmobilisationsTests(TestCase):
             "L'observation doit verrouiller la campagne avant sa ligne, comme la clôture.",
         )
 
+    def test_bien_trouve_sans_fiche_est_trace_sans_creation_actif_ni_ecriture(self):
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_magasin import Immobilisation
+        from apps.garage.models_inventaire import (
+            BienNonReferenceInventorie, InventairePhysiqueImmobilisation,
+            enregistrer_bien_non_reference_inventorie, cloturer_inventaire_physique,
+            ouvrir_inventaire_physique,
+        )
+
+        jour = timezone.localdate()
+        inventaire = ouvrir_inventaire_physique(jour, "Parc découvert sans fiche")
+        self.assertEqual(inventaire.lignes.count(), 0)
+        nombre_actifs = Immobilisation.objects.count()
+        nombre_ecritures = Ecriture.objects.count()
+        identifiant = uuid.uuid4()
+        valeurs = {
+            "reference_constatee": "OBS-001",
+            "designation": "Groupe électrogène découvert",
+            "reference_serie_constatee": "GEN-OBS-001",
+            "emplacement_constate": "Dépôt secondaire",
+            "vehicule_immatriculation_constatee": "",
+            "etat": "CONFORME",
+            "valeur_estimee": "350000",
+            "commentaire": "Aucune fiche retrouvée dans le registre.",
+            "uid": identifiant,
+        }
+        bien = enregistrer_bien_non_reference_inventorie(inventaire, **valeurs)
+        rejoue = enregistrer_bien_non_reference_inventorie(inventaire, **valeurs)
+
+        self.assertEqual(rejoue.pk, bien.pk)
+        self.assertEqual(BienNonReferenceInventorie.objects.filter(inventaire=inventaire).count(), 1)
+        self.assertEqual(Immobilisation.objects.count(), nombre_actifs)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+        self.assertEqual(bien.valeur_estimee, Decimal("350000"))
+
+        cloturer_inventaire_physique(inventaire)
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.statut, InventairePhysiqueImmobilisation.VALIDE)
+        with self.assertRaisesMessage(ValidationError, "déjà clôturé"):
+            enregistrer_bien_non_reference_inventorie(
+                inventaire, uid=uuid.uuid4(), designation="Autre matériel découvert",
+            )
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+    def test_bien_trouve_sans_fiche_refuse_la_reutilisation_uid_avec_un_autre_contenu(self):
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            enregistrer_bien_non_reference_inventorie, ouvrir_inventaire_physique,
+        )
+
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Déduplication des constats")
+        identifiant = uuid.uuid4()
+        enregistrer_bien_non_reference_inventorie(
+            inventaire, uid=identifiant, designation="Pompe trouvée", etat="CONFORME",
+        )
+        with self.assertRaisesMessage(ValidationError, "déjà utilisé"):
+            enregistrer_bien_non_reference_inventorie(
+                inventaire, uid=identifiant, designation="Groupe électrogène différent",
+                etat="CONFORME",
+            )
+
     def test_inventaire_physique_signale_serie_emplacement_et_etat_sans_corriger_fiche(self):
         from django.utils import timezone
         from apps.comptabilite.models import Ecriture
@@ -2012,6 +2077,20 @@ class ImmobilisationsTests(TestCase):
         ligne.refresh_from_db()
         self.assertEqual(ligne.vehicule_immatriculation_constatee, "INV-PHYS-01")
         self.assertEqual(ligne.ecarts, [])
+        from apps.garage.models_inventaire import BienNonReferenceInventorie
+        identifiant = uuid.uuid4()
+        reponse = self.client.post(url, {
+            "action": "bien_non_reference", "uid": str(identifiant),
+            "reference_constatee": "OBS-ECRAN-01",
+            "designation": "Armoire métallique découverte",
+            "reference_serie_constatee": "ARM-01",
+            "emplacement_constate": "Atelier",
+            "vehicule_immatriculation_constatee": "",
+            "etat": "CONFORME", "valeur_estimee": "45000",
+            "commentaire": "Bien non retrouvé dans le fichier des immobilisations.",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        self.assertTrue(BienNonReferenceInventorie.objects.filter(uid=identifiant, inventaire=inventaire).exists())
         reponse = self.client.post(url, {"action": "cloturer"})
         self.assertEqual(reponse.status_code, 302)
         inventaire.refresh_from_db()
@@ -2075,6 +2154,17 @@ class ImmobilisationsTests(TestCase):
         )
         inventaire = ouvrir_inventaire_physique(jour, "Export Excel fictif")
         ligne = inventaire.lignes.get(immobilisation=fiche)
+        from apps.garage.models_inventaire import enregistrer_bien_non_reference_inventorie
+        bien_non_reference = enregistrer_bien_non_reference_inventorie(
+            inventaire,
+            uid=uuid.uuid4(),
+            reference_constatee="OBS-XLSX-01",
+            designation='=HYPERLINK("https://example.invalid")',
+            reference_serie_constatee="SER-OBS-01",
+            emplacement_constate="Atelier annexe",
+            etat="CONFORME",
+            valeur_estimee="50000",
+        )
         enregistrer_observation_inventaire(
             ligne, present=True,
             etat=LigneInventairePhysiqueImmobilisation.CONFORME,
@@ -2101,8 +2191,21 @@ class ImmobilisationsTests(TestCase):
         page = classeur["Données"]
         entetes = [cell.value for cell in page[1]]
         ligne_excel = [cell.value for cell in page[2]]
+        ligne_non_referencee = [cell.value for cell in page[3]]
         colonnes = {nom: index for index, nom in enumerate(entetes)}
+        self.assertEqual(ligne_excel[colonnes["Type de constat"]], "Immobilisation")
         self.assertEqual(ligne_excel[colonnes["UID immobilisation"]], str(fiche.uid))
+        self.assertEqual(ligne_non_referencee[colonnes["Type de constat"]], "Bien trouvé sans fiche")
+        self.assertEqual(ligne_non_referencee[colonnes["UID constat non référencé"]], str(bien_non_reference.uid))
+        self.assertEqual(
+            ligne_non_referencee[colonnes["Désignation"]],
+            '=HYPERLINK("https://example.invalid")',
+        )
+        self.assertEqual(page.cell(3, colonnes["Désignation"] + 1).data_type, "s")
+        self.assertEqual(
+            Decimal(str(ligne_non_referencee[colonnes["Valeur estimée (non comptabilisée)"]])),
+            Decimal("50000"),
+        )
         self.assertEqual(ligne_excel[colonnes["Désignation"]], designation)
         self.assertEqual(page.cell(2, colonnes["Désignation"] + 1).data_type, "s")
         self.assertEqual(ligne_excel[colonnes["Présence"]], "Présent")
