@@ -1698,3 +1698,118 @@ class ReportingSurLesEtatsTests(TestCase):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 200)
         self.assertEqual(self.client.get(reverse("reporting:comparaison") + "?axe=inconnu").status_code, 404)
+
+
+class ActiviteChauffeursTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        call_command("init_erp", verbosity=0)
+        cls.gare_depart = Gare.objects.create(code="CHD1", nom="Gare Chauffeurs départ", ville="Douala")
+        cls.gare_arrivee = Gare.objects.create(code="CHA1", nom="Gare Chauffeurs arrivée", ville="Yaoundé")
+        cls.ligne = Ligne.objects.create(
+            code="CHAUF-01", gare_depart=cls.gare_depart, gare_arrivee=cls.gare_arrivee,
+            prix_billet=5000, colis_forfait=1000, colis_prix_kg=100,
+        )
+        cls.vehicule = Vehicule.objects.create(
+            immatriculation="CHAUFFEUR-01", designation="Car de recette", nombre_places=40,
+        )
+        cls.chauffeur = Chauffeur.objects.create(nom="Chauffeur Alpha")
+
+    def creer_depart(self, date, heure, **champs):
+        return Depart.objects.create(
+            ligne=self.ligne, date=date, heure=heure, vehicule=self.vehicule,
+            chauffeur=self.chauffeur, **champs,
+        )
+
+    def test_retards_avances_annulations_et_kilometrage_sont_separes(self):
+        from django.utils import timezone
+
+        from .etats import activite_chauffeurs
+
+        jour = datetime.date(2026, 11, 20)
+        prevu_retard = datetime.datetime.combine(jour, datetime.time(8, 0))
+        depart_retard = self.creer_depart(
+            jour, datetime.time(8, 0), statut=Depart.CLOTURE,
+            parti_le=timezone.make_aware(prevu_retard + datetime.timedelta(minutes=15)),
+            arrive_le=timezone.make_aware(prevu_retard + datetime.timedelta(hours=4)),
+            km_depart=10000, km_arrivee=10250,
+        )
+        prevu_avance = datetime.datetime.combine(jour, datetime.time(9, 0))
+        self.creer_depart(
+            jour, datetime.time(9, 0), statut=Depart.ARRIVE,
+            parti_le=timezone.make_aware(prevu_avance - datetime.timedelta(minutes=5)),
+            arrive_le=timezone.make_aware(prevu_avance + datetime.timedelta(hours=3)),
+        )
+        self.creer_depart(jour, datetime.time(10, 0), statut=Depart.ANNULE)
+
+        lignes = activite_chauffeurs(jour, jour)
+        self.assertEqual(len(lignes), 1)
+        ligne = lignes[0]
+        self.assertEqual(ligne["chauffeur"], self.chauffeur)
+        self.assertEqual(ligne["departs_programmes"], 3)
+        self.assertEqual(ligne["departs_annules"], 1)
+        self.assertEqual(ligne["departs_partis"], 2)
+        self.assertEqual(ligne["departs_arrives"], 2)
+        self.assertEqual(ligne["departs_clotures"], 1)
+        self.assertEqual(ligne["departs_retard"], 1)
+        self.assertEqual(ligne["retard_total_minutes"], Decimal("15.0"))
+        self.assertEqual(ligne["retard_moyen_minutes"], Decimal("15.0"))
+        self.assertEqual(ligne["retard_max_minutes"], Decimal("15.0"))
+        self.assertEqual(ligne["departs_avance"], 1)
+        self.assertEqual(ligne["avance_total_minutes"], Decimal("5.0"))
+        self.assertEqual(ligne["avance_moyenne_minutes"], Decimal("5.0"))
+        self.assertEqual(ligne["departs_a_l_heure"], 0)
+        self.assertEqual(ligne["km_total"], 250)
+        self.assertEqual(ligne["departs_avec_compteur"], 1)
+        self.assertEqual(ligne["departs_sans_compteur"], 0)
+        self.assertEqual(depart_retard.km_parcourus, 250)
+
+    def test_depart_non_parti_et_sans_chauffeur_reste_visible(self):
+        from .etats import activite_chauffeurs
+
+        jour = datetime.date(2026, 11, 21)
+        Depart.objects.create(
+            ligne=self.ligne, date=jour, heure=datetime.time(7, 0),
+            vehicule=self.vehicule, chauffeur=None, statut=Depart.PROGRAMME,
+        )
+        lignes = activite_chauffeurs(jour, jour)
+        self.assertEqual(len(lignes), 1)
+        self.assertIsNone(lignes[0]["chauffeur"])
+        self.assertEqual(lignes[0]["departs_non_partis"], 1)
+        self.assertEqual(lignes[0]["departs_retard"], 0)
+        self.assertIsNone(lignes[0]["retard_moyen_minutes"])
+
+    def test_filtre_chauffeur_et_requete_unique(self):
+        from .etats import activite_chauffeurs
+
+        jour = datetime.date(2026, 11, 22)
+        self.creer_depart(jour, datetime.time(7, 0), statut=Depart.PROGRAMME)
+        autre = Chauffeur.objects.create(nom="Chauffeur Beta")
+        Depart.objects.create(
+            ligne=self.ligne, date=jour, heure=datetime.time(8, 0),
+            vehicule=self.vehicule, chauffeur=autre, statut=Depart.PROGRAMME,
+        )
+        with self.assertNumQueries(1):
+            lignes = activite_chauffeurs(jour, jour, chauffeur_id=self.chauffeur.pk)
+        self.assertEqual(len(lignes), 1)
+        self.assertEqual(lignes[0]["chauffeur"], self.chauffeur)
+        self.assertEqual(lignes[0]["departs_programmes"], 1)
+
+    def test_ecran_est_protege_et_filtrable(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        utilisateur = get_user_model().objects.create_superuser(
+            "admin-chauffeurs", "chauffeurs@example.com", "test",
+        )
+        url = reverse("transport:activite_chauffeurs")
+        anonyme = self.client.get(url)
+        self.assertEqual(anonyme.status_code, 302)
+        self.client.force_login(utilisateur)
+        reponse = self.client.get(url, {
+            "du": "2026-11-20", "au": "2026-11-20", "chauffeur": str(self.chauffeur.pk),
+        })
+        self.assertEqual(reponse.status_code, 200)
+        self.assertContains(reponse, "Activité des chauffeurs")
+        self.assertContains(reponse, "Chauffeur Alpha")
+        self.assertContains(reponse, "Retard moyen")

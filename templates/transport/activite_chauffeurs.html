@@ -1,0 +1,101 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Activité des chauffeurs{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Activité des chauffeurs</h1>
+  <p class="text-muted mb-0">Départs, écarts à l'horaire prévu et relevés kilométriques.</p>
+</div>
+<form method="get" class="card card-body mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label" for="du">Du</label>
+      <input class="form-control" type="date" id="du" name="du" value="{{ du|date:'Y-m-d' }}">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label" for="au">Au</label>
+      <input class="form-control" type="date" id="au" name="au" value="{{ au|date:'Y-m-d' }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="chauffeur">Chauffeur</label>
+      <select class="form-select" id="chauffeur" name="chauffeur">
+        <option value="">Tous les chauffeurs</option>
+        {% for choix in chauffeurs %}
+          <option value="{{ choix.pk }}" {% if chauffeur.pk == choix.pk %}selected{% endif %}>
+            {{ choix.nom }}{% if not choix.actif %} (inactif){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2 d-grid">
+      <button class="btn btn-primary" type="submit">Afficher</button>
+    </div>
+  </div>
+</form>
+<div class="card">
+  <div class="table-responsive">
+    <table class="table table-sm table-hover mb-0 small">
+      <thead>
+        <tr>
+          <th>Chauffeur</th>
+          <th class="num">Départs</th>
+          <th class="num">Annulés</th>
+          <th class="num">Partis</th>
+          <th class="num">Arrivés</th>
+          <th class="num">Clôturés</th>
+          <th class="num">Retards</th>
+          <th class="num">Retard moyen (min)</th>
+          <th class="num">En avance</th>
+          <th class="num">Non partis</th>
+          <th class="num">Km mesurés</th>
+          <th class="num">Relevés</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in lignes %}
+        <tr>
+          <td>{% if l.chauffeur %}{{ l.chauffeur.nom }}{% else %}<span class="text-warning">Sans chauffeur</span>{% endif %}</td>
+          <td class="num">{{ l.departs_programmes }}</td>
+          <td class="num">{{ l.departs_annules }}</td>
+          <td class="num">{{ l.departs_partis }}</td>
+          <td class="num">{{ l.departs_arrives }}</td>
+          <td class="num">{{ l.departs_clotures }}</td>
+          <td class="num">{{ l.departs_retard }}</td>
+          <td class="num">{% if l.retard_moyen_minutes is not None %}{{ l.retard_moyen_minutes|floatformat:1 }}{% else %}—{% endif %}</td>
+          <td class="num">{{ l.departs_avance }}</td>
+          <td class="num">{{ l.departs_non_partis }}</td>
+          <td class="num">{{ l.km_total }}</td>
+          <td class="num">{{ l.departs_avec_compteur }}/{{ l.departs_clotures }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="12" class="text-muted text-center p-4">Aucun départ sur cette période.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if lignes %}
+      <tfoot>
+        <tr class="total">
+          <td>Total</td>
+          <td class="num">{{ totaux.departs_programmes }}</td>
+          <td class="num">{{ totaux.departs_annules }}</td>
+          <td class="num">{{ totaux.departs_partis }}</td>
+          <td class="num">{{ totaux.departs_arrives }}</td>
+          <td class="num">{{ totaux.departs_clotures }}</td>
+          <td class="num">{{ totaux.departs_retard }}</td>
+          <td class="num">{% if totaux.retard_moyen_minutes is not None %}{{ totaux.retard_moyen_minutes|floatformat:1 }}{% else %}—{% endif %}</td>
+          <td class="num">{{ totaux.departs_avance }}</td>
+          <td class="num">{{ totaux.departs_non_partis }}</td>
+          <td class="num">{{ totaux.km_total }}</td>
+          <td class="num">{{ totaux.departs_avec_compteur }}/{{ totaux.departs_clotures }}</td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+</div>
+<p class="small text-muted mt-2">
+  Le retard est l'écart positif entre l'heure réelle de départ et l'heure locale programmée.
+  Les départs anticipés sont séparés ; les départs annulés sont comptés à part et exclus de ces mesures.
+  Aucun retard d'arrivée n'est calculé, car aucune heure d'arrivée prévue n'est enregistrée.
+  Les kilomètres ne sont additionnés que lorsque les compteurs départ et arrivée sont présents et cohérents.
+  Cet état décrit l'activité et ne constitue pas une notation disciplinaire.
+</p>
+{% endblock %}
