@@ -476,6 +476,7 @@ def publier_existant():
     from apps.transport.models import Billet, Chauffeur, Colis, Depart, DepenseVehicule, Gare, Ligne, Vehicule
     from apps.transport.models_suivi_colis import IncidentColis
     from apps.transport.models_incidents import Incident
+    from apps.transport.models_caisse import ClotureJournee
 
     from .publication import publier_ecriture
 
@@ -489,6 +490,11 @@ def publier_existant():
                 n += 1
     for modele in (Gare, Vehicule, Chauffeur, Ligne, Depart, Billet, Colis, DepenseVehicule, PleinCarburant, OrdreReparation, IncidentColis, Incident):
         for o in modele.objects.filter(site_origine=""):
+            if o.uid not in connus:
+                publier_objet(o)
+                n += 1
+    if local.role == local.AGENCE:
+        for o in ClotureJournee.objects.filter(site_origine=""):
             if o.uid not in connus:
                 publier_objet(o)
                 n += 1

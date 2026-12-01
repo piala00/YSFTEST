@@ -514,8 +514,54 @@ def rapport_journalier(request):
     bloquants, signales = anomalies_du_jour(jour)
     return render(request, "transport/rapport_journalier.html", {
         "jour": jour, **etats.rapport_journalier(jour), "bloquants": bloquants, "signales": signales,
-        "cloture": ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE).first(),
+        "cloture": ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE, site_origine="").first(),
         "sessions": SessionCaisse.objects.filter(ouverte_le__date=jour).select_related("agent")})
+
+
+def _etat_cloture_agence(jour, agence, timezone):
+    """Ne marque centralisé qu'un lot continu dont tous les faits antérieurs sont traités."""
+    from apps.echanges.models import EvenementRecu
+    from .models_caisse import ClotureJournee
+
+    evenement = EvenementRecu.objects.filter(
+        site_origine=agence, type="cloture_journee", date_metier=jour, relaye=False
+    ).order_by("-sequence").first()
+    cloture = ClotureJournee.objects.filter(
+        date=jour, perimetre=ClotureJournee.AGENCE, site_origine=agence.code
+    ).first()
+    statuts_non_integres = [EvenementRecu.ATTENTE, EvenementRecu.CONFLIT, EvenementRecu.REJET]
+    if evenement is None:
+        donnees = EvenementRecu.objects.filter(site_origine=agence, date_metier=jour, relaye=False).exists()
+        etat = ("DONNÉES REÇUES — clôture de l'agence non reçue" if donnees
+                else "PROVISOIRE — clôture de l'agence non reçue")
+    else:
+        non_integres = EvenementRecu.objects.filter(
+            site_origine=agence, relaye=False, sequence__lt=evenement.sequence,
+            statut__in=statuts_non_integres,
+        ).count()
+        sequence_complete = agence.sequence_integree >= evenement.sequence
+        if (cloture is not None and evenement.statut == EvenementRecu.INTEGRE
+                and non_integres == 0 and sequence_complete):
+            auteur = cloture.auteur_affiche
+            etat = (f"CENTRALISÉ le {timezone.localtime(cloture.cloture_le):%d/%m/%Y %H:%M} "
+                    f"par {auteur}")
+        elif evenement.statut == EvenementRecu.ATTENTE:
+            etat = f"CLÔTURE REÇUE — intégration en attente ({non_integres} fait(s) antérieur(s) non intégré(s))"
+        elif evenement.statut == EvenementRecu.CONFLIT:
+            etat = f"CLÔTURE REÇUE — conflit à résoudre ({non_integres} fait(s) antérieur(s) non intégré(s))"
+        elif evenement.statut == EvenementRecu.REJET:
+            etat = "CLÔTURE REÇUE — rejetée, contrôle requis"
+        elif non_integres or not sequence_complete:
+            etat = (f"CLÔTURE REÇUE — intégration incomplète ({non_integres} fait(s) antérieur(s) "
+                    f"non intégré(s) ; séquence reçue jusqu'à {agence.sequence_integree}/{evenement.sequence})")
+        elif cloture is None:
+            etat = "CLÔTURE NON CENTRALISÉE — copie de clôture absente"
+        else:
+            etat = "CLÔTURE NON CENTRALISÉE — preuve d'intégration incomplète"
+    attente = EvenementRecu.objects.filter(site_origine=agence, relaye=False, statut__in=statuts_non_integres).count()
+    derniere = (f"dernière réception le {timezone.localtime(agence.derniere_reception):%d/%m/%Y %H:%M}"
+                if agence.derniere_reception else "aucun lot reçu")
+    return etat, f"{derniere} · séquence intégrée {agence.sequence_integree} · {attente} fait(s) en attente, en conflit ou rejeté(s)"
 
 
 @login_required
@@ -524,7 +570,7 @@ def rapport_journalier_imprimer(request):
     from django.utils import timezone
 
     from apps.core.models import Agence
-    from apps.echanges.models import Evenement, LotEmis
+    from apps.echanges.models import Evenement, EvenementRecu, LotEmis
     from apps.echanges.publication import site_local
 
     from . import etats
@@ -540,17 +586,23 @@ def rapport_journalier_imprimer(request):
     contexte = {"jour": jour, "agences": agences, "agence": agence, "local": local, "genere_le": timezone.now(),
                 "numero": f"RJ-{code}-{jour:%Y%m%d}", **etats.rapport_agence_a4(jour, site)}
     if agence:
-        contexte["etat"] = "Données reçues de l'agence par les échanges"
-        contexte["synchro"] = (f"dernière réception le {timezone.localtime(agence.derniere_reception):%d/%m/%Y %H:%M}"
-                               if agence.derniere_reception else "aucun fichier reçu de cette agence")
+        contexte["etat"], contexte["synchro"] = _etat_cloture_agence(jour, agence, timezone)
     else:
-        cloture = ClotureJournee.objects.filter(date=jour, perimetre=ClotureJournee.AGENCE).select_related("cloture_par").first()
-        contexte["etat"] = (f"CLÔTURÉ le {timezone.localtime(cloture.cloture_le):%d/%m/%Y %H:%M} par {cloture.cloture_par or '—'}"
+        cloture = ClotureJournee.objects.filter(
+            date=jour, perimetre=ClotureJournee.AGENCE, site_origine=""
+        ).select_related("cloture_par").first()
+        auteur = cloture.auteur_affiche if cloture else "—"
+        contexte["etat"] = (f"CLÔTURÉ le {timezone.localtime(cloture.cloture_le):%d/%m/%Y %H:%M} par {auteur}"
                             if cloture else "PROVISOIRE — journée non clôturée")
-        if local is not None:
+        if local is not None and local.role == local.AGENCE:
             dernier = max(LotEmis.objects.values_list("sequence_a", flat=True), default=0)
             n = Evenement.objects.filter(sequence__gt=dernier).count()
-            contexte["synchro"] = f"{n} fait(s) pas encore envoyé(s) au siège" if n else "tout est envoyé au siège"
+            contexte["synchro"] = f"{n} fait(s) pas encore envoyé(s) au siège" if n else "tous les faits sont envoyés au siège"
+        elif local is not None and local.role == local.SIEGE:
+            n = EvenementRecu.objects.filter(
+                statut__in=[EvenementRecu.ATTENTE, EvenementRecu.CONFLIT, EvenementRecu.REJET]
+            ).count()
+            contexte["synchro"] = f"{n} fait(s) d'agence en attente de traitement" if n else "aucun fait d'agence en attente de traitement"
     return render(request, "transport/rapport_journalier_a4.html", contexte)
 
 
@@ -764,7 +816,7 @@ def cloture_journee(request, perimetre=""):
     for code, libelle in perimetres:
         bloquants, signales = anomalies_du_jour(jour, code)
         etats.append({"code": code, "libelle": libelle, "bloquants": bloquants, "signales": signales,
-                      "cloture": ClotureJournee.objects.filter(date=jour, perimetre=code).select_related("cloture_par").first()})
+                      "cloture": ClotureJournee.objects.filter(date=jour, perimetre=code, site_origine="").select_related("cloture_par").first()})
     return render(request, "transport/cloture.html", {"jour": jour, "etats": etats})
 
 

@@ -5,7 +5,7 @@
 <form class="d-flex gap-2 align-items-end mb-3"><div><label class="form-label small mb-0" for="cl-date">Date</label>
   <input type="date" id="cl-date" name="date" value="{{ jour|date:'Y-m-d' }}" class="form-control form-control-sm" onchange="this.form.submit()"></div></form>
 {% for e in etats %}<div class="card mb-3 {% if e.cloture %}border-success{% elif e.bloquants %}border-danger{% endif %}"><div class="card-header bg-white fw-semibold small d-flex justify-content-between">
-  <span>{{ e.libelle }}</span><span>{% if e.cloture %}<span class="text-success">Clôturé par {{ e.cloture.cloture_par }} le {{ e.cloture.cloture_le|date:"d/m H:i" }}</span>{% else %}<span class="text-warning-emphasis">Provisoire</span>{% endif %}</span></div>
+  <span>{{ e.libelle }}</span><span>{% if e.cloture %}<span class="text-success">Clôturé par {{ e.cloture.auteur_affiche }} le {{ e.cloture.cloture_le|date:"d/m H:i" }}</span>{% else %}<span class="text-warning-emphasis">Provisoire</span>{% endif %}</span></div>
   <div class="card-body small">
     {% for b in e.bloquants %}<div class="text-danger"><i class="bi bi-x-octagon"></i> {{ b }}</div>{% endfor %}
     {% for s in e.signales %}<div class="text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> {{ s }}</div>{% endfor %}

@@ -282,11 +282,14 @@ class TransfertFonds(models.Model):
 
 
 class ClotureJournee(models.Model):
-    """Clôture d'une journée par service, puis de l'agence (statut du rapport journalier)."""
+    """Clôture immuable d'une journée par service, identifiée par dossier et transmise au siège."""
 
     BILLETTERIE, COLIS, GARAGE, AGENCE = "BILLETTERIE", "COLIS", "GARAGE", "AGENCE"
     PERIMETRES = [(BILLETTERIE, "Billetterie"), (COLIS, "Colis et expéditions"), (GARAGE, "Garage"), (AGENCE, "Agence (toute la journée)")]
 
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    site_origine = models.CharField("Site d'origine", max_length=10, blank=True, default="", editable=False)
+    auteur_origine = models.CharField("Auteur d'origine", max_length=150, blank=True, default="", editable=False)
     date = models.DateField()
     perimetre = models.CharField("Service", max_length=12, choices=PERIMETRES)
     cloture_par = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
@@ -295,9 +298,13 @@ class ClotureJournee(models.Model):
     anomalies = models.JSONField(default=list, blank=True, help_text="Points ouverts au moment de la clôture (acceptés)")
 
     class Meta:
-        ordering = ["-date", "perimetre"]
-        unique_together = [("date", "perimetre")]
+        ordering = ["-date", "perimetre", "site_origine"]
+        unique_together = [("date", "perimetre", "site_origine")]
         verbose_name = "Clôture de journée"
+
+    @property
+    def auteur_affiche(self):
+        return self.auteur_origine or str(self.cloture_par or "—")
 
 
 def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
@@ -355,9 +362,9 @@ def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
                 bloquants.append(f"Caisse {j.compte_tresorerie.numero} négative ({s:,.0f} FCFA) : vérifier les transferts, "
                                  f"les sorties et leurs pièces avant de clôturer".replace(",", " "))
         for p, _ in ClotureJournee.PERIMETRES[:3]:
-            if not ClotureJournee.objects.filter(date=jour, perimetre=p).exists():
+            if not ClotureJournee.objects.filter(date=jour, perimetre=p, site_origine="").exists():
                 signales.append(f"Service {dict(ClotureJournee.PERIMETRES)[p]} pas clôturé")
-        attente = EvenementRecu.objects.filter(statut__in=[EvenementRecu.ATTENTE, EvenementRecu.CONFLIT]).count()
+        attente = EvenementRecu.objects.filter(statut__in=[EvenementRecu.ATTENTE, EvenementRecu.CONFLIT, EvenementRecu.REJET]).count()
         if attente:
             signales.append(f"{attente} fait(s) reçu(s) d'autres agences en attente ou en conflit")
         dernier = max(LotEmis.objects.values_list("sequence_a", flat=True), default=0)
@@ -386,7 +393,15 @@ def cloturer_journee(jour, perimetre, utilisateur, commentaire=""):
     bloquants, signales = anomalies_du_jour(jour, perimetre)
     if bloquants:
         raise ValidationError("Clôture impossible : " + " ; ".join(bloquants))
-    if ClotureJournee.objects.filter(date=jour, perimetre=perimetre).exists():
+    cloture, creee = ClotureJournee.objects.get_or_create(
+        date=jour, perimetre=perimetre, site_origine="",
+        defaults={
+            "cloture_par": utilisateur,
+            "auteur_origine": utilisateur.get_username() if utilisateur else "",
+            "commentaire": commentaire,
+            "anomalies": signales,
+        },
+    )
+    if not creee:
         raise ValidationError("Cette journée est déjà clôturée pour ce service.")
-    return ClotureJournee.objects.create(date=jour, perimetre=perimetre, cloture_par=utilisateur, commentaire=commentaire,
-                                         anomalies=signales)
+    return cloture

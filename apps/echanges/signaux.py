@@ -23,6 +23,10 @@ def _apres_enregistrement(sender, instance, created, update_fields=None, raw=Fal
         if created or instance.billet.site_origine:
             return
         instance = instance.billet
+    if sender.__name__ == "ClotureJournee":
+        local = site_local()
+        if local is None or local.role != local.AGENCE:
+            return
     if sender.__name__ == "Agence":
         local = site_local()
         if local is None or local.role != local.SIEGE or not instance.uid:
@@ -37,9 +41,10 @@ def connecter():
     from apps.garage.models import OrdreReparation, PleinCarburant
 
     from apps.transport.models import DemandeDepense
+    from apps.transport.models_caisse import ClotureJournee
     from apps.transport.models_suivi_colis import IncidentColis
     from apps.transport.models_incidents import Incident, FraisIncident
 
     for modele in (Agence, Gare, Ligne, Vehicule, Chauffeur, Depart, Billet, Troncon, Colis, DepenseVehicule, PleinCarburant,
-                   OrdreReparation, DemandeDepense, IncidentColis, Incident, FraisIncident):
+                   OrdreReparation, DemandeDepense, ClotureJournee, IncidentColis, Incident, FraisIncident):
         post_save.connect(_apres_enregistrement, sender=modele, dispatch_uid=f"echanges-{modele.__name__}")

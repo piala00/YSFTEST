@@ -6,6 +6,7 @@ identifiée par son uid ; elle ne rejoue jamais l'opération (pas de vente, pas 
 import datetime
 from decimal import Decimal
 
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 VERSION = 1
@@ -60,6 +61,7 @@ def serialiser(o):
     """(type, payload, date métier, auteur) d'un objet du transport ou d'une agence."""
     from apps.core.models import Agence
     from apps.transport.models import Billet, Chauffeur, Colis, Depart, DepenseVehicule, Gare, Ligne, Vehicule
+    from apps.transport.models_caisse import ClotureJournee
 
     if isinstance(o, Agence):
         return "agence", {"v": VERSION, "uid": str(o.uid), "code": o.code, "nom": o.nom, "ville": o.ville, "role": o.role,
@@ -167,6 +169,13 @@ def serialiser(o):
                                    "vehicule": _uid(o.vehicule), "statut": o.statut, "demande_par": o.demande_par,
                                    "decision_par": o.decision_par, "motif": o.motif, "payeur": o.payeur,
                                    "paye_le": _date(o.paye_le)}, o.date, o.demande_par
+    if isinstance(o, ClotureJournee):
+        auteur = o.auteur_origine or str(o.cloture_par or "")
+        return "cloture_journee", {
+            "v": VERSION, "uid": str(o.uid), "date": _date(o.date), "perimetre": o.perimetre,
+            "cloture_le": o.cloture_le.isoformat(), "auteur": auteur,
+            "commentaire": o.commentaire, "anomalies": o.anomalies,
+        }, o.date, auteur
     raise TypeError(f"Objet non échangeable : {o!r}")
 
 
@@ -800,6 +809,72 @@ def _incident_voyage(p, origine, local, *, revision):
     Incident.objects.filter(pk=o.pk).update(cree_le=cree_le)
 
 
+def _cloture_journee(p, origine, local):
+    """Intègre au siège une preuve de clôture d'agence sans rejouer les opérations."""
+    from apps.echanges.models import EvenementRecu
+    from apps.transport.models_caisse import ClotureJournee
+
+    if local.role != local.SIEGE:
+        raise SansObjet("les clôtures d'agence sont centralisées au siège")
+    if origine.role != origine.AGENCE:
+        raise Conflit("une clôture distante doit provenir d'une agence")
+    try:
+        uid = p["uid"]
+        jour = datetime.date.fromisoformat(p["date"])
+        perimetre = p["perimetre"]
+        horodatage = parse_datetime(p["cloture_le"])
+    except (KeyError, TypeError, ValueError):
+        raise Conflit("contenu de clôture invalide") from None
+    if not uid or perimetre not in dict(ClotureJournee.PERIMETRES) or horodatage is None:
+        raise Conflit("identité, date, service ou horodatage de clôture invalide")
+    if timezone.is_naive(horodatage):
+        horodatage = timezone.make_aware(horodatage)
+
+    auteur = str(p.get("auteur") or "")[:150]
+    commentaire = str(p.get("commentaire") or "")[:250]
+    anomalies = p.get("anomalies") or []
+    if not isinstance(anomalies, list) or any(not isinstance(item, str) for item in anomalies):
+        raise Conflit("liste des anomalies de clôture invalide")
+
+    evenement = EvenementRecu.objects.filter(
+        site_origine=origine, type="cloture_journee", objet_uid=uid, relaye=False
+    ).order_by("-sequence").first()
+    if evenement is not None:
+        curseur = origine.sequence_integree
+        if evenement.sequence > curseur:
+            attendus = evenement.sequence - curseur
+            recus = EvenementRecu.objects.filter(
+                site_origine=origine, relaye=False, sequence__gt=curseur, sequence__lte=evenement.sequence
+            ).count()
+            if recus < attendus:
+                raise Attente(f"{attendus - recus} événement(s) antérieur(s) manquant(s) dans la séquence de {origine.code}")
+        non_integres = EvenementRecu.objects.filter(
+            site_origine=origine, relaye=False, sequence__lt=evenement.sequence,
+            statut__in=[EvenementRecu.ATTENTE, EvenementRecu.CONFLIT, EvenementRecu.REJET],
+        ).count()
+        if non_integres:
+            raise Attente(f"{non_integres} événement(s) antérieur(s) de {origine.code} restent à intégrer ou à corriger")
+
+    existante = ClotureJournee.objects.filter(uid=uid).first()
+    valeurs = (jour, perimetre, origine.code, auteur, commentaire, anomalies, horodatage)
+    if existante is not None:
+        actuelles = (existante.date, existante.perimetre, existante.site_origine, existante.auteur_origine,
+                     existante.commentaire, existante.anomalies, existante.cloture_le)
+        if actuelles == valeurs:
+            return
+        raise Conflit("une clôture reçue est immuable ; utiliser un rectificatif distinct")
+    collision = ClotureJournee.objects.filter(date=jour, perimetre=perimetre, site_origine=origine.code).first()
+    if collision is not None:
+        raise Conflit(f"une clôture existe déjà pour {origine.code} le {jour:%d/%m/%Y} ({perimetre})")
+
+    cloture = ClotureJournee.objects.create(
+        uid=uid, site_origine=origine.code, auteur_origine=auteur, date=jour, perimetre=perimetre,
+        cloture_par=None, commentaire=commentaire, anomalies=anomalies,
+    )
+    # auto_now_add impose l'heure de réception ; rétablir l'heure métier d'origine sans republier la copie.
+    ClotureJournee.objects.filter(pk=cloture.pk).update(cloture_le=horodatage)
+
+
 INTEGRATIONS = {"agence": _agence, "gare": _gare, "ligne": _ligne, "vehicule": _vehicule, "chauffeur": _chauffeur,
                 "depart": _depart, "billet": _billet, "colis": _colis, "colis_livraison": _colis_livraison,
                 "depart_arrivee": _depart_arrivee, "depense": _depense, "ecriture": _ecriture,
@@ -807,13 +882,15 @@ INTEGRATIONS = {"agence": _agence, "gare": _gare, "ligne": _ligne, "vehicule": _
                 "plein": _plein, "reparation": _reparation, "depense_demande": _depense_demande,
                 "depense_decision": _depense_decision, "depense_payee": _depense_payee,
                 "correction_demande": _correction_demande, "correction_suivi": _correction_suivi,
-                "incident_colis": _incident_colis, "incident_voyage": _incident_voyage}
+                "incident_colis": _incident_colis, "incident_voyage": _incident_voyage,
+                "cloture_journee": _cloture_journee}
 
 # Ordre d'intégration d'un même lot : les référentiels avant les faits qui les utilisent
 PRIORITE = {"agence": 0, "gare": 1, "vehicule": 1, "chauffeur": 1, "ligne": 2, "depart": 3, "billet": 4, "colis": 4,
             "depense": 4, "plein": 4, "reparation": 4, "colis_livraison": 5, "depart_arrivee": 5, "troncon_affecte": 5, "troncon_effectue": 5,
             "ecriture": 6, "depense_demande": 4, "depense_decision": 5, "depense_payee": 5,
-            "correction_demande": 7, "correction_suivi": 7, "incident_colis": 7, "incident_voyage": 7}
+            "correction_demande": 7, "correction_suivi": 7, "incident_colis": 7, "incident_voyage": 7,
+            "cloture_journee": 8}
 
 # Faits qu'une agence doit connaître quand ils viennent d'une autre agence (relais par le siège)
 RELAYES = {"agence", "gare", "ligne", "vehicule", "chauffeur", "depart", "colis", "colis_livraison", "depart_arrivee",
