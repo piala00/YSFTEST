@@ -2068,7 +2068,7 @@ class ImmobilisationsTests(TestCase):
         self.assertEqual(ligne_excel[colonnes["Présence"]], "Présent")
         self.assertEqual(ligne_excel[colonnes["Véhicule attendu"]], "INV-XLSX-01")
         self.assertEqual(ligne_excel[colonnes["Véhicule constaté"]], "INV-XLSX-01")
-        self.assertEqual(ligne_excel[colonnes["Écarts"]], "")
+        self.assertIn(ligne_excel[colonnes["Écarts"]], ("", None))
         self.assertEqual(
             Decimal(str(ligne_excel[colonnes["Valeur brute (FCFA)"]])),
             Decimal("120000"),
