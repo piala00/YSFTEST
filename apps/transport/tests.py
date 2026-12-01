@@ -1424,15 +1424,22 @@ class SimulationLongueTransactionTests(TransactionTestCase):
 
         commande = Command()
         # Ce test vérifie la borne calendaire sur 61 jours, pas le débit maximal.
-        # La recette de volume dédiée conserve les 250 départs ; ici, garder un
-        # jeu représentatif minimal : 2 VIP, 2 Classique, 5 camions et les 5
-        # services de personnel, tout en conservant les 6 agences.
-        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=14, echelle=0.05, forcer=True,
+        # Garder les 2 gammes, les 5 camions et les 5 services de personnel,
+        # mais borner à 2 agences et 2 départs/jour : le job de volume dédié
+        # couvre séparément les 250 départs. Cela conserve 122 voyages répartis
+        # sur les 61 jours et teste explicitement l'inclusion du dernier jour.
+        call_command(commande, mois="2026-01", jusqu_au="2026-03-02", vehicules=4, salaries=14,
+                     echelle=0.05, agences=2, departs_jour=2, forcer=True,
                      stdout=io.StringIO())
         self.assertTrue(all(ok for _, ok in commande.controles), commande.controles)
         self.assertEqual([(j[0], j[-1]) for j in commande.mois],
                          [(datetime.date(2026, 1, 1), datetime.date(2026, 1, 31)), (datetime.date(2026, 2, 1), datetime.date(2026, 2, 28)),
                           (datetime.date(2026, 3, 1), datetime.date(2026, 3, 2))])
+        self.assertEqual(
+            Depart.objects.filter(date__range=(datetime.date(2026, 1, 1), datetime.date(2026, 3, 2))).count(),
+            122,
+        )
+        self.assertEqual(Depart.objects.filter(date=datetime.date(2026, 3, 2)).count(), 2)
         self.assertFalse(Depart.objects.filter(date__gt=datetime.date(2026, 3, 2)).exists())
 
 
