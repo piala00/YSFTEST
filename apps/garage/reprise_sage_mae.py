@@ -1,0 +1,475 @@
+"""Pré-contrôle en lecture seule des exports Sage 100 Comptabilité (.MAE).
+
+Le module ne se connecte jamais à SQL Server et ne modifie aucune base. Il
+vérifie les référentiels, les mouvements 2/28 et les totaux exportés avant
+toute correspondance ou reprise du parc immobilisé.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from .reprise_sage_csv import ErreurExportCSV, _decimaliser, _lire_csv
+
+
+FICHIERS_MAE_REQUIS = {
+    "02_comptes_generaux.csv": ("CG_Num", "CG_Type", "CG_Intitule", "N_Nature"),
+    "03_journaux.csv": ("JO_Num", "JO_Intitule", "JO_Type"),
+    "04_sections_analytiques.csv": ("N_Analytique", "CA_Num", "CA_Intitule", "CA_Type"),
+    "05_repartitions_analytiques.csv": (
+        "CG_Num", "N_Analytique", "CA_Num", "CG_ATRepart", "CG_AVRepart",
+    ),
+    "06_mouvements_comptes_2_28.csv": (
+        "JO_Num", "EC_No", "EC_NoLink", "JM_Date", "EC_Jour", "EC_Piece",
+        "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
+    ),
+    "07_soldes_comptes_2_28.csv": (
+        "CG_Num", "EC_CType", "nombre_lignes", "total_debit", "total_credit",
+        "solde_debit_moins_credit", "date_arret",
+    ),
+}
+
+
+def _cle(valeur: str) -> str:
+    return (valeur or "").strip().upper()
+
+
+def _entier(valeur: str, libelle: str, erreurs: list[str], ligne: int, defaut=None):
+    texte = (valeur or "").strip()
+    if not texte:
+        return defaut
+    try:
+        nombre = Decimal(texte)
+        if not nombre.is_finite() or nombre != nombre.to_integral_value():
+            raise ValueError
+        return int(nombre)
+    except (InvalidOperation, ValueError):
+        erreurs.append(f"{libelle} ligne {ligne} : entier invalide ({texte!r}).")
+        return defaut
+
+
+def _date(valeur: str):
+    texte = (valeur or "").strip()
+    if not texte:
+        return None
+    try:
+        return date.fromisoformat(texte[:10])
+    except ValueError:
+        return None
+
+
+def auditer_dossier_mae(
+    dossier,
+    separateur: str = "auto",
+    rapport_immobilisations: dict | None = None,
+) -> dict:
+    """Contrôle les exports .MAE et, facultativement, les références du rapport .IMO.
+
+    Les comptes de classe 2 sont rapprochés séparément par EC_CType afin de ne
+    jamais fusionner implicitement les écritures normales et centralisées.
+    Les écarts brut .IMO / solde net .MAE sont indicatifs, jamais assimilés à
+    une égalité attendue.
+    """
+    racine = Path(dossier).expanduser()
+    erreurs: list[str] = []
+    avertissements = [
+        "Pré-contrôle strictement en lecture seule : aucune base Sage ou ERP n'est modifiée.",
+        "Les mouvements sont limités aux comptes commençant par 2 (immobilisations et amortissements).",
+        "Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées.",
+        "EC_NoLink et EC_ANType sont conservés pour contrôler les reports à nouveau.",
+        "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
+        "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
+    ]
+    rapport = {
+        "source": "Sage 100 Comptabilité (.MAE)",
+        "mode": "PREVISUALISATION_LECTURE_SEULE",
+        "dossier": str(racine),
+        "fichiers": {},
+        "comptes": {"nombre": 0, "par_code": {}},
+        "journaux": {"nombre": 0, "codes": []},
+        "sections_analytiques": {"nombre": 0, "par_code": {}},
+        "repartitions_analytiques": {"nombre": 0},
+        "mouvements": {
+            "nombre": 0,
+            "par_type_an": {},
+            "avec_lien_historique": 0,
+            "exemples_liens": [],
+        },
+        "soldes": {"nombre": 0, "par_compte": [], "date_arret": None},
+        "rapprochement_immobilisations": {
+            "effectue": False,
+            "comptes_sources": [],
+            "comptes_absents_mae": [],
+            "sections_sources": [],
+            "sections_absentes_mae": [],
+            "sections_ambigues": [],
+            "valeurs_brutes_vs_soldes_nets": [],
+        },
+        "erreurs": erreurs,
+        "avertissements": avertissements,
+        "controle_source_ok": False,
+        "import_erp_autorise": False,
+        "statut": "SOURCE_MAE_A_CORRIGER",
+    }
+    if not racine.is_dir():
+        erreurs.append(f"Le dossier d'export n'existe pas ou n'est pas un répertoire : {racine}")
+        return rapport
+
+    tables = {}
+    for nom, colonnes_requises in FICHIERS_MAE_REQUIS.items():
+        chemin = racine / nom
+        if not chemin.is_file():
+            erreurs.append(f"Fichier requis absent : {nom}.")
+            continue
+        try:
+            entetes, lignes, delimiteur, encodage = _lire_csv(chemin, separateur)
+        except (OSError, ErreurExportCSV) as exc:
+            erreurs.append(f"{nom} : {exc}")
+            continue
+        manquantes = [colonne for colonne in colonnes_requises if colonne not in entetes]
+        if manquantes:
+            erreurs.append(f"{nom} : colonnes requises absentes : {', '.join(manquantes)}.")
+            continue
+        tables[nom] = lignes
+        rapport["fichiers"][nom] = {
+            "lignes": len(lignes),
+            "separateur": "TAB" if delimiteur == "\t" else delimiteur,
+            "encodage": encodage,
+        }
+
+    comptes = tables.get("02_comptes_generaux.csv", [])
+    journaux = tables.get("03_journaux.csv", [])
+    sections = tables.get("04_sections_analytiques.csv", [])
+    repartitions = tables.get("05_repartitions_analytiques.csv", [])
+    mouvements = tables.get("06_mouvements_comptes_2_28.csv", [])
+    soldes = tables.get("07_soldes_comptes_2_28.csv", [])
+
+    comptes_par_code = {}
+    doublons_comptes = []
+    for index, ligne in enumerate(comptes, start=2):
+        code = _cle(ligne.get("CG_Num", ""))
+        if not code:
+            erreurs.append(f"02_comptes_generaux.csv ligne {index} : CG_Num vide.")
+            continue
+        if code in comptes_par_code:
+            doublons_comptes.append(code)
+        else:
+            comptes_par_code[code] = ligne
+        type_compte = _entier(ligne.get("CG_Type", ""), "CG_Type", erreurs, index)
+        nature = _entier(ligne.get("N_Nature", ""), "N_Nature", erreurs, index)
+        if type_compte not in (0, 1):
+            erreurs.append(f"02_comptes_generaux.csv ligne {index} : CG_Type doit valoir 0 ou 1.")
+        if nature is not None and not 0 <= nature <= 14:
+            erreurs.append(f"02_comptes_generaux.csv ligne {index} : N_Nature hors domaine 0 à 14.")
+    if doublons_comptes:
+        erreurs.append("02_comptes_generaux.csv : CG_Num dupliqués : " + ", ".join(sorted(set(doublons_comptes))[:10]) + ".")
+    rapport["comptes"] = {
+        "nombre": len(comptes_par_code),
+        "par_code": {
+            code: {
+                "intitule": ligne.get("CG_Intitule", ""),
+                "type": _entier(ligne.get("CG_Type", ""), "CG_Type", [], 0),
+                "nature": _entier(ligne.get("N_Nature", ""), "N_Nature", [], 0),
+            }
+            for code, ligne in sorted(comptes_par_code.items())
+        },
+    }
+
+    journaux_par_code = {}
+    doublons_journaux = []
+    for ligne in journaux:
+        code = _cle(ligne.get("JO_Num", ""))
+        if not code:
+            erreurs.append("03_journaux.csv : JO_Num vide.")
+        elif code in journaux_par_code:
+            doublons_journaux.append(code)
+        else:
+            journaux_par_code[code] = ligne
+    if doublons_journaux:
+        erreurs.append("03_journaux.csv : JO_Num dupliqués : " + ", ".join(sorted(set(doublons_journaux))[:10]) + ".")
+    rapport["journaux"] = {
+        "nombre": len(journaux_par_code),
+        "codes": sorted(journaux_par_code),
+    }
+
+    sections_par_cle = {}
+    sections_par_code = defaultdict(list)
+    doublons_sections = []
+    for index, ligne in enumerate(sections, start=2):
+        plan = _entier(ligne.get("N_Analytique", ""), "N_Analytique", erreurs, index)
+        code = _cle(ligne.get("CA_Num", ""))
+        cle = (plan, code)
+        if plan is None or plan <= 0 or not code:
+            erreurs.append(f"04_sections_analytiques.csv ligne {index} : plan ou CA_Num invalide.")
+            continue
+        if cle in sections_par_cle:
+            doublons_sections.append(f"{plan}/{code}")
+        else:
+            sections_par_cle[cle] = ligne
+        sections_par_code[code].append(plan)
+        type_section = _entier(ligne.get("CA_Type", ""), "CA_Type", erreurs, index)
+        if type_section not in (0, 1):
+            erreurs.append(f"04_sections_analytiques.csv ligne {index} : CA_Type doit valoir 0 ou 1.")
+    if doublons_sections:
+        erreurs.append("04_sections_analytiques.csv : couples plan/section dupliqués : " + ", ".join(sorted(set(doublons_sections))[:10]) + ".")
+    rapport["sections_analytiques"] = {
+        "nombre": len(sections_par_cle),
+        "par_code": {
+            code: sorted(plans)
+            for code, plans in sorted(sections_par_code.items())
+        },
+    }
+
+    repartitions_vues = set()
+    for index, ligne in enumerate(repartitions, start=2):
+        compte = _cle(ligne.get("CG_Num", ""))
+        plan = _entier(ligne.get("N_Analytique", ""), "N_Analytique", erreurs, index)
+        section = _cle(ligne.get("CA_Num", ""))
+        cle = (compte, plan, section)
+        if cle in repartitions_vues:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : répartition dupliquée {compte}/{plan}/{section}.")
+        repartitions_vues.add(cle)
+        if compte not in comptes_par_code:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : compte inconnu {compte!r}.")
+        if (plan, section) not in sections_par_cle:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : section inconnue {plan}/{section}.")
+        type_repartition = _entier(ligne.get("CG_ATRepart", ""), "CG_ATRepart", erreurs, index)
+        try:
+            valeur = _decimaliser(ligne.get("CG_AVRepart", ""))
+        except ValueError as exc:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : {exc}.")
+            continue
+        if type_repartition not in (0, 1, 2):
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : CG_ATRepart doit valoir 0, 1 ou 2.")
+        elif type_repartition == 1 and valeur != 0:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : une répartition équilibre exige CG_AVRepart=0.")
+        elif type_repartition in (0, 2) and valeur <= 0:
+            erreurs.append(f"05_repartitions_analytiques.csv ligne {index} : CG_AVRepart doit être positif pour ce type.")
+    rapport["repartitions_analytiques"] = {"nombre": len(repartitions_vues)}
+
+    soldes_calcules = defaultdict(lambda: {
+        "nombre_lignes": 0,
+        "total_debit": Decimal("0"),
+        "total_credit": Decimal("0"),
+    })
+    numeros_ecriture = set()
+    liens = []
+    types_an = Counter()
+    dates_mouvements = []
+    for index, ligne in enumerate(mouvements, start=2):
+        compte = _cle(ligne.get("CG_Num", ""))
+        journal = _cle(ligne.get("JO_Num", ""))
+        numero = (ligne.get("EC_No", "") or "").strip()
+        if not compte.startswith("2"):
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : compte hors classe 2 ({compte!r}).")
+        compte_info = comptes_par_code.get(compte)
+        if compte_info is None:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : compte inconnu {compte!r}.")
+        elif _entier(compte_info.get("CG_Type", ""), "CG_Type", [], index) != 0:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : le compte {compte} est de type Total, non imputable.")
+        if journal not in journaux_par_code:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : journal inconnu {journal!r}.")
+        if not numero:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_No vide.")
+        elif numero in numeros_ecriture:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_No dupliqué {numero}.")
+        numeros_ecriture.add(numero)
+
+        periode = _date(ligne.get("JM_Date", ""))
+        jour = _entier(ligne.get("EC_Jour", ""), "EC_Jour", erreurs, index)
+        if periode is None:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : JM_Date invalide.")
+        elif periode.day != 1:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : JM_Date doit désigner le premier jour du mois.")
+        if periode is not None and jour is not None:
+            import calendar
+            if not 1 <= jour <= calendar.monthrange(periode.year, periode.month)[1]:
+                erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_Jour hors du mois.")
+            else:
+                dates_mouvements.append(date(periode.year, periode.month, jour))
+
+        sens = _entier(ligne.get("EC_Sens", ""), "EC_Sens", erreurs, index)
+        ctype = _entier(ligne.get("EC_CType", ""), "EC_CType", erreurs, index)
+        type_an = _entier(ligne.get("EC_ANType", ""), "EC_ANType", erreurs, index, defaut=0)
+        if sens not in (0, 1):
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_Sens doit valoir 0 (débit) ou 1 (crédit).")
+        if ctype not in (0, 1):
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_CType doit valoir 0 ou 1.")
+        if type_an not in (0, 1, 2, 3, 4):
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_ANType hors domaine 0 à 4.")
+        try:
+            montant = _decimaliser(ligne.get("EC_Montant", ""))
+        except ValueError as exc:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : {exc}.")
+            continue
+        if montant < 0:
+            erreurs.append(f"06_mouvements_comptes_2_28.csv ligne {index} : EC_Montant négatif.")
+        if sens in (0, 1) and ctype in (0, 1) and compte:
+            total = soldes_calcules[(compte, ctype)]
+            total["nombre_lignes"] += 1
+            if sens == 0:
+                total["total_debit"] += montant
+            else:
+                total["total_credit"] += montant
+        types_an[str(type_an)] += 1
+        lien = (ligne.get("EC_NoLink", "") or "").strip()
+        if lien and lien not in ("0", "0.0"):
+            liens.append({"ec_no": numero, "ec_no_link": lien, "compte": compte})
+
+    rapport["mouvements"] = {
+        "nombre": len(mouvements),
+        "par_type_an": dict(sorted(types_an.items())),
+        "avec_lien_historique": len(liens),
+        "exemples_liens": liens[:25],
+        "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None,
+        "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None,
+    }
+
+    soldes_fournis = {}
+    dates_arret = set()
+    for index, ligne in enumerate(soldes, start=2):
+        compte = _cle(ligne.get("CG_Num", ""))
+        ctype = _entier(ligne.get("EC_CType", ""), "EC_CType", erreurs, index)
+        cle = (compte, ctype)
+        if cle in soldes_fournis:
+            erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : solde dupliqué {compte}/{ctype}.")
+            continue
+        try:
+            nombre = _entier(ligne.get("nombre_lignes", ""), "nombre_lignes", erreurs, index)
+            debit = _decimaliser(ligne.get("total_debit", ""))
+            credit = _decimaliser(ligne.get("total_credit", ""))
+            net = _decimaliser(ligne.get("solde_debit_moins_credit", ""))
+        except ValueError as exc:
+            erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : {exc}.")
+            continue
+        date_arret = _date(ligne.get("date_arret", ""))
+        dates_arret.add(date_arret.isoformat() if date_arret else "")
+        soldes_fournis[cle] = {
+            "nombre_lignes": nombre,
+            "total_debit": debit,
+            "total_credit": credit,
+            "solde_debit_moins_credit": net,
+            "date_arret": date_arret.isoformat() if date_arret else None,
+        }
+        if compte not in comptes_par_code:
+            erreurs.append(f"07_soldes_comptes_2_28.csv ligne {index} : compte inconnu {compte!r}.")
+
+    if len(dates_arret) > 1:
+        erreurs.append("07_soldes_comptes_2_28.csv : les dates d'arrêt ne sont pas identiques.")
+    date_arret = next(iter(dates_arret), "")
+    rapport["soldes"]["date_arret"] = date_arret or None
+
+    cles_calcules = set(soldes_calcules)
+    cles_fournies = set(soldes_fournis)
+    for cle in sorted(cles_calcules - cles_fournies):
+        erreurs.append(f"07_soldes_comptes_2_28.csv : solde absent pour {cle[0]}/EC_CType={cle[1]}.")
+    for cle in sorted(cles_fournies - cles_calcules):
+        erreurs.append(f"07_soldes_comptes_2_28.csv : solde sans mouvements pour {cle[0]}/EC_CType={cle[1]}.")
+    for cle in sorted(cles_calcules & cles_fournies):
+        calcule = soldes_calcules[cle]
+        fourni = soldes_fournis[cle]
+        net = calcule["total_debit"] - calcule["total_credit"]
+        if (
+            calcule["nombre_lignes"] != fourni["nombre_lignes"]
+            or calcule["total_debit"] != fourni["total_debit"]
+            or calcule["total_credit"] != fourni["total_credit"]
+            or net != fourni["solde_debit_moins_credit"]
+        ):
+            erreurs.append(f"07_soldes_comptes_2_28.csv : total incohérent pour {cle[0]}/EC_CType={cle[1]}.")
+    if date_arret:
+        limite = _date(date_arret)
+        if limite and any(jour > limite for jour in dates_mouvements):
+            erreurs.append("06_mouvements_comptes_2_28.csv : une écriture dépasse la date d'arrêt du résumé.")
+
+    soldes_lignes = []
+    for cle, total in sorted(soldes_calcules.items()):
+        soldes_lignes.append({
+            "compte": cle[0],
+            "ec_ctype": cle[1],
+            "nombre_lignes": total["nombre_lignes"],
+            "total_debit": str(total["total_debit"]),
+            "total_credit": str(total["total_credit"]),
+            "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"]),
+        })
+    rapport["soldes"] = {
+        "nombre": len(soldes_calcules),
+        "par_compte": soldes_lignes,
+        "date_arret": date_arret or None,
+    }
+
+    if rapport_immobilisations is not None:
+        if not isinstance(rapport_immobilisations, dict) or not rapport_immobilisations.get("controle_source_ok"):
+            erreurs.append("Le rapport .IMO fourni n'est pas une source contrôlée.")
+        else:
+            comptes_sources = sorted({_cle(code) for code in rapport_immobilisations.get("comptes_sources", []) if _cle(code)})
+            absents = [code for code in comptes_sources if code not in comptes_par_code]
+            if absents:
+                erreurs.append("Comptes .IMO absents du plan .MAE : " + ", ".join(absents[:20]) + ".")
+            sections_sources = sorted({_cle(code) for code in rapport_immobilisations.get("sections_analytiques_sources", []) if _cle(code)})
+            sections_absentes = [code for code in sections_sources if code not in sections_par_code]
+            sections_ambigues = [
+                {"code": code, "plans": sorted(set(sections_par_code[code]))}
+                for code in sections_sources
+                if len(set(sections_par_code[code])) > 1
+            ]
+            if sections_absentes:
+                erreurs.append("Sections .IMO absentes du plan analytique .MAE : " + ", ".join(sections_absentes[:20]) + ".")
+            if sections_ambigues:
+                avertissements.append("Certaines sections .IMO existent dans plusieurs plans .MAE ; le numéro de plan doit être validé.")
+            soldes_par_compte = defaultdict(list)
+            for solde in soldes_lignes:
+                soldes_par_compte[solde["compte"]].append(solde)
+            comparaisons = []
+            for code, valeurs in sorted(rapport_immobilisations.get("valeur_origine_par_compte_immo", {}).items()):
+                brut = _decimaliser(str(valeurs.get("valeur_origine_fcfa", "0")))
+                comparaisons.append({
+                    "compte": _cle(code),
+                    "immobilisations": valeurs.get("immobilisations", 0),
+                    "valeur_origine_imo": str(brut),
+                    "soldes_mae_par_type": soldes_par_compte.get(_cle(code), []),
+                    "ecart_indicatif_non_conclusif": (
+                        str(Decimal(soldes_par_compte[_cle(code)][0]["solde_debit_moins_credit"]) - brut)
+                        if len(soldes_par_compte.get(_cle(code), [])) == 1 else None
+                    ),
+                })
+            rapport["rapprochement_immobilisations"] = {
+                "effectue": True,
+                "comptes_sources": comptes_sources,
+                "comptes_absents_mae": absents,
+                "sections_sources": sections_sources,
+                "sections_absentes_mae": sections_absentes,
+                "sections_ambigues": sections_ambigues,
+                "valeurs_brutes_vs_soldes_nets": comparaisons,
+            }
+
+    rapport["controle_source_ok"] = not erreurs
+    rapport["statut"] = (
+        "SOURCE_MAE_CONTROLEE_RAPPROCHEMENT_2_28_A_VALIDER"
+        if not erreurs else "SOURCE_MAE_A_CORRIGER"
+    )
+    rapport["import_erp_autorise"] = False
+    return rapport
+
+
+def generer_modele_mapping_comptes(rapport: dict) -> list[dict]:
+    """Construit un modèle vide : aucune cible SYSCOHADA n'est déduite automatiquement."""
+    rapprochement = rapport.get("rapprochement_immobilisations", {})
+    codes = rapprochement.get("comptes_sources") or [
+        code for code in rapport.get("comptes", {}).get("par_code", {}) if code.startswith("2")
+    ]
+    comptes = rapport.get("comptes", {}).get("par_code", {})
+    lignes = []
+    for code in sorted({_cle(code) for code in codes if _cle(code)}):
+        source = comptes.get(code, {})
+        lignes.append({
+            "compte_source_sage": code,
+            "intitule_source": source.get("intitule", ""),
+            "type_source": source.get("type", ""),
+            "nature_source": source.get("nature", ""),
+            "compte_erp_cible": "",
+            "role_comptable_a_valider": "",
+            "validation": "A_VALIDER",
+        })
+    return lignes
