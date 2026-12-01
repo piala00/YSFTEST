@@ -41,3 +41,15 @@ La règle d'évaluation et les écritures d'ajustement restent du ressort de la 
 - Écarts série/emplacement/état sans altération de la fiche.
 - Parcours écran complet.
 - Vérification qu'aucune écriture comptable n'est créée.
+
+
+## Export de terrain (XLSX)
+
+Le détail d'une campagne propose un export Excel en lecture seule avec deux feuilles :
+
+- **Données** : UID et numéro du bien, désignation, références attendues/constatées, véhicule, valeurs du snapshot, présence, état, écarts, commentaire et traçabilité de l'observation.
+- **Critères** : référence et UID de la campagne, date, intitulé, statut, auteur et horodatages.
+
+Le classeur reprend les valeurs du snapshot ; il ne crée aucune écriture et n'importe pas automatiquement des corrections. Les champs texte sont écrits comme texte Excel afin qu'une désignation commençant par le signe égal ne devienne pas une formule.
+
+Le test vérifie le contenu, les types numériques, la protection contre les formules, l'accès authentifié et l'absence de mouvement comptable.
