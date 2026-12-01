@@ -110,7 +110,7 @@ class MappingComptesSageTests(unittest.TestCase):
 
     def test_role_incompatible_avec_la_classe_source_ou_cible_est_refuse(self):
         lignes = [ligne.copy() for ligne in self.lignes]
-        lignes[1]["compte_erp_cible"] = "2450000"
+        lignes[2]["compte_erp_cible"] = "2450000"
         rapport = auditer_mapping_comptes(
             self.rapport_mae, self._ecrire_mapping(lignes), self.comptes_erp,
         )
