@@ -1,0 +1,169 @@
+"""Tests du pré-contrôle en lecture seule des exports Sage 100 Comptabilité."""
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+
+from apps.garage.reprise_sage_mae import (
+    FICHIERS_MAE_REQUIS,
+    auditer_dossier_mae,
+    generer_modele_mapping_comptes,
+)
+
+
+class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
+    def setUp(self):
+        self.temporaire = tempfile.TemporaryDirectory()
+        self.dossier = Path(self.temporaire.name)
+        self.tables = {nom: [] for nom in FICHIERS_MAE_REQUIS}
+        self.tables["02_comptes_generaux.csv"] = [
+            {"CG_Num": "2450000", "CG_Type": "0", "CG_Intitule": "Matériel de transport", "N_Nature": "11"},
+            {"CG_Num": "2845000", "CG_Type": "0", "CG_Intitule": "Amortissement matériel", "N_Nature": "6"},
+        ]
+        self.tables["03_journaux.csv"] = [
+            {"JO_Num": "OD", "JO_Intitule": "Opérations diverses", "JO_Type": "3"},
+            {"JO_Num": "AN", "JO_Intitule": "À nouveaux", "JO_Type": "4"},
+        ]
+        self.tables["04_sections_analytiques.csv"] = [
+            {"N_Analytique": "1", "CA_Num": "VEHICULE", "CA_Intitule": "Matériel roulant", "CA_Type": "0"},
+        ]
+        self.tables["05_repartitions_analytiques.csv"] = [
+            {"CG_Num": "2450000", "N_Analytique": "1", "CA_Num": "VEHICULE", "CG_ATRepart": "0", "CG_AVRepart": "100"},
+        ]
+        self.tables["06_mouvements_comptes_2_28.csv"] = [
+            {
+                "JO_Num": "OD", "EC_No": "1", "EC_NoLink": "0", "JM_Date": "2024-01-01",
+                "EC_Jour": "15", "EC_Piece": "ACH-1", "CG_Num": "2450000",
+                "EC_Sens": "0", "EC_Montant": "12500000", "EC_CType": "0", "EC_ANType": "0",
+            },
+            {
+                "JO_Num": "OD", "EC_No": "2", "EC_NoLink": "0", "JM_Date": "2024-01-01",
+                "EC_Jour": "15", "EC_Piece": "ACH-1", "CG_Num": "2845000",
+                "EC_Sens": "1", "EC_Montant": "2500000", "EC_CType": "0", "EC_ANType": "0",
+            },
+            {
+                "JO_Num": "AN", "EC_No": "3", "EC_NoLink": "1", "JM_Date": "2025-01-01",
+                "EC_Jour": "1", "EC_Piece": "AN-2025", "CG_Num": "2450000",
+                "EC_Sens": "0", "EC_Montant": "12500000", "EC_CType": "0", "EC_ANType": "1",
+            },
+            {
+                "JO_Num": "AN", "EC_No": "4", "EC_NoLink": "2", "JM_Date": "2025-01-01",
+                "EC_Jour": "1", "EC_Piece": "AN-2025", "CG_Num": "2845000",
+                "EC_Sens": "1", "EC_Montant": "2500000", "EC_CType": "0", "EC_ANType": "1",
+            },
+        ]
+        self.tables["07_soldes_comptes_2_28.csv"] = [
+            {
+                "CG_Num": "2450000", "EC_CType": "0", "nombre_lignes": "2",
+                "total_debit": "25000000", "total_credit": "0",
+                "solde_debit_moins_credit": "25000000", "date_arret": "2025-12-31",
+            },
+            {
+                "CG_Num": "2845000", "EC_CType": "0", "nombre_lignes": "2",
+                "total_debit": "0", "total_credit": "5000000",
+                "solde_debit_moins_credit": "-5000000", "date_arret": "2025-12-31",
+            },
+        ]
+        self._ecrire_tous()
+
+    def tearDown(self):
+        self.temporaire.cleanup()
+
+    def _ecrire_tous(self, separateur=";"):
+        for nom, colonnes in FICHIERS_MAE_REQUIS.items():
+            with (self.dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
+                ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
+                ecrivain.writeheader()
+                ecrivain.writerows(self.tables[nom])
+
+    def test_source_mae_valide_recalcule_et_verifie_les_soldes_2_28(self):
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertFalse(rapport["import_erp_autorise"])
+        self.assertEqual(rapport["soldes"]["date_arret"], "2025-12-31")
+        soldes = {ligne["compte"]: ligne for ligne in rapport["soldes"]["par_compte"]}
+        self.assertEqual(soldes["2450000"]["solde_debit_moins_credit"], "25000000")
+        self.assertEqual(soldes["2845000"]["solde_debit_moins_credit"], "-5000000")
+
+    def test_ec_nolink_et_types_de_report_a_nouveau_sont_conserves(self):
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertEqual(rapport["mouvements"]["avec_lien_historique"], 2)
+        self.assertEqual(rapport["mouvements"]["par_type_an"], {"0": 2, "1": 2})
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link"], "1")
+
+    def test_total_exporte_incoherent_est_refuse(self):
+        self.tables["07_soldes_comptes_2_28.csv"][0]["total_debit"] = "24999999"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("total incohérent" in erreur for erreur in rapport["erreurs"]))
+
+    def test_compte_et_journal_inconnus_sont_signales(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["CG_Num"] = "2999999"
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["JO_Num"] = "ZZ"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        texte = "\n".join(rapport["erreurs"])
+        self.assertIn("compte inconnu", texte)
+        self.assertIn("journal inconnu", texte)
+
+    def test_repartition_equilibre_exige_une_valeur_nulle(self):
+        self.tables["05_repartitions_analytiques.csv"][0]["CG_ATRepart"] = "1"
+        self.tables["05_repartitions_analytiques.csv"][0]["CG_AVRepart"] = "100"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("équilibre exige CG_AVRepart=0" in erreur for erreur in rapport["erreurs"]))
+
+    def test_rapprochement_imo_signale_comptes_absents_et_sections_ambigues(self):
+        self.tables["04_sections_analytiques.csv"].append({
+            "N_Analytique": "2", "CA_Num": "VEHICULE",
+            "CA_Intitule": "Matériel roulant bis", "CA_Type": "0",
+        })
+        self._ecrire_tous()
+        rapport_imo = {
+            "controle_source_ok": True,
+            "comptes_sources": ["2450000", "2999999"],
+            "sections_analytiques_sources": ["VEHICULE", "INCONNUE"],
+            "valeur_origine_par_compte_immo": {
+                "2450000": {"immobilisations": 1, "valeur_origine_fcfa": "12500000"},
+            },
+        }
+
+        rapport = auditer_dossier_mae(self.dossier, rapport_immobilisations=rapport_imo)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        rapprochement = rapport["rapprochement_immobilisations"]
+        self.assertEqual(rapprochement["comptes_absents_mae"], ["2999999"])
+        self.assertEqual(rapprochement["sections_absentes_mae"], ["INCONNUE"])
+        self.assertEqual(rapprochement["sections_ambigues"][0]["plans"], [1, 2])
+        self.assertEqual(
+            rapprochement["valeurs_brutes_vs_soldes_nets"][0]["ecart_indicatif_non_conclusif"],
+            "12500000",
+        )
+
+    def test_mapping_ne_devine_jamais_le_compte_erp_cible(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = generer_modele_mapping_comptes(rapport)
+
+        self.assertEqual([ligne["compte_source_sage"] for ligne in lignes], ["2450000", "2845000"])
+        self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in lignes))
+        self.assertTrue(all(ligne["validation"] == "A_VALIDER" for ligne in lignes))
+
+    def test_code_compte_duplique_est_refuse(self):
+        self.tables["02_comptes_generaux.csv"].append(self.tables["02_comptes_generaux.csv"][0].copy())
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("CG_Num dupliqués" in erreur for erreur in rapport["erreurs"]))
