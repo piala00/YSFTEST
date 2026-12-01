@@ -125,6 +125,62 @@ def _decimaliser(valeur: str) -> Decimal:
     return nombre
 
 
+
+def _repartir_valeur_origine(lignes: list[dict[str, str]]) -> dict:
+    """Ventile le coût d'acquisition Sage par compte 2 et famille, sans agréger les plans."""
+    total = Decimal("0")
+    par_compte: dict[str, dict] = {}
+    par_famille: dict[str, dict] = {}
+    sans_compte = 0
+    sans_famille = 0
+    erreurs = []
+
+    for numero_ligne, ligne in enumerate(lignes, start=2):
+        try:
+            montant = _decimaliser(ligne.get("IM_ValAcq", ""))
+        except ValueError as exc:
+            erreurs.append((numero_ligne, str(exc)))
+            continue
+
+        total += montant
+        compte = ligne.get("IM_CptImmo", "").strip()
+        famille = ligne.get("FA_CodeFamille", "").strip()
+        if compte:
+            groupe = par_compte.setdefault(
+                compte, {"immobilisations": 0, "valeur_origine_fcfa": Decimal("0")}
+            )
+            groupe["immobilisations"] += 1
+            groupe["valeur_origine_fcfa"] += montant
+        else:
+            sans_compte += 1
+        if famille:
+            groupe = par_famille.setdefault(
+                famille, {"immobilisations": 0, "valeur_origine_fcfa": Decimal("0")}
+            )
+            groupe["immobilisations"] += 1
+            groupe["valeur_origine_fcfa"] += montant
+        else:
+            sans_famille += 1
+
+    def serialiser(groupes):
+        return {
+            cle: {
+                "immobilisations": valeurs["immobilisations"],
+                "valeur_origine_fcfa": str(valeurs["valeur_origine_fcfa"]),
+            }
+            for cle, valeurs in sorted(groupes.items())
+        }
+
+    return {
+        "total": total,
+        "par_compte": serialiser(par_compte),
+        "par_famille": serialiser(par_famille),
+        "sans_compte": sans_compte,
+        "sans_famille": sans_famille,
+        "erreurs": erreurs,
+    }
+
+
 def _valeurs(lignes: list[dict[str, str]], champ: str) -> set[str]:
     return {ligne.get(champ, "").strip() for ligne in lignes if ligne.get(champ, "").strip()}
 
@@ -152,6 +208,7 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "La correspondance des comptes et journaux doit être validée avec la base comptable .MAE.",
         "Le rapprochement des soldes des comptes 2/28 est obligatoire avant toute reprise comptable.",
         "Le cumul DO_Dotation additionne plusieurs plans ; il ne constitue pas un total comptable comparable au grand livre.",
+        "Les valeurs par IM_CptImmo et famille sont des bases de rapprochement ; le solde des comptes 2/28 doit être contrôlé séparément avec le grand livre .MAE.",
     ]
     rapport = {
         "source": "Sage 100 Immobilisations (.IMO)",
@@ -165,6 +222,9 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "relations_orphelines": {},
         "comptes_sources": [],
         "sections_analytiques_sources": [],
+        "valeur_origine_par_compte_immo": {},
+        "valeur_origine_par_famille": {},
+        "immobilisations_sans_compte_immo": 0,
         "totaux_source_fcfa": {"valeur_origine_brute": "0", "dotations_tous_plans_brutes_non_comparables": "0"},
         "erreurs": erreurs,
         "avertissements": avertissements,
@@ -302,12 +362,17 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         _valeurs(tables.get("23_ventilations_analytiques.csv", []), "CA_Num")
     )
 
-    total_origine = Decimal("0")
-    for index, ligne in enumerate(actifs, start=2):
-        try:
-            total_origine += _decimaliser(ligne.get("IM_ValAcq", ""))
-        except ValueError as exc:
-            erreurs.append(f"18_immobilisations.csv ligne {index} : {exc}.")
+    repartition_origine = _repartir_valeur_origine(actifs)
+    total_origine = repartition_origine["total"]
+    rapport["valeur_origine_par_compte_immo"] = repartition_origine["par_compte"]
+    rapport["valeur_origine_par_famille"] = repartition_origine["par_famille"]
+    rapport["immobilisations_sans_compte_immo"] = repartition_origine["sans_compte"]
+    for index, message in repartition_origine["erreurs"]:
+        erreurs.append(f"18_immobilisations.csv ligne {index} : {message}.")
+    if repartition_origine["sans_compte"]:
+        erreurs.append(
+            f"18_immobilisations.csv : {repartition_origine['sans_compte']} fiche(s) sans IM_CptImmo."
+        )
     total_dotations = Decimal("0")
     for index, ligne in enumerate(dotations, start=2):
         try:
