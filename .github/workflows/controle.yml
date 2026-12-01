@@ -207,6 +207,10 @@ jobs:
         if: matrix.shard == 0
         timeout-minutes: 4
         run: python -u manage.py test apps.transport.tests.ActiviteChauffeursTests --noinput -v2
+      - name: Tests ciblés — canaux de vente et ventilation analytique (SQL Server)
+        if: matrix.shard == 0
+        timeout-minutes: 4
+        run: python -u manage.py test apps.transport.tests_analytique_canal --noinput -v2
       - name: Tests (SQL Server 2022)
         id: sqlserver_suite
         timeout-minutes: 18
