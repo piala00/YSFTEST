@@ -1,6 +1,6 @@
 """Écrans du logiciel Transport de voyageurs."""
 import datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -609,6 +609,51 @@ def balance_vehicules(request):
         totaux[cle] = sum((l[cle] for l in lignes), 0)
     totaux["cout_km"] = etats.cout_km_flotte(lignes)
     return render(request, "transport/balance_vehicules.html", {"du": debut, "au": fin, "lignes": lignes, "totaux": totaux})
+
+
+
+
+@login_required
+def activite_chauffeurs(request):
+    """État factuel des départs, écarts horaires et relevés kilométriques par chauffeur."""
+    from . import etats
+
+    debut, fin = _periode(request)
+    chauffeur = None
+    valeur = (request.GET.get("chauffeur") or "").strip()
+    if valeur.isdigit():
+        chauffeur = Chauffeur.objects.filter(pk=int(valeur)).first()
+
+    lignes = etats.activite_chauffeurs(debut, fin, chauffeur.pk if chauffeur else None)
+    cles = (
+        "departs_programmes", "departs_annules", "departs_partis", "departs_arrives",
+        "departs_clotures", "departs_non_partis", "departs_retard", "retard_total_minutes",
+        "departs_avance", "avance_total_minutes", "departs_a_l_heure", "km_total",
+        "departs_avec_compteur", "departs_sans_compteur",
+    )
+    totaux = {
+        cle: sum((ligne[cle] for ligne in lignes), ZERO if cle.endswith("_minutes") else 0)
+        for cle in cles
+    }
+    totaux["retard_moyen_minutes"] = (
+        (totaux["retard_total_minutes"] / Decimal(totaux["departs_retard"])).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP,
+        ) if totaux["departs_retard"] else None
+    )
+    totaux["retard_max_minutes"] = max(
+        (ligne["retard_max_minutes"] for ligne in lignes if ligne["retard_max_minutes"] is not None),
+        default=None,
+    )
+    totaux["avance_moyenne_minutes"] = (
+        (totaux["avance_total_minutes"] / Decimal(totaux["departs_avance"])).quantize(
+            Decimal("0.1"), rounding=ROUND_HALF_UP,
+        ) if totaux["departs_avance"] else None
+    )
+    return render(request, "transport/activite_chauffeurs.html", {
+        "du": debut, "au": fin, "chauffeur": chauffeur,
+        "chauffeurs": Chauffeur.objects.order_by("nom"),
+        "lignes": lignes, "totaux": totaux,
+    })
 
 
 @login_required

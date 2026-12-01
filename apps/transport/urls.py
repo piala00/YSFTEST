@@ -21,6 +21,7 @@ urlpatterns = [
     path("etats/recette/", views.recette_journaliere, name="recette"),
     path("etats/rentabilite/", views.rentabilite, name="rentabilite"),
     path("etats/balance-vehicules/", views.balance_vehicules, name="balance_vehicules"),
+    path("etats/activite-chauffeurs/", views.activite_chauffeurs, name="activite_chauffeurs"),
     path("etats/grand-livre-vehicules/", views.grand_livre_vehicules, name="grand_livre_vehicules"),
     path("caisses/sessions/", views.sessions_caisse, name="sessions_caisse"),
     path("caisses/transferts/", views.transferts, name="transferts"),

@@ -1,8 +1,10 @@
 """États du transport : recette journalière par gare, rentabilité par ligne, véhicule ou départ."""
+import datetime
 from collections import OrderedDict
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Q
+from django.utils import timezone
 
 from .models import Billet, Colis, Depart, DepenseVehicule, Gare
 
@@ -223,6 +225,105 @@ def balance_vehicules(debut, fin):
         )
         if g["recettes"] or g["depenses"] or g["vehicule"].actif:
             resultat.append(g)
+    return resultat
+
+
+
+
+def activite_chauffeurs(debut, fin, chauffeur_id=None):
+    """Activité factuelle des chauffeurs : départs, ponctualité au départ et kilomètres mesurés.
+
+    L'écart compare l'horodatage réel parti_le à la date/heure locale programmée.
+    Il ne calcule pas un retard d'arrivée : aucune heure d'arrivée théorique n'est
+    enregistrée par le modèle. Les départs annulés sont comptés à part et exclus
+    des mesures de ponctualité. Aucun coût de véhicule n'est imputé au chauffeur.
+    """
+    departs_qs = (
+        Depart.objects.filter(date__range=(debut, fin))
+        .select_related("chauffeur")
+        .order_by("chauffeur__nom", "date", "heure", "pk")
+    )
+    if chauffeur_id is not None:
+        departs_qs = departs_qs.filter(chauffeur_id=chauffeur_id)
+
+    groupes = OrderedDict()
+    for depart in departs_qs:
+        cle = depart.chauffeur_id
+        if cle not in groupes:
+            groupes[cle] = {
+                "chauffeur": depart.chauffeur,
+                "departs_programmes": 0,
+                "departs_annules": 0,
+                "departs_partis": 0,
+                "departs_arrives": 0,
+                "departs_clotures": 0,
+                "departs_non_partis": 0,
+                "departs_retard": 0,
+                "retard_total_minutes": ZERO,
+                "retard_moyen_minutes": None,
+                "retard_max_minutes": None,
+                "departs_avance": 0,
+                "avance_total_minutes": ZERO,
+                "avance_moyenne_minutes": None,
+                "departs_a_l_heure": 0,
+                "km_total": 0,
+                "departs_avec_compteur": 0,
+                "departs_sans_compteur": 0,
+            }
+        ligne = groupes[cle]
+        ligne["departs_programmes"] += 1
+        if depart.statut == Depart.ANNULE:
+            ligne["departs_annules"] += 1
+            continue
+
+        if depart.parti_le is None:
+            ligne["departs_non_partis"] += 1
+        else:
+            ligne["departs_partis"] += 1
+            prevu = timezone.make_aware(
+                datetime.datetime.combine(depart.date, depart.heure),
+                timezone.get_current_timezone(),
+            )
+            reel = depart.parti_le
+            if timezone.is_naive(reel):
+                reel = timezone.make_aware(reel, timezone.get_current_timezone())
+            ecart = (
+                Decimal(str((reel - prevu).total_seconds())) / Decimal("60")
+            ).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+            if ecart > ZERO:
+                ligne["departs_retard"] += 1
+                ligne["retard_total_minutes"] += ecart
+                precedent = ligne["retard_max_minutes"]
+                ligne["retard_max_minutes"] = ecart if precedent is None else max(precedent, ecart)
+            elif ecart < ZERO:
+                ligne["departs_avance"] += 1
+                ligne["avance_total_minutes"] += abs(ecart)
+            else:
+                ligne["departs_a_l_heure"] += 1
+
+        if depart.arrive_le is not None:
+            ligne["departs_arrives"] += 1
+        if depart.statut == Depart.CLOTURE:
+            ligne["departs_clotures"] += 1
+
+        if depart.arrive_le is not None:
+            kilometres = depart.km_parcourus
+            if kilometres is not None:
+                ligne["km_total"] += kilometres
+                ligne["departs_avec_compteur"] += 1
+            else:
+                ligne["departs_sans_compteur"] += 1
+
+    resultat = list(groupes.values())
+    for ligne in resultat:
+        if ligne["departs_retard"]:
+            ligne["retard_moyen_minutes"] = (
+                ligne["retard_total_minutes"] / Decimal(ligne["departs_retard"])
+            ).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        if ligne["departs_avance"]:
+            ligne["avance_moyenne_minutes"] = (
+                ligne["avance_total_minutes"] / Decimal(ligne["departs_avance"])
+            ).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     return resultat
 
 

@@ -1059,6 +1059,7 @@ TRANSPORT = Module(
                 E("etat.rentabilite.ligne", "Par ligne", "transport:rentabilite", axe="ligne"),
                 E("etat.rentabilite.depart", "Par départ", "transport:rentabilite", axe="depart"),
             ]),
+            E("etat.chauffeurs", "Activité des chauffeurs", "transport:activite_chauffeurs", icone="bi-person-lines-fill"),
             SEP(),
             E("etat.balance", "Balance générale", "comptabilite:balance", icone="bi-journal-text"),
         ]),
