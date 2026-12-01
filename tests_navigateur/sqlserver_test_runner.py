@@ -653,20 +653,18 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure réelle CI #1391 (01/12/2026) : shard 0 = 418 tests / 435.176s ;
-        # shard 1 = 519 tests / 559.010s. BaseSQLServerTests est désormais au shard 0
-        # (48.711s). Les coûts dominants restants au shard 1 sont DossierGenereReelTests
-        # (40.952s) et BaseSQLiteTests (36.807s). Leur déplacement au shard 0 projette
-        # environ 512.935s / 481.251s, sans découper les classes ni leurs fixtures.
-        # Création des bases : 19.167s / 27.611s ; destruction : 3.528s / 3.483s.
-        # Connexions cumulées : 0.215s / 0.291s ; elles ne dominent pas.
-        # Le délai GNU timeout reste 16m ; aucun test n'est retiré ni ignoré.
+        # Mesure réelle CI #1409 (2026-12-01) : shard 0 = 431 tests / 565.491s ;
+        # shard 1 = 518 tests / 449.660s. BaseSQLServerTests a coûté 65.850s sur shard 0.
+        # Son déplacement seul projette environ 499.641s / 515.510s, sans découper
+        # les classes ni leurs fixtures. Le délai GNU timeout reste 16m ; aucun test
+        # n'est retiré ni ignoré. Les créations/destructions et connexions sont mesurées
+        # séparément : elles ne constituent pas le premier goulot d'étranglement.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 0,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
