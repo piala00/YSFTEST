@@ -1,6 +1,11 @@
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
+
+from apps.commercial.models import Article, Depot, Document
+from apps.core.management.commands.init_erp import quantite_achat_ciment_demo
 
 
 class PageAccueilTests(TestCase):
@@ -24,6 +29,20 @@ class PageAccueilTests(TestCase):
             # La barre verticale présente les menus de travail, pas Fenêtre
             self.assertEqual(reponse.context["onglet_arbre"]["code"], "traitement")
 
+    def test_virement_demo_conserve_le_stock_minimum_apres_les_ventes(self):
+        ciment = Article.objects.get(reference="CIM50")
+        principal = Depot.objects.get(intitule="Dépôt Bertoua")
+        abong = Depot.objects.get(code="AM")
+
+        self.assertEqual(ciment.stock_depot(principal), Decimal("50"))
+        self.assertEqual(ciment.stock_depot(abong), Decimal("100"))
+        self.assertTrue(Document.objects.filter(
+            type_document=Document.STOCK_VIREMENT,
+            depot=principal,
+            depot_destination=abong,
+            statut=Document.VALIDE,
+        ).exists())
+
     def test_bureau_et_fenetres_internes(self):
         """L'accueil est le bureau : les commandes s'y ouvrent dans des fenêtres internes (cadres du même site)."""
         reponse = self.client.get("/commercial/")
@@ -35,3 +54,18 @@ class PageAccueilTests(TestCase):
         self.assertContains(page, "dans-fenetre")
         selection = self.client.get("/commercial/stock/mouvements/")      # boîte de dialogue titrée comme l'état
         self.assertContains(selection, "<title>Mouvements de stock")
+
+
+class QuantiteStockDemoTests(SimpleTestCase):
+    def test_achat_couvre_ventes_transfert_et_stock_minimum_tous_les_mois(self):
+        for nombre_mois in range(1, 13):
+            ventes = sum(
+                20 + 5 * index_client + 3 * mois
+                for mois in range(nombre_mois)
+                for index_client in range(3)
+            )
+            achat = quantite_achat_ciment_demo(
+                nombre_mois, 3, Decimal("100"), Decimal("50")
+            )
+            with self.subTest(nombre_mois=nombre_mois):
+                self.assertEqual(achat - Decimal(ventes) - Decimal("100"), Decimal("50"))
