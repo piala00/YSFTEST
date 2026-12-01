@@ -264,3 +264,5 @@ from .models_magasin import (AchatMagasin, ArticleMagasin, AjustementDepreciatio
 from .models_pneus import ControleUsurePneu, MouvementPneu, Pneu  # noqa: E402,F401
 from .models_inventaire import (BienDecouvertInventairePhysique, InventairePhysiqueImmobilisation,
                                  LigneInventairePhysiqueImmobilisation)  # noqa: E402,F401
+
+from .models_reprise_sage import RepriseSageImmobilisation  # noqa: E402,F401

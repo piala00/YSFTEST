@@ -69,6 +69,8 @@ jobs:
         run: python manage.py test apps.garage.tests_reprise_sage_mae --noinput -v2
       - name: Validation explicite du mapping Sage vers le plan ERP (lecture seule)
         run: python manage.py test apps.garage.tests_reprise_sage_mapping --noinput -v2
+      - name: Tests ciblés — import transactionnel idempotent des immobilisations Sage
+        run: python manage.py test apps.garage.tests_reprise_sage_import --noinput -v2
       - name: Tests ciblés — droits Garage (formulaires et actions)
         run: python manage.py test apps.core.tests_autorisations.AutorisationsTests.test_garage_respecte_les_droits_sur_formulaires_et_actions_embarques --noinput -v2
       - name: Tests ciblés — ordre de réparation verrouillé après clôture (SQLite)

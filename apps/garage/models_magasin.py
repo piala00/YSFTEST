@@ -397,8 +397,9 @@ class Immobilisation(models.Model):
             erreurs["compte_dotation"] = "Le compte de dotation doit être actif et commencer par 68."
         if self.journal_id and self.journal.type_journal != "OD":
             erreurs["journal"] = "Les dotations doivent être passées dans un journal d'opérations diverses."
+        # La date de mise en service est une donnée patrimoniale, même sans amortissement actif.
         configuration = any((
-            self.date_mise_en_service, self.duree_mois, self.compte_amortissement_id,
+            self.duree_mois, self.compte_amortissement_id,
             self.compte_dotation_id, self.journal_id,
             self.mode_amortissement != self.LINEAIRE,
             self.unite_oeuvre_libelle, self.unites_oeuvre_prevues,
