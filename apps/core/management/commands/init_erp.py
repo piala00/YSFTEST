@@ -10,6 +10,16 @@ from apps.comptabilite.plan_syscohada import JOURNAUX, LETTRABLES_PREFIXES, PLAN
 from apps.core.models import Exercice, Societe
 
 
+def quantite_achat_ciment_demo(nombre_mois, nombre_clients, quantite_virement, stock_minimum):
+    """Couvre les factures de démonstration, le transfert inter-dépôt et le stock d'alerte."""
+    ventes_prevues = sum(
+        20 + 5 * index_client + 3 * mois
+        for mois in range(nombre_mois)
+        for index_client in range(nombre_clients)
+    )
+    return Decimal(ventes_prevues) + Decimal(str(quantite_virement)) + Decimal(str(stock_minimum))
+
+
 class Command(BaseCommand):
     help = "Initialise l'ERP : plan comptable SYSCOHADA, journaux, exercice courant (et données de démo)."
 
@@ -238,10 +248,15 @@ class Command(BaseCommand):
             {"compte": Compte.objects.get(numero="1013"), "credit": Decimal("10000000")},
         ])
         a = articles
-        doc(Document.ACHAT_FACTURE, fournisseurs[0], 5, [(a[0], 1500, a[0].prix_achat)])
+        nombre_mois_demo = max(today.month, 1)
+        quantite_virement_ciment = Decimal("100")
+        quantite_achat_ciment = quantite_achat_ciment_demo(
+            nombre_mois_demo, len(clients), quantite_virement_ciment, a[0].stock_minimum
+        )
+        doc(Document.ACHAT_FACTURE, fournisseurs[0], 5, [(a[0], quantite_achat_ciment, a[0].prix_achat)])
         doc(Document.ACHAT_FACTURE, fournisseurs[1], 8, [(a[1], 500, a[1].prix_achat), (a[2], 120, a[2].prix_achat)])
         jours = 15
-        for mois in range(max(today.month, 1)):
+        for mois in range(nombre_mois_demo):
             for i, client in enumerate(clients):
                 jours = min(mois * 30 + 10 + i * 5, (today - debut).days)
                 doc(Document.FACTURE, client, jours, [
@@ -251,7 +266,7 @@ class Command(BaseCommand):
                 ])
         doc(Document.DEVIS, clients[0], jours, [(a[2], 40, a[2].prix_vente)])
         # Transfert vers l'agence d'Abong-Mbang, commande client en partie livrée (reliquat)
-        doc(Document.STOCK_VIREMENT, None, 20, [(a[0], 100, a[0].cmup or a[0].prix_achat), (a[2], 30, a[2].prix_achat)],
+        doc(Document.STOCK_VIREMENT, None, 20, [(a[0], quantite_virement_ciment, a[0].cmup or a[0].prix_achat), (a[2], 30, a[2].prix_achat)],
             depot=principal, depot_destination=abong)
         commande = doc(Document.COMMANDE, clients[1], jours, [(a[2], 40, a[2].prix_vente), (a[1], 20, a[1].prix_vente)])
         livraison = commande.transformer(Document.LIVRAISON)
