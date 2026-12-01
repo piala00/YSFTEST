@@ -199,40 +199,29 @@ jobs:
           pip install -r requirements.txt "mssql-django>=2.0" mssql-python
       - name: Attendre SQL Server
         run: for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/11433) 2>/dev/null && exit 0; sleep 2; done; exit 1
-      - name: Test ciblé — données de démonstration et transfert de stock (SQL Server)
+      # Les mêmes labels restent testés, mais une seule invocation Django partage
+      # la création, les migrations et la destruction de la base SQL Server.
+      # Les commandes séparées recréaient huit fois la même base avant la suite
+      # exhaustive, sans ajouter de couverture : ces cas sont aussi dans la suite.
+      - name: Prétests SQL Server regroupés (une seule base de test)
         if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.core.tests_accueil.PageAccueilTests.test_virement_demo_conserve_le_stock_minimum_apres_les_ventes --noinput -v2
-      - name: Tests ciblés — coût kilométrique des véhicules (SQL Server)
-        if: matrix.shard == 0
-        run: python -u manage.py test apps.transport.tests.ComptesVehiculesTests.test_cout_km_utilise_charges_comptables_et_refuse_un_compteur_manquant --noinput -v2
-      - name: Tests ciblés — profil SQL de simulation (régression)
-        if: matrix.shard == 0
-        run: python -u manage.py test apps.transport.tests_simulation_metier.DiagnosticSqlSimulationExecutionTests --noinput -v2
-      - name: Tests ciblés — paie et analytique par service (SQL Server)
-        if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.personnel.tests.PaieTests --noinput -v2
-      - name: Tests ciblés — comparatif multi-scénarios budget/réel (SQL Server)
-        if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.comptabilite.tests_budget.BudgetReelTests --noinput -v2
-      - name: Tests ciblés — cessions et mises au rebut des immobilisations (SQL Server)
-        if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.garage.tests.ImmobilisationsTests apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_ajout_ligne_concurrent_avec_cloture_est_serialise apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_annulation_bien_decouvert_concurrente_avec_cloture_est_serialisee apps.garage.tests_pneus.PneusTests apps.garage.tests_pneus.PneusConcurrentTests --noinput -v2
-      - name: Tests ciblés — activité des chauffeurs (SQL Server)
-        if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.transport.tests.ActiviteChauffeursTests --noinput -v2
-      - name: Tests ciblés — unicité des clôtures multi-sites (SQL Server)
-        if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.echanges.tests_synchro.CloturesJourneeMultiSitesTests --noinput -v2
-      - name: Tests ciblés — canaux de vente et ventilation analytique (SQL Server)
-        if: matrix.shard == 0
-        timeout-minutes: 4
-        run: python -u manage.py test apps.transport.tests_analytique_canal --noinput -v2
+        timeout-minutes: 8
+        run: |
+          python -u manage.py test \
+            apps.core.tests_accueil.PageAccueilTests.test_virement_demo_conserve_le_stock_minimum_apres_les_ventes \
+            apps.transport.tests.ComptesVehiculesTests.test_cout_km_utilise_charges_comptables_et_refuse_un_compteur_manquant \
+            apps.transport.tests_simulation_metier.DiagnosticSqlSimulationExecutionTests \
+            apps.personnel.tests.PaieTests \
+            apps.comptabilite.tests_budget.BudgetReelTests \
+            apps.garage.tests.ImmobilisationsTests \
+            apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_ajout_ligne_concurrent_avec_cloture_est_serialise \
+            apps.garage.tests_p0_validation.ValidationGarageConcurrenteP0Tests.test_annulation_bien_decouvert_concurrente_avec_cloture_est_serialisee \
+            apps.garage.tests_pneus.PneusTests \
+            apps.garage.tests_pneus.PneusConcurrentTests \
+            apps.transport.tests.ActiviteChauffeursTests \
+            apps.echanges.tests_synchro.CloturesJourneeMultiSitesTests \
+            apps.transport.tests_analytique_canal \
+            --noinput -v2
       - name: Vérifier la répartition SQL Server basée sur les durées mesurées
         run: python -m unittest discover -s tests_navigateur -p "test_sqlserver_sharding.py" -v
       - name: Tests (SQL Server 2022)
