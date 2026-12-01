@@ -119,7 +119,12 @@ def verifier(exe, edition):
                     except (OSError, urllib.error.URLError):
                         time.sleep(1)
                 else:
-                    raise AssertionError("Le serveur compilé ne répond pas.")
+                    journal_demarrage = (data / f"serveur-{tour}.log").read_text(
+                        encoding="utf-8", errors="replace",
+                    )[-4000:]
+                    raise AssertionError(
+                        "Le serveur compilé ne répond pas. Journal de démarrage :\n" + journal_demarrage
+                    )
                 page = navigateur.connecter()
                 if tour == 2:
                     verifier_texte(page, "LIC-2026-0001")

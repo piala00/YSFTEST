@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 RACINE = Path(SPECPATH).resolve().parents[1]
 sys.path.insert(0, str(RACINE))                        # pour inventorier apps et erp (sous-processus compris)
@@ -25,11 +25,14 @@ try:                                                   # pilote SQL Server : inc
     pilote_sql = collect_submodules("mssql")
 except ImportError:
     pilote_sql = []
-modules = pilote_sql + (collect_submodules("apps") + collect_submodules("erp") + collect_submodules("django")
+# ReportLab importe PIL dynamiquement dans reportlab.lib.utils. Le paquet client doit donc embarquer
+# Pillow et ses extensions natives, même si l’analyse statique ne voit pas cet import optionnel.
+pil_donnees, pil_binaires, pil_modules = collect_all("PIL", include_py_files=False)
+modules = pilote_sql + pil_modules + (collect_submodules("apps") + collect_submodules("erp") + collect_submodules("django")
            + collect_submodules("rest_framework") + collect_submodules("whitenoise") + collect_submodules("waitress")
            + collect_submodules("cryptography") + collect_submodules("openpyxl")
            + collect_submodules("et_xmlfile") + collect_submodules("reportlab"))  # imports différés invisibles après compilation native
-donnees = (collect_data_files("apps", include_py_files=False) + collect_data_files("django")
+donnees = (pil_donnees + collect_data_files("apps", include_py_files=False) + collect_data_files("django")
            + collect_data_files("rest_framework") + collect_data_files("tzdata") + collect_data_files("reportlab")
            + [(str(RACINE / "templates"), "templates"), (str(RACINE / "staticfiles"), "staticfiles"),
               (str(RACINE / "static"), "static"), (str(TRAVAIL / "edition.txt"), ".")])
@@ -41,7 +44,7 @@ donnees = [(src, dst) for src, dst in donnees
            and Path(src).name.lower() not in ("cle_publique.txt", "cle-publique.txt")]
 
 a = Analysis([str(RACINE / "deploy" / "executable" / "erp_ohada.py")], pathex=[str(RACINE)], hiddenimports=modules,
-             datas=donnees, excludes=["tkinter", "django.contrib.gis", "numpy", "PIL", "yaml", "pandas", "matplotlib",
+             binaries=pil_binaires, datas=donnees, excludes=["tkinter", "django.contrib.gis", "numpy", "yaml", "pandas", "matplotlib",
                        "IPython", "pytest", "playwright"], noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=NOM, console=True, upx=False)
