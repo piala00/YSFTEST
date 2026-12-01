@@ -4,7 +4,7 @@ Les observations sont un constat extra-comptable : elles ne modifient jamais
 la fiche d'immobilisation et ne génèrent aucune écriture automatique.
 """
 import uuid
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -66,8 +66,15 @@ class InventairePhysiqueImmobilisation(models.Model):
         return sum(1 for ligne in self.lignes.all() if ligne.present is False)
 
     @property
+    def nombre_biens_decouverts(self):
+        return self.biens_decouverts.count()
+
+    @property
     def nombre_anomalies(self):
-        return sum(1 for ligne in self.lignes.all() if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"])
+        return (
+            sum(1 for ligne in self.lignes.all() if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"])
+            + self.biens_decouverts.count()
+        )
 
 
 class LigneInventairePhysiqueImmobilisation(models.Model):
@@ -167,6 +174,66 @@ class LigneInventairePhysiqueImmobilisation(models.Model):
 
 
 
+
+class BienDecouvertInventairePhysique(models.Model):
+    """Bien matériel trouvé pendant le comptage mais absent du registre des immobilisations.
+
+    Cette fiche de constat ne crée ni immobilisation, ni écriture, ni ajustement comptable.
+    """
+    uid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    reference = models.CharField(max_length=30, unique=True, blank=True)
+    inventaire = models.ForeignKey(
+        InventairePhysiqueImmobilisation, on_delete=models.CASCADE,
+        related_name="biens_decouverts",
+    )
+    designation = models.CharField(max_length=150)
+    quantite = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("1"))
+    unite = models.CharField(max_length=20, default="unité")
+    reference_serie = models.CharField(max_length=100, blank=True)
+    emplacement = models.CharField(max_length=100, blank=True)
+    vehicule_immatriculation = models.CharField(max_length=30, blank=True)
+    etat = models.CharField(
+        max_length=14, choices=LigneInventairePhysiqueImmobilisation.ETATS,
+    )
+    commentaire = models.CharField(max_length=250, blank=True)
+    observe_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    observe_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["reference", "pk"]
+        verbose_name = "Bien découvert sans fiche d'immobilisation"
+        verbose_name_plural = "Biens découverts sans fiche d'immobilisation"
+        indexes = [
+            models.Index(fields=["inventaire", "reference"], name="gar_inv_dec_ref_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.reference} — {self.designation}"
+
+    def save(self, *args, **kwargs):
+        if not self.reference:
+            self.reference = Sequence.piece("INVD", self.inventaire.date_inventaire.year)
+        super().save(*args, **kwargs)
+
+    def clean(self):
+        erreurs = {}
+        if not self.designation or not self.designation.strip():
+            erreurs["designation"] = "Décrivez le bien découvert."
+        if not self.unite or not self.unite.strip():
+            erreurs["unite"] = "Indiquez l'unité de comptage."
+        if self.quantite is None or not self.quantite.is_finite() or self.quantite <= ZERO:
+            erreurs["quantite"] = "La quantité doit être strictement positive."
+        if self.etat not in dict(LigneInventairePhysiqueImmobilisation.ETATS):
+            erreurs["etat"] = "Choisissez l'état physique constaté."
+        elif self.etat != LigneInventairePhysiqueImmobilisation.CONFORME and not self.commentaire.strip():
+            erreurs["commentaire"] = "Commentez un bien découvert à réparer, hors service ou à vérifier."
+        if erreurs:
+            raise ValidationError(erreurs)
+
+
 @transaction.atomic
 def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
     """Fige le registre des biens existant à la date choisie, sans écriture comptable."""
@@ -234,9 +301,8 @@ def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
             depreciations_cumulees=depreciations,
             valeur_nette_comptable=valeur_nette,
         ))
-    if not lignes:
-        raise ValidationError("Aucune immobilisation non sortie n'est à inventorier à cette date.")
-    LigneInventairePhysiqueImmobilisation.objects.bulk_create(lignes, batch_size=500)
+    if lignes:
+        LigneInventairePhysiqueImmobilisation.objects.bulk_create(lignes, batch_size=500)
     return inventaire
 
 
@@ -301,6 +367,46 @@ def enregistrer_observation_inventaire(
     return courante
 
 
+
+@transaction.atomic
+def enregistrer_bien_decouvert_inventaire(
+    inventaire, designation, quantite="1", unite="unité", reference_serie="",
+    emplacement="", vehicule_immatriculation="", etat="", commentaire="", utilisateur=None,
+):
+    """Consigne un bien trouvé hors registre, sans créer d'actif ni d'écriture."""
+    pk = getattr(inventaire, "pk", inventaire)
+    if getattr(getattr(inventaire, "_state", None), "db", None) not in (None, "default"):
+        relire_piece(inventaire, "Cet inventaire", requis=True)
+    if not isinstance(inventaire, InventairePhysiqueImmobilisation):
+        inventaire = InventairePhysiqueImmobilisation.objects.get(pk=pk)
+    relire_piece(inventaire, "Cet inventaire", requis=True)
+    if inventaire.statut != InventairePhysiqueImmobilisation.BROUILLON:
+        raise ValidationError("Cet inventaire est déjà clôturé ; aucun bien ne peut y être ajouté.")
+
+    try:
+        quantite = Decimal(str(quantite))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("Saisissez une quantité numérique valide.") from None
+    if not quantite.is_finite() or quantite <= ZERO:
+        raise ValidationError("La quantité doit être strictement positive.")
+
+    bien = BienDecouvertInventairePhysique(
+        inventaire=inventaire,
+        designation=(designation or "").strip(),
+        quantite=quantite,
+        unite=(unite or "").strip(),
+        reference_serie=(reference_serie or "").strip(),
+        emplacement=(emplacement or "").strip(),
+        vehicule_immatriculation=(vehicule_immatriculation or "").strip(),
+        etat=(etat or "").strip(),
+        commentaire=(commentaire or "").strip(),
+        observe_par=utilisateur,
+    )
+    bien.full_clean(exclude=["reference"])
+    bien.save()
+    return bien
+
+
 @transaction.atomic
 def cloturer_inventaire_physique(inventaire, utilisateur=None):
     """Clôture l'inventaire après observation de chaque bien ; aucun ajustement automatique."""
@@ -317,8 +423,14 @@ def cloturer_inventaire_physique(inventaire, utilisateur=None):
         LigneInventairePhysiqueImmobilisation.objects
         .select_for_update().filter(inventaire=campagne).order_by("pk")
     )
-    if not lignes:
+    biens_decouverts = list(
+        BienDecouvertInventairePhysique.objects
+        .select_for_update().filter(inventaire=campagne).order_by("pk")
+    )
+    if not lignes and not biens_decouverts:
         raise ValidationError("Un inventaire vide ne peut pas être clôturé.")
+    for bien in biens_decouverts:
+        bien.full_clean()
     incompletes = [
         ligne.numero for ligne in lignes
         if ligne.present is None
