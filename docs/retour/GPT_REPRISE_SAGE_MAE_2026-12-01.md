@@ -23,6 +23,7 @@ Documentation officielle :
 - [Sage 100 — structure de F_ECRITUREC et sens débit/crédit](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=102).
 - [Sage 100 — structure de F_COMPTEG et F_JOURNAUX](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=39).
 - [Sage 100 — sections et répartitions analytiques](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=49).
+- [Sage 100 — F_JMOUV : périodes, clôture, impression et unicité (actualisation 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=104).
 
 ## Export .MAE
 
@@ -63,6 +64,8 @@ Les options --rapport et --mapping sont facultatives. Le modèle de mapping lais
 
 - Unicité des comptes, journaux, couples plan/section et mouvements EC_No.
 - Existence des comptes et journaux utilisés par les mouvements.
+- Existence de chaque couple (JO_Num, JM_Date) des écritures dans 08_mouvements_journaux.csv / F_JMOUV ; JM_Date doit être le premier jour du mois.
+- Validation des domaines JM_Cloture (0 à 2) et JM_Impression (0 à 2), ainsi que de l'unicité du couple journal/période.
 - Refus d'une écriture imputée à un compte de type Total.
 - Validation de EC_Sens, EC_CType, EC_ANType, du mois et du jour comptable.
 - Existence des comptes et sections analytiques de l'export .IMO.
