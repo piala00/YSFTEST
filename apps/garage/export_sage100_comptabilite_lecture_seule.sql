@@ -1,0 +1,120 @@
+/*
+ERP Transport Afrique Centrale — pré-contrôle du grand livre Sage 100 (.MAE)
+Référence : Sage 100 V12.10, Structure des bases Sage 100, actualisation janvier 2026.
+
+LECTURE SEULE. Le script ne crée, ne modifie ni ne supprime aucune donnée.
+Exécuter dans la base comptable .MAE, après vérification du nom de base.
+
+EXPORTER CHAQUE GRILLE DE RÉSULTATS DANS UN CSV DISTINCT :
+01_colonnes_mae.csv
+02_comptes_generaux.csv
+03_journaux.csv
+04_sections_analytiques.csv
+05_repartitions_analytiques.csv
+06_mouvements_comptes_2_28.csv
+07_soldes_comptes_2_28.csv
+08_mouvements_journaux.csv
+
+Avant les exports, contrôler le premier résultat (INFORMATION_SCHEMA.COLUMNS).
+Ce script cible les champs documentés de Sage 100 V12.10. Pour V9/V11, comparer
+le schéma réel et adapter les colonnes manquantes avant d'exécuter les autres SELECT.
+
+La date d'arrêt est facultative : NULL = toutes les écritures disponibles ;
+remplacer NULL par une date ISO, par exemple '2026-12-31', pour borner les exports.
+Les comptes et mouvements de classe 2 restent détaillés. EC_CType (normal/central)
+n'est jamais fusionné. EC_NoLink et EC_ANType sont conservés pour les reports à nouveau.
+
+Les soldes 2/28 sont des soldes de grand livre, pas une valeur brute d'immobilisation.
+Les écarts .IMO/.MAE sont à expliquer avec acquisitions, sorties, amortissements,
+dépréciations, virements de poste et écritures de régularisation. Aucune écriture
+de reprise n'est générée par ce script.
+*/
+
+SET NOCOUNT ON;
+DECLARE @DateArret date = NULL;
+
+-- 01. Schéma réellement installé : contrôler avant les autres requêtes.
+SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, ORDINAL_POSITION,
+       CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE
+FROM INFORMATION_SCHEMA.COLUMNS
+WHERE TABLE_SCHEMA = 'dbo'
+  AND TABLE_NAME IN (
+      'F_COMPTEG', 'F_JOURNAUX', 'F_COMPTEA',
+      'F_COMPTEGA', 'F_ECRITUREC', 'F_JMOUV'
+  )
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+
+-- 02. Plan comptable : comptes généraux, nature et type (détail/total).
+SELECT CG_Num, CG_Type, CG_Intitule, N_Nature, CG_Sommeil
+FROM dbo.F_COMPTEG
+ORDER BY CG_Num, CG_Type;
+
+-- 03. Journaux : code, libellé, type et compte de trésorerie éventuel.
+SELECT JO_Num, JO_Intitule, CG_Num, JO_Type, JO_NumPiece
+FROM dbo.F_JOURNAUX
+ORDER BY JO_Num;
+
+-- 04. Sections analytiques : le numéro de plan fait partie de l'identité.
+SELECT N_Analytique, CA_Num, CA_Intitule, CA_Type, N_Analyse, CA_Sommeil
+FROM dbo.F_COMPTEA
+ORDER BY N_Analytique, CA_Num, CA_Type;
+
+-- 05. Répartitions par compte et plan analytique.
+SELECT CG_Num, N_Analytique, CA_Num, CG_ATRepart, CG_AVRepart
+FROM dbo.F_COMPTEGA
+ORDER BY CG_Num, N_Analytique, CA_Num;
+
+-- 06. Mouvements des comptes de classe 2, sans perdre les liens historiques.
+SELECT
+    e.JO_Num,
+    e.EC_No,
+    e.EC_NoLink,
+    e.JM_Date,
+    e.EC_Jour,
+    DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) AS date_comptable,
+    e.EC_Date,
+    e.EC_Piece,
+    e.EC_RefPiece,
+    e.CG_Num,
+    e.CT_Num,
+    e.EC_Intitule,
+    e.EC_Sens,
+    e.EC_Montant,
+    ISNULL(e.EC_CType, 0) AS EC_CType,
+    ISNULL(e.EC_ANType, 0) AS EC_ANType,
+    e.EC_Cloture,
+    e.EC_Norme
+FROM dbo.F_ECRITUREC AS e
+WHERE e.CG_Num LIKE '2%'
+  AND (
+      @DateArret IS NULL
+      OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret
+  )
+ORDER BY e.CG_Num, e.JM_Date, e.EC_Jour, e.JO_Num, e.EC_No;
+
+-- 07. Totaux par compte et type de centralisation, calculés à la même date.
+SELECT
+    e.CG_Num,
+    ISNULL(e.EC_CType, 0) AS EC_CType,
+    COUNT_BIG(*) AS nombre_lignes,
+    SUM(CASE WHEN e.EC_Sens = 0 THEN e.EC_Montant ELSE 0 END) AS total_debit,
+    SUM(CASE WHEN e.EC_Sens = 1 THEN e.EC_Montant ELSE 0 END) AS total_credit,
+    SUM(CASE
+        WHEN e.EC_Sens = 0 THEN e.EC_Montant
+        WHEN e.EC_Sens = 1 THEN -e.EC_Montant
+        ELSE 0
+    END) AS solde_debit_moins_credit,
+    @DateArret AS date_arret
+FROM dbo.F_ECRITUREC AS e
+WHERE e.CG_Num LIKE '2%'
+  AND (
+      @DateArret IS NULL
+      OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret
+  )
+GROUP BY e.CG_Num, ISNULL(e.EC_CType, 0)
+ORDER BY e.CG_Num, ISNULL(e.EC_CType, 0);
+
+-- 08. État de clôture des périodes par journal (information de contrôle).
+SELECT JO_Num, JM_Date, JM_Cloture, JM_Impression
+FROM dbo.F_JMOUV
+ORDER BY JO_Num, JM_Date;
