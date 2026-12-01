@@ -1,8 +1,11 @@
 """Contrat d'export Sage 100 Immobilisations : lecture seule et couverture du parc."""
 import re
+from decimal import Decimal
 from pathlib import Path
 
 from django.test import SimpleTestCase
+
+from apps.garage.reprise_sage_csv import _repartir_valeur_origine
 
 
 SQL_EXPORT = Path(__file__).with_name("export_sage100_immobilisations_lecture_seule.sql")
@@ -97,3 +100,36 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
         self.assertIn("IL_indice", instruction)
         self.assertIn("IL_TRepart", instruction)
         self.assertIn("IL_VRepart", instruction)
+
+
+
+class RepartitionValeurOrigineSageTests(SimpleTestCase):
+    def test_repartition_par_compte_2_et_famille_conserve_les_totaux(self):
+        resultat = _repartir_valeur_origine([
+            {"IM_Code": "IMM-001", "IM_CptImmo": "245100", "FA_CodeFamille": "VEH", "IM_ValAcq": "1 200 000"},
+            {"IM_Code": "IMM-002", "IM_CptImmo": "245100", "FA_CodeFamille": "VEH", "IM_ValAcq": "300000"},
+            {"IM_Code": "IMM-003", "IM_CptImmo": "245200", "FA_CodeFamille": "MOB", "IM_ValAcq": "50 000"},
+        ])
+
+        self.assertEqual(resultat["total"], Decimal("1550000"))
+        self.assertEqual(resultat["par_compte"]["245100"], {
+            "immobilisations": 2, "valeur_origine_fcfa": "1500000",
+        })
+        self.assertEqual(resultat["par_compte"]["245200"], {
+            "immobilisations": 1, "valeur_origine_fcfa": "50000",
+        })
+        self.assertEqual(resultat["par_famille"]["VEH"]["immobilisations"], 2)
+        self.assertEqual(resultat["par_famille"]["MOB"]["valeur_origine_fcfa"], "50000")
+        self.assertEqual(resultat["sans_compte"], 0)
+        self.assertEqual(resultat["erreurs"], [])
+
+    def test_compte_absent_et_montant_invalide_sont_signales_sans_fausser_le_total(self):
+        resultat = _repartir_valeur_origine([
+            {"IM_Code": "IMM-001", "IM_CptImmo": "", "FA_CodeFamille": "VEH", "IM_ValAcq": "1000"},
+            {"IM_Code": "IMM-002", "IM_CptImmo": "245100", "FA_CodeFamille": "VEH", "IM_ValAcq": "inconnu"},
+        ])
+
+        self.assertEqual(resultat["total"], Decimal("1000"))
+        self.assertEqual(resultat["sans_compte"], 1)
+        self.assertEqual(resultat["par_compte"], {})
+        self.assertEqual(resultat["erreurs"], [(3, "montant non numérique : 'inconnu'")])
