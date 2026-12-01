@@ -13,13 +13,16 @@ shard_for_class = MODULE.shard_for_class
 
 
 class SqlServerPartitionTests(unittest.TestCase):
-    def test_classes_couteuses_reparties_selon_mesures_ci_1391(self):
+    def test_classes_couteuses_reparties_selon_mesures_ci_1409(self):
         attendus = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 0,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
+            # La mesure CI #1409 a montré que BaseSQLServerTests coûtait
+            # 65,850 s sur le shard 0. Le déplacer sur le shard 1
+            # équilibre mieux les deux suites sans découper la classe.
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
@@ -161,9 +164,6 @@ class SqlServerMetricsTests(unittest.TestCase):
         mesuree = MODULE._emballer_methode(execute, "cursor_execute", enregistrer)
         self.assertEqual(mesuree(Curseur(), "SELECT ?", [1]), 9)
         self.assertEqual(evenements, [("default", "cursor_execute", False)])
-
-
-
 
     def test_contexte_exceptionnel_ne_compte_pas_comme_erreur_de_methode_sql(self):
         mesures = {}
