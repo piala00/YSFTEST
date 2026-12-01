@@ -162,3 +162,8 @@ soldes.csv ← F_ECRITUREC
   Debit           obligatoire DOCUMENTÉ V12.20  C077 + C078  Somme EC_Montant où EC_Sens = 0
   Credit          obligatoire DOCUMENTÉ V12.20  C077 + C078  Somme EC_Montant où EC_Sens = 1
 ```
+
+
+## Immobilisations historiques — rapprochement .IMO / .MAE
+
+Le pré-contrôle en lecture seule du parc immobilisé et du grand livre comptable est décrit dans [le guide de reprise des immobilisations Sage 100](retour/GPT_REPRISE_SAGE_MAE_2026-12-01.md). Le guide précise le script SQL, les huit exports, les commandes de contrôle, les limites de version et les conditions préalables à l'import transactionnel.
