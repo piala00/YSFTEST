@@ -2155,3 +2155,160 @@ class ImmobilisationsTests(TestCase):
             with self.assertRaisesMessage(ValidationError, "saisie interdite"):
                 ouvrir_inventaire_physique(datetime.date.today(), "Inventaire fictif")
         verifier.assert_called_once_with("la saisie du garage")
+
+
+    def test_inventaire_physique_accepte_un_bien_decouvert_sans_fiche_sans_ecriture(self):
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import (
+            BienDecouvertInventairePhysique, ouvrir_inventaire_physique,
+            enregistrer_bien_decouvert_inventaire, cloturer_inventaire_physique,
+        )
+        from apps.garage.models_magasin import Immobilisation
+
+        jour = timezone.localdate()
+        nombre_actifs = Immobilisation.objects.count()
+        nombre_ecritures = Ecriture.objects.count()
+        inventaire = ouvrir_inventaire_physique(jour, "Découverte hors registre")
+        self.assertEqual(inventaire.lignes.count(), 0)
+
+        bien = enregistrer_bien_decouvert_inventaire(
+            inventaire,
+            designation="Groupe électrogène trouvé sans fiche",
+            quantite="2.50",
+            unite="unités",
+            reference_serie="GEN-DEC-001",
+            emplacement="Dépôt secondaire",
+            vehicule_immatriculation="",
+            etat="A_VERIFIER",
+            commentaire="Plaque patrimoniale absente ; origine à rechercher.",
+        )
+        self.assertIsInstance(bien, BienDecouvertInventairePhysique)
+        self.assertEqual(bien.quantite, Decimal("2.50"))
+        self.assertTrue(bien.reference)
+        self.assertEqual(Immobilisation.objects.count(), nombre_actifs)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+        cloturer_inventaire_physique(inventaire)
+        inventaire.refresh_from_db()
+        self.assertEqual(inventaire.statut, "VALIDE")
+        with self.assertRaisesMessage(ValidationError, "déjà clôturé"):
+            enregistrer_bien_decouvert_inventaire(
+                inventaire, designation="Ajout tardif", etat="CONFORME",
+            )
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+    def test_inventaire_physique_refuse_quantite_decouverte_invalide(self):
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+        )
+
+        inventaire = ouvrir_inventaire_physique(
+            timezone.localdate(), "Quantité découverte invalide",
+        )
+        for valeur in ("0", "-1", "NaN", "invalide"):
+            with self.subTest(quantite=valeur):
+                with self.assertRaises(ValidationError):
+                    enregistrer_bien_decouvert_inventaire(
+                        inventaire, designation="Objet fictif", quantite=valeur,
+                        etat="CONFORME",
+                    )
+        self.assertEqual(inventaire.biens_decouverts.count(), 0)
+
+    def test_ecran_inventaire_physique_enregistre_un_bien_sans_fiche(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import ouvrir_inventaire_physique
+
+        utilisateur = get_user_model().objects.create_superuser(
+            "inventaire-decouvert", "inventaire-decouvert@example.com", "x",
+        )
+        self.client.force_login(utilisateur)
+        inventaire = ouvrir_inventaire_physique(
+            timezone.localdate(), "Recensement des biens découverts",
+        )
+        nombre_ecritures = Ecriture.objects.count()
+        url = reverse("garage:inventaire_physique_detail", args=[inventaire.pk])
+        reponse = self.client.post(url, {
+            "action": "decouvert",
+            "designation": "Compresseur sans numéro patrimonial",
+            "quantite": "1",
+            "unite": "pièce",
+            "reference_serie": "COMP-DEC-01",
+            "emplacement": "Atelier",
+            "vehicule_immatriculation": "",
+            "etat": "CONFORME",
+            "commentaire": "",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        page = self.client.get(url)
+        self.assertContains(page, "Compresseur sans numéro patrimonial")
+        self.assertContains(page, "Bien découvert sans fiche")
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+    def test_export_excel_inclut_les_biens_decouverts_sans_fiche_comme_texte(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+        )
+        from apps.reporting.exports import TYPE_XLSX
+
+        inventaire = ouvrir_inventaire_physique(
+            timezone.localdate(), "Export des découvertes sans fiche",
+        )
+        designation = '=HYPERLINK("https://example.invalid")'
+        enregistrer_bien_decouvert_inventaire(
+            inventaire,
+            designation=designation,
+            quantite="3",
+            unite="cartons",
+            reference_serie="",
+            emplacement="Magasin",
+            etat="CONFORME",
+        )
+        utilisateur = get_user_model().objects.create_superuser(
+            "export-decouvert", "export-decouvert@example.com", "x",
+        )
+        self.client.force_login(utilisateur)
+        reponse = self.client.get(
+            reverse("garage:inventaire_physique_export", args=[inventaire.pk]),
+        )
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(reponse["Content-Type"], TYPE_XLSX)
+
+        classeur = load_workbook(BytesIO(reponse.content), data_only=False)
+        self.addCleanup(classeur.close)
+        page = classeur["Données"]
+        entetes = [cell.value for cell in page[1]]
+        colonnes = {nom: index for index, nom in enumerate(entetes)}
+        ligne = [cell.value for cell in page[2]]
+        self.assertEqual(ligne[colonnes["Type de ligne"]], "Bien découvert sans fiche")
+        self.assertEqual(ligne[colonnes["Désignation"]], designation)
+        self.assertEqual(page.cell(2, colonnes["Désignation"] + 1).data_type, "s")
+        self.assertEqual(ligne[colonnes["Quantité"]], 3)
+        self.assertEqual(ligne[colonnes["Unité"]], "cartons")
+        self.assertEqual(ligne[colonnes["Écarts"]], "SANS_FICHE")
+        self.assertFalse(any(
+            cellule.data_type == "f"
+            for feuille in classeur for rang in feuille.iter_rows()
+            for cellule in rang
+        ))
+
+    def test_inventaire_physique_vide_ne_peut_pas_etre_cloture(self):
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, cloturer_inventaire_physique,
+        )
+
+        inventaire = ouvrir_inventaire_physique(
+            timezone.localdate(), "Campagne sans bien",
+        )
+        with self.assertRaisesMessage(ValidationError, "Un inventaire vide"):
+            cloturer_inventaire_physique(inventaire)
