@@ -129,6 +129,43 @@ class CanalVenteAnalytiqueTests(TestCase):
             resultat["gl"]["produits"],
         )
 
+    def test_echanges_conservent_le_canal_mobile_money_sur_billets_et_colis(self):
+        import uuid
+
+        from apps.core.models import Agence
+        from apps.echanges import contrats
+
+        local = Agence.objects.create(
+            code="SIEGE-CAN", nom="Siège CAN", role=Agence.SIEGE, locale=True, uid=uuid.uuid4(),
+        )
+        origine = Agence.objects.create(
+            code="DLA-CAN", nom="Agence DLA CAN", role=Agence.AGENCE, locale=False, uid=uuid.uuid4(),
+        )
+        depart = self.depart()
+
+        billet = Billet(
+            depart=depart, voyageur="Vente Mobile Money synchronisée", prix=12000,
+            paiement=Billet.MOBILE_MONEY, canal_vente="MOBILE_MONEY",
+        ).vendre()
+        payload_billet = contrats.serialiser(billet)[1]
+        billet.delete()
+        contrats._billet(payload_billet, origine, local)
+        billet_recu = Billet.objects.get(uid=payload_billet["uid"])
+        self.assertEqual(billet_recu.site_origine, origine.code)
+        self.assertEqual(billet_recu.canal_vente, "MOBILE_MONEY")
+        self.assertEqual(billet_recu.paiement, Billet.MOBILE_MONEY)
+
+        colis = Colis(
+            gare_depart=self.dla, gare_arrivee=self.yde, expediteur="Expéditeur Mobile Money",
+            destinataire="Destinataire Mobile Money", prix=4500, canal_vente="MOBILE_MONEY",
+        ).enregistrer()
+        payload_colis = contrats.serialiser(colis)[1]
+        colis.delete()
+        contrats._colis(payload_colis, origine, local)
+        colis_recu = Colis.objects.get(uid=payload_colis["uid"])
+        self.assertEqual(colis_recu.site_origine, origine.code)
+        self.assertEqual(colis_recu.canal_vente, "MOBILE_MONEY")
+
     def test_formulaires_exposent_le_canal_et_ancien_defaut_guichet(self):
         from apps.transport.forms import BilletForm, ColisForm
 
