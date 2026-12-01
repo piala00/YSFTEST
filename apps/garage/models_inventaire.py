@@ -67,13 +67,13 @@ class InventairePhysiqueImmobilisation(models.Model):
 
     @property
     def nombre_biens_decouverts(self):
-        return self.biens_decouverts.count()
+        return self.biens_decouverts.filter(annule_le__isnull=True).count()
 
     @property
     def nombre_anomalies(self):
         return (
             sum(1 for ligne in self.lignes.all() if ligne.ecarts and ligne.ecarts != ["NON_COMPTE"])
-            + self.biens_decouverts.count()
+            + self.biens_decouverts.filter(annule_le__isnull=True).count()
         )
 
 
@@ -201,6 +201,17 @@ class BienDecouvertInventairePhysique(models.Model):
         on_delete=models.SET_NULL, related_name="+",
     )
     observe_le = models.DateTimeField(auto_now_add=True)
+    modifie_le = models.DateTimeField(null=True, blank=True)
+    modifie_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    annule_le = models.DateTimeField(null=True, blank=True)
+    annule_par = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name="+",
+    )
+    motif_annulation = models.CharField(max_length=250, blank=True)
 
     class Meta:
         ordering = ["reference", "pk"]
@@ -212,6 +223,10 @@ class BienDecouvertInventairePhysique(models.Model):
 
     def __str__(self):
         return f"{self.reference} — {self.designation}"
+
+    @property
+    def actif(self):
+        return self.annule_le is None
 
     def save(self, *args, **kwargs):
         if not self.reference:
@@ -230,6 +245,8 @@ class BienDecouvertInventairePhysique(models.Model):
             erreurs["etat"] = "Choisissez l'état physique constaté."
         elif self.etat != LigneInventairePhysiqueImmobilisation.CONFORME and not self.commentaire.strip():
             erreurs["commentaire"] = "Commentez un bien découvert à réparer, hors service ou à vérifier."
+        if self.annule_le and not self.motif_annulation.strip():
+            erreurs["motif_annulation"] = "Indiquez le motif de l'annulation du constat."
         if erreurs:
             raise ValidationError(erreurs)
 
@@ -407,6 +424,95 @@ def enregistrer_bien_decouvert_inventaire(
     return bien
 
 
+
+@transaction.atomic
+def modifier_bien_decouvert_inventaire(
+    bien, designation, quantite="1", unite="unité", reference_serie="",
+    emplacement="", vehicule_immatriculation="", etat="", commentaire="",
+    utilisateur=None,
+):
+    """Corrige un constat avant clôture en conservant UID, référence et trace initiale."""
+    pk = getattr(bien, "pk", bien)
+    if getattr(getattr(bien, "_state", None), "db", None) not in (None, "default"):
+        relire_piece(bien, "Ce constat", requis=True)
+    if isinstance(bien, BienDecouvertInventairePhysique):
+        inventaire_id = bien.inventaire_id
+    else:
+        inventaire_id = BienDecouvertInventairePhysique.objects.values_list(
+            "inventaire_id", flat=True,
+        ).get(pk=pk)
+
+    inventaire = InventairePhysiqueImmobilisation.objects.get(pk=inventaire_id)
+    relire_piece(inventaire, "Cet inventaire", requis=True)
+    if inventaire.statut != InventairePhysiqueImmobilisation.BROUILLON:
+        raise ValidationError("Cet inventaire est déjà clôturé ; ses constats sont immuables.")
+
+    courant = BienDecouvertInventairePhysique.objects.get(pk=pk, inventaire_id=inventaire.pk)
+    relire_piece(courant, "Ce constat", requis=True)
+    if courant.annule_le is not None:
+        raise ValidationError("Ce constat est déjà annulé et ne peut plus être corrigé.")
+
+    try:
+        quantite = Decimal(str(quantite).strip().replace(" ", "").replace(",", "."))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("Saisissez une quantité numérique valide.") from None
+    if not quantite.is_finite() or quantite <= ZERO:
+        raise ValidationError("La quantité doit être strictement positive.")
+
+    courant.designation = (designation or "").strip()
+    courant.quantite = quantite
+    courant.unite = (unite or "").strip()
+    courant.reference_serie = (reference_serie or "").strip()
+    courant.emplacement = (emplacement or "").strip()
+    courant.vehicule_immatriculation = (vehicule_immatriculation or "").strip()
+    courant.etat = (etat or "").strip()
+    courant.commentaire = (commentaire or "").strip()
+    courant.modifie_par = utilisateur
+    courant.modifie_le = timezone.now()
+    courant.full_clean()
+    courant.save(update_fields=[
+        "designation", "quantite", "unite", "reference_serie", "emplacement",
+        "vehicule_immatriculation", "etat", "commentaire", "modifie_par", "modifie_le",
+    ])
+    return courant
+
+
+@transaction.atomic
+def annuler_bien_decouvert_inventaire(bien, motif, utilisateur=None):
+    """Annule sans effacer le constat, uniquement tant que la campagne reste ouverte."""
+    pk = getattr(bien, "pk", bien)
+    if getattr(getattr(bien, "_state", None), "db", None) not in (None, "default"):
+        relire_piece(bien, "Ce constat", requis=True)
+    if isinstance(bien, BienDecouvertInventairePhysique):
+        inventaire_id = bien.inventaire_id
+    else:
+        inventaire_id = BienDecouvertInventairePhysique.objects.values_list(
+            "inventaire_id", flat=True,
+        ).get(pk=pk)
+
+    inventaire = InventairePhysiqueImmobilisation.objects.get(pk=inventaire_id)
+    relire_piece(inventaire, "Cet inventaire", requis=True)
+    if inventaire.statut != InventairePhysiqueImmobilisation.BROUILLON:
+        raise ValidationError("Cet inventaire est déjà clôturé ; ses constats sont immuables.")
+
+    courant = BienDecouvertInventairePhysique.objects.get(pk=pk, inventaire_id=inventaire.pk)
+    relire_piece(courant, "Ce constat", requis=True)
+    if courant.annule_le is not None:
+        raise ValidationError("Ce constat est déjà annulé.")
+    motif = (motif or "").strip()
+    if not motif:
+        raise ValidationError("Indiquez le motif de l'annulation du constat.")
+    if len(motif) > 250:
+        raise ValidationError("Le motif d'annulation ne doit pas dépasser 250 caractères.")
+
+    courant.annule_le = timezone.now()
+    courant.annule_par = utilisateur
+    courant.motif_annulation = motif
+    courant.full_clean()
+    courant.save(update_fields=["annule_le", "annule_par", "motif_annulation"])
+    return courant
+
+
 @transaction.atomic
 def cloturer_inventaire_physique(inventaire, utilisateur=None):
     """Clôture l'inventaire après observation de chaque bien ; aucun ajustement automatique."""
@@ -423,10 +529,13 @@ def cloturer_inventaire_physique(inventaire, utilisateur=None):
         LigneInventairePhysiqueImmobilisation.objects
         .select_for_update().filter(inventaire=campagne).order_by("pk")
     )
-    biens_decouverts = list(
+    tous_les_biens_decouverts = list(
         BienDecouvertInventairePhysique.objects
         .select_for_update().filter(inventaire=campagne).order_by("pk")
     )
+    # Verrouiller aussi les constats annulés : une modification concurrente ne
+    # doit jamais traverser la clôture de la campagne.
+    biens_decouverts = [bien for bien in tous_les_biens_decouverts if bien.annule_le is None]
     if not lignes and not biens_decouverts:
         raise ValidationError("Un inventaire vide ne peut pas être clôturé.")
     for bien in biens_decouverts:

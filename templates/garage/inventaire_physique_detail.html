@@ -3,19 +3,23 @@
 {% block content %}
 <div class="page-title">
   <div><h1>{{ inventaire.reference }} — {{ inventaire.intitule }}</h1><div class="text-muted small">Constat du {{ inventaire.date_inventaire|date:"d/m/Y" }}</div></div>
-  <div class="d-flex gap-2"><a class="btn btn-sm btn-outline-success" href="{% url 'garage:inventaire_physique_export' inventaire.pk %}">Exporter Excel</a><a class="btn btn-sm btn-light" href="{% url 'garage:inventaires_physiques' %}">Retour aux inventaires</a></div>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-sm btn-outline-success" href="{% url 'garage:inventaire_physique_export' inventaire.pk %}">Exporter Excel</a>
+    <a class="btn btn-sm btn-outline-primary" href="{% url 'garage:inventaire_physique_etiquettes' inventaire.pk %}">Étiquettes QR + code-barres</a>
+    <a class="btn btn-sm btn-light" href="{% url 'garage:inventaires_physiques' %}">Retour aux inventaires</a>
+  </div>
 </div>
 <div class="row g-2 mb-3">
   <div class="col"><div class="card card-body"><div class="text-muted small">Biens du registre</div><strong>{{ lignes|length }}</strong></div></div>
   <div class="col"><div class="card card-body"><div class="text-muted small">Comptés</div><strong>{{ nombre_comptees }}</strong></div></div>
   <div class="col"><div class="card card-body"><div class="text-muted small">Absents</div><strong>{{ nombre_absentes }}</strong></div></div>
-  <div class="col"><div class="card card-body"><div class="text-muted small">Découverts sans fiche</div><strong>{{ biens_decouverts|length }}</strong></div></div>
+  <div class="col"><div class="card card-body"><div class="text-muted small">Découverts actifs</div><strong>{{ biens_decouverts|length }}</strong></div></div>
   <div class="col"><div class="card card-body"><div class="text-muted small">Anomalies</div><strong>{{ nombre_anomalies }}</strong></div></div>
 </div>
 {% if inventaire.statut == "VALIDE" %}
 <div class="alert alert-success">Inventaire clôturé le {{ inventaire.valide_le|date:"d/m/Y H:i" }}. Les constats sont figés ; aucune écriture comptable n'a été générée automatiquement.</div>
 {% elif peut_modifier %}
-<div class="alert alert-info">Enregistrez une observation pour chaque bien. La clôture est refusée tant qu'une ligne n'a pas été comptée ou justifiée.</div>
+<div class="alert alert-info">Enregistrez une observation pour chaque bien. Les découvertes peuvent être corrigées ou annulées avant clôture ; les annulations restent dans l'historique.</div>
 {% else %}
 <div class="alert alert-secondary">Campagne en cours : consultation seule pour votre profil.</div>
 {% endif %}
@@ -57,8 +61,8 @@
 {% endfor %}
 <div class="card card-body mt-3">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
-    <div><h2 class="h5 mb-1">Biens découverts sans fiche</h2><p class="small text-muted mb-0">Enregistrez un objet présent sur le terrain mais absent du registre. Ce constat ne crée ni immobilisation ni écriture comptable.</p></div>
-    <span class="badge bg-secondary">{{ biens_decouverts|length }} découverte(s)</span>
+    <div><h2 class="h5 mb-1">Biens découverts sans fiche</h2><p class="small text-muted mb-0">Ces constats restent extra-comptables : aucune immobilisation, écriture ou régularisation n'est créée automatiquement.</p></div>
+    <span class="badge bg-secondary">{{ biens_decouverts|length }} découverte(s) active(s)</span>
   </div>
   {% for b in biens_decouverts %}
   <div class="border rounded p-3 mt-2">
@@ -68,11 +72,48 @@
     </div>
     <div class="small text-muted mt-1">Quantité : {{ b.quantite }} {{ b.unite }} · Série : {{ b.reference_serie|default:"—" }} · Emplacement : {{ b.emplacement|default:"—" }} · Véhicule : {{ b.vehicule_immatriculation|default:"—" }}</div>
     {% if b.commentaire %}<div class="small mt-1">{{ b.commentaire }}</div>{% endif %}
-    <div class="small text-muted mt-1">Observé le {{ b.observe_le|date:"d/m/Y H:i" }} · Par {{ b.observe_par|default:"—" }}</div>
+    <div class="small text-muted mt-1">Observé le {{ b.observe_le|date:"d/m/Y H:i" }} · Par {{ b.observe_par|default:"—" }}{% if b.modifie_le %} · Corrigé le {{ b.modifie_le|date:"d/m/Y H:i" }} · Par {{ b.modifie_par|default:"—" }}{% endif %}</div>
+    {% if inventaire.statut == "BROUILLON" and peut_modifier %}
+    <details class="mt-2">
+      <summary class="small text-primary">Corriger ce constat</summary>
+      <form method="post" class="border-top pt-2 mt-2">
+        {% csrf_token %}<input type="hidden" name="action" value="modifier_decouvert"><input type="hidden" name="bien" value="{{ b.pk }}">
+        <div class="row g-2">
+          <div class="col-md-5"><label class="form-label small">Désignation</label><input class="form-control form-control-sm" name="designation" maxlength="150" value="{{ b.designation }}" required></div>
+          <div class="col-md-2"><label class="form-label small">Quantité</label><input class="form-control form-control-sm" type="number" name="quantite" min="0.01" step="0.01" value="{{ b.quantite }}" required></div>
+          <div class="col-md-2"><label class="form-label small">Unité</label><input class="form-control form-control-sm" name="unite" maxlength="20" value="{{ b.unite }}" required></div>
+          <div class="col-md-3"><label class="form-label small">État</label><select class="form-select form-select-sm" name="etat" required><option value="CONFORME" {% if b.etat == "CONFORME" %}selected{% endif %}>Conforme</option><option value="A_REPARER" {% if b.etat == "A_REPARER" %}selected{% endif %}>À réparer</option><option value="HORS_SERVICE" {% if b.etat == "HORS_SERVICE" %}selected{% endif %}>Hors service</option><option value="A_VERIFIER" {% if b.etat == "A_VERIFIER" %}selected{% endif %}>À vérifier</option></select></div>
+          <div class="col-md-3"><label class="form-label small">Série</label><input class="form-control form-control-sm" name="reference_serie" maxlength="100" value="{{ b.reference_serie }}"></div>
+          <div class="col-md-3"><label class="form-label small">Emplacement</label><input class="form-control form-control-sm" name="emplacement" maxlength="100" value="{{ b.emplacement }}"></div>
+          <div class="col-md-3"><label class="form-label small">Véhicule</label><input class="form-control form-control-sm" name="vehicule_immatriculation" maxlength="30" value="{{ b.vehicule_immatriculation }}"></div>
+          <div class="col-md-12"><label class="form-label small">Commentaire / provenance</label><input class="form-control form-control-sm" name="commentaire" maxlength="250" value="{{ b.commentaire }}"></div>
+        </div>
+        <button class="btn btn-sm btn-outline-primary mt-2">Enregistrer la correction</button>
+      </form>
+    </details>
+    {% endif %}
+    {% if inventaire.statut == "BROUILLON" and peut_supprimer %}
+    <form method="post" class="border-top pt-2 mt-2">
+      {% csrf_token %}<input type="hidden" name="action" value="annuler_decouvert"><input type="hidden" name="bien" value="{{ b.pk }}">
+      <label class="form-label small">Motif d'annulation (obligatoire)</label>
+      <div class="d-flex flex-wrap gap-2"><input class="form-control form-control-sm flex-grow-1" name="motif_annulation" maxlength="250" required placeholder="Ex. doublon de saisie, bien non retrouvé"><button class="btn btn-sm btn-outline-danger">Annuler le constat</button></div>
+    </form>
+    {% endif %}
   </div>
   {% empty %}
-  <p class="small text-muted mt-2 mb-0">Aucun bien découvert hors registre.</p>
+  <p class="small text-muted mt-2 mb-0">Aucun bien découvert actif hors registre.</p>
   {% endfor %}
+  {% if biens_decouverts_annules %}
+  <details class="border-top mt-3 pt-2">
+    <summary class="small text-muted">Historique des constats annulés ({{ biens_decouverts_annules|length }})</summary>
+    {% for b in biens_decouverts_annules %}
+    <div class="border rounded p-2 mt-2 bg-light">
+      <strong>{{ b.reference }} — {{ b.designation }}</strong>
+      <div class="small text-muted">Annulé le {{ b.annule_le|date:"d/m/Y H:i" }} · Par {{ b.annule_par|default:"—" }} · Motif : {{ b.motif_annulation }}</div>
+    </div>
+    {% endfor %}
+  </details>
+  {% endif %}
   {% if inventaire.statut == "BROUILLON" and peut_modifier %}
   <form method="post" class="border-top pt-3 mt-3">
     {% csrf_token %}<input type="hidden" name="action" value="decouvert">
@@ -93,7 +134,7 @@
 {% if inventaire.statut == "BROUILLON" and peut_modifier %}
 <form method="post" class="card card-body mt-3">
   {% csrf_token %}<input type="hidden" name="action" value="cloturer">
-  <p class="mb-2">La clôture fige toutes les observations. Les écarts restent à traiter dans une procédure comptable distincte après validation.</p>
+  <p class="mb-2">La clôture fige toutes les observations. Les constats annulés restent consultables ; les écarts actifs seront traités dans une procédure comptable distincte après validation.</p>
   <button class="btn btn-sm btn-success">Clôturer l'inventaire</button>
 </form>
 {% endif %}

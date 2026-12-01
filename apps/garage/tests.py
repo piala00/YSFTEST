@@ -2312,3 +2312,174 @@ class ImmobilisationsTests(TestCase):
         )
         with self.assertRaisesMessage(ValidationError, "Un inventaire vide"):
             cloturer_inventaire_physique(inventaire)
+
+
+    def test_bien_decouvert_corrige_avant_cloture_conserve_uid_reference_et_auteur_initial(self):
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_magasin import Immobilisation
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+            modifier_bien_decouvert_inventaire,
+        )
+
+        utilisateur = get_user_model().objects.create_user(
+            "correction-inventaire", "correction-inventaire@example.com", "x",
+        )
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Correction des découvertes")
+        bien = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Compresseur saisi par erreur", quantite="1",
+            unite="pièce", etat="CONFORME",
+        )
+        uid, reference, observe_le = bien.uid, bien.reference, bien.observe_le
+        nombre_actifs, nombre_ecritures = Immobilisation.objects.count(), Ecriture.objects.count()
+
+        corrige = modifier_bien_decouvert_inventaire(
+            bien, designation="Compresseur confirmé", quantite="2,50",
+            unite="unités", reference_serie="COMP-250", emplacement="Atelier central",
+            etat="A_REPARER", commentaire="Courroie à remplacer.", utilisateur=utilisateur,
+        )
+        corrige.refresh_from_db()
+        self.assertEqual(corrige.uid, uid)
+        self.assertEqual(corrige.reference, reference)
+        self.assertEqual(corrige.observe_le, observe_le)
+        self.assertEqual(corrige.designation, "Compresseur confirmé")
+        self.assertEqual(corrige.quantite, Decimal("2.50"))
+        self.assertEqual(corrige.reference_serie, "COMP-250")
+        self.assertEqual(corrige.modifie_par, utilisateur)
+        self.assertIsNotNone(corrige.modifie_le)
+        self.assertEqual(Immobilisation.objects.count(), nombre_actifs)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
+
+    def test_annulation_bien_decouvert_conserve_trace_et_ne_compte_plus(self):
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+            annuler_bien_decouvert_inventaire, cloturer_inventaire_physique,
+        )
+
+        utilisateur = get_user_model().objects.create_user(
+            "annulation-inventaire", "annulation-inventaire@example.com", "x",
+        )
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Annulation des découvertes")
+        bien = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Objet saisi deux fois", etat="CONFORME",
+        )
+        annule = annuler_bien_decouvert_inventaire(
+            bien, "Doublon de saisie confirmé sur le terrain.", utilisateur=utilisateur,
+        )
+        annule.refresh_from_db()
+        inventaire.refresh_from_db()
+        self.assertEqual(annule.pk, bien.pk)
+        self.assertEqual(annule.annule_par, utilisateur)
+        self.assertEqual(annule.motif_annulation, "Doublon de saisie confirmé sur le terrain.")
+        self.assertIsNotNone(annule.annule_le)
+        self.assertEqual(inventaire.nombre_biens_decouverts, 0)
+        self.assertEqual(inventaire.nombre_anomalies, 0)
+        self.assertEqual(inventaire.biens_decouverts.count(), 1)
+        with self.assertRaisesMessage(ValidationError, "inventaire vide"):
+            cloturer_inventaire_physique(inventaire)
+        with self.assertRaisesMessage(ValidationError, "déjà annulé"):
+            annuler_bien_decouvert_inventaire(bien, "Nouvelle tentative")
+
+    def test_correction_et_annulation_bien_decouvert_refusees_apres_cloture(self):
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+            modifier_bien_decouvert_inventaire, annuler_bien_decouvert_inventaire,
+            cloturer_inventaire_physique,
+        )
+
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Découverte clôturée")
+        bien = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Groupe électrogène", etat="CONFORME",
+        )
+        cloturer_inventaire_physique(inventaire)
+        with self.assertRaisesMessage(ValidationError, "déjà clôturé"):
+            modifier_bien_decouvert_inventaire(
+                bien, designation="Désignation modifiée", etat="CONFORME",
+            )
+        with self.assertRaisesMessage(ValidationError, "déjà clôturé"):
+            annuler_bien_decouvert_inventaire(bien, "Erreur de saisie")
+
+    def test_ecran_corrige_et_annule_une_decouverte_sans_effacer_l_historique(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+            BienDecouvertInventairePhysique,
+        )
+
+        utilisateur = get_user_model().objects.create_superuser(
+            "admin-correction-inventaire", "admin-correction-inventaire@example.com", "x",
+        )
+        self.client.force_login(utilisateur)
+        inventaire = ouvrir_inventaire_physique(timezone.localdate(), "Écran correction découverte")
+        bien = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Armoire saisie", quantite="1",
+            unite="pièce", etat="CONFORME",
+        )
+        url = reverse("garage:inventaire_physique_detail", args=[inventaire.pk])
+        response = self.client.post(url, {
+            "action": "modifier_decouvert", "bien": bien.pk,
+            "designation": "Armoire métallique confirmée", "quantite": "3",
+            "unite": "unités", "reference_serie": "ARM-003", "emplacement": "Atelier",
+            "vehicule_immatriculation": "", "etat": "CONFORME", "commentaire": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        bien.refresh_from_db()
+        self.assertEqual(bien.designation, "Armoire métallique confirmée")
+        response = self.client.post(url, {
+            "action": "annuler_decouvert", "bien": bien.pk,
+            "motif_annulation": "Constat en doublon.",
+        })
+        self.assertEqual(response.status_code, 302)
+        bien.refresh_from_db()
+        self.assertIsNotNone(bien.annule_le)
+        self.assertContains(self.client.get(url), "Constat en doublon.")
+        self.assertEqual(BienDecouvertInventairePhysique.objects.filter(pk=bien.pk).count(), 1)
+
+    def test_etiquettes_pdf_qr_et_code128_incluent_actifs_et_excluent_annules(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+        from django.utils import timezone
+        from apps.comptabilite.models import Ecriture
+        from apps.garage.models_inventaire import (
+            ouvrir_inventaire_physique, enregistrer_bien_decouvert_inventaire,
+            annuler_bien_decouvert_inventaire,
+        )
+
+        jour = timezone.localdate()
+        fiche = self.fiche(
+            designation="Compresseur étiqueté",
+            date_acquisition=jour - datetime.timedelta(days=30),
+            date_mise_en_service=jour - datetime.timedelta(days=30),
+        )
+        inventaire = ouvrir_inventaire_physique(jour, "Étiquettes QR et code-barres")
+        actif = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Groupe électrogène actif", etat="CONFORME",
+        )
+        annule = enregistrer_bien_decouvert_inventaire(
+            inventaire, designation="Objet annulé", etat="CONFORME",
+        )
+        annuler_bien_decouvert_inventaire(annule, "Doublon confirmé.")
+        utilisateur = get_user_model().objects.create_superuser(
+            "admin-etiquettes", "admin-etiquettes@example.com", "x",
+        )
+        self.client.force_login(utilisateur)
+        nombre_ecritures = Ecriture.objects.count()
+        response = self.client.get(reverse(
+            "garage:inventaire_physique_etiquettes", args=[inventaire.pk],
+        ))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertTrue(response.content.startswith(b"%PDF-"))
+        self.assertIn(str(fiche.uid).encode("ascii"), response.content)
+        self.assertIn(str(actif.uid).encode("ascii"), response.content)
+        self.assertIn(actif.reference.encode("ascii"), response.content)
+        self.assertNotIn(str(annule.uid).encode("ascii"), response.content)
+        self.assertNotIn(annule.reference.encode("ascii"), response.content)
+        self.assertEqual(Ecriture.objects.count(), nombre_ecritures)
