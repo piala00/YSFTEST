@@ -11,7 +11,7 @@
 <p class="text-muted">Le registre est figé à la date choisie. Les constats physiques sont rapprochés des fiches sans modifier les valeurs comptables ni créer d'écritures.</p>
 <div class="card"><div class="table-responsive">
 <table class="table table-sm mb-0">
-<thead><tr><th>Référence</th><th>Date</th><th>Intitulé</th><th>Biens</th><th>Comptés</th><th>Absents</th><th>Anomalies</th><th>État</th></tr></thead>
+<thead><tr><th>Référence</th><th>Date</th><th>Intitulé</th><th>Biens</th><th>Comptés</th><th>Absents</th><th>Découverts</th><th>Anomalies</th><th>État</th></tr></thead>
 <tbody>
 {% for i in inventaires %}
 <tr>
@@ -21,11 +21,12 @@
   <td class="num">{{ i.nombre_lignes }}</td>
   <td class="num">{{ i.nombre_comptees }}</td>
   <td class="num">{{ i.nombre_absentes }}</td>
+  <td class="num">{{ i.nombre_biens_decouverts }}</td>
   <td class="num">{{ i.nombre_anomalies }}</td>
   <td>{% if i.statut == "VALIDE" %}<span class="badge bg-success">Clôturé</span>{% else %}<span class="badge bg-warning text-dark">En cours</span>{% endif %}</td>
 </tr>
 {% empty %}
-<tr><td colspan="8" class="text-center text-muted p-4">Aucun inventaire physique. Ouvrez une campagne pour figer le parc à une date donnée.</td></tr>
+<tr><td colspan="9" class="text-center text-muted p-4">Aucun inventaire physique. Ouvrez une campagne pour figer le parc à une date donnée.</td></tr>
 {% endfor %}
 </tbody></table></div></div>
 {% endblock %}
