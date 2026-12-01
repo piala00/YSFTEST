@@ -22,12 +22,12 @@ class MappingComptesSageTests(unittest.TestCase):
             "comptes": {
                 "par_code": {
                     code: {"type": 0, "intitule": "Compte source " + code}
-                    for code in ("2450000", "2845000", "2945000", "6811000", "7914000", "4670000")
+                    for code in ("2450000", "2451000", "2845000", "2945000", "6811000", "7914000", "4670000")
                 }
             },
             "rapprochement_immobilisations": {
                 "effectue": True,
-                "comptes_sources": ["2450000", "2845000", "2945000", "6811000", "7914000", "4670000"],
+                "comptes_sources": ["2450000", "2451000", "2845000", "2945000", "6811000", "7914000", "4670000"],
             },
         }
         self.comptes_erp = [
@@ -36,6 +36,7 @@ class MappingComptesSageTests(unittest.TestCase):
         ]
         self.lignes = [
             self._ligne("2450000", "2450000", "IMMOBILISATION"),
+            self._ligne("2451000", "2450000", "IMMOBILISATION"),
             self._ligne("2845000", "2845000", "AMORTISSEMENT"),
             self._ligne("2945000", "2945000", "DEPRECIATION"),
             self._ligne("6811000", "6811000", "DOTATION"),
@@ -76,8 +77,8 @@ class MappingComptesSageTests(unittest.TestCase):
         )
         self.assertTrue(rapport["mapping_valide"], rapport["erreurs"])
         self.assertFalse(rapport["import_erp_autorise"])
-        self.assertEqual(rapport["comptes_sources_attendus"], 6)
-        self.assertEqual(rapport["comptes_sources_valides"], 6)
+        self.assertEqual(rapport["comptes_sources_attendus"], 7)
+        self.assertEqual(rapport["comptes_sources_valides"], 7)
         self.assertEqual(rapport["comptes_cibles_distincts"], 6)
 
     def test_mapping_incomplet_est_refuse(self):
@@ -144,14 +145,13 @@ class MappingComptesSageTests(unittest.TestCase):
         self.assertTrue(any("rapport .IMO" in erreur for erreur in rapport["erreurs"]))
 
     def test_cible_partagee_par_plusieurs_sources_est_autorisee(self):
-        lignes = [ligne.copy() for ligne in self.lignes]
-        lignes[1]["compte_erp_cible"] = "2845000"
-        lignes[2]["compte_erp_cible"] = "2845000"
+        # Deux comptes Sage de même rôle peuvent être regroupés sur une cible ERP.
         rapport = auditer_mapping_comptes(
-            self.rapport_mae, self._ecrire_mapping(lignes), self.comptes_erp,
+            self.rapport_mae, self._ecrire_mapping(), self.comptes_erp,
         )
         self.assertTrue(rapport["mapping_valide"], rapport["erreurs"])
-        self.assertEqual(rapport["comptes_cibles_distincts"], 5)
+        self.assertEqual(rapport["comptes_sources_attendus"], 7)
+        self.assertEqual(rapport["comptes_cibles_distincts"], 6)
 
 
 class CommandeMappingComptesSageTests(TestCase):
