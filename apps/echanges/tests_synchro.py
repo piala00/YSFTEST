@@ -181,6 +181,20 @@ class CloturesJourneeMultiSitesTests(TestCase):
     def setUpTestData(cls):
         call_command("init_erp", "--activite", "transport", verbosity=0)
 
+    def test_une_cloture_distante_ne_valide_pas_le_service_local(self):
+        import datetime
+        from apps.transport.models_caisse import ClotureJournee, anomalies_du_jour
+
+        jour = datetime.date(2040, 1, 2)
+        ClotureJournee.objects.create(date=jour, perimetre=ClotureJournee.BILLETTERIE,
+                                      site_origine="DLA", cloture_par_nom="Chef Douala")
+        _, signales = anomalies_du_jour(jour, ClotureJournee.AGENCE)
+        self.assertIn("Service Billetterie pas clôturé", signales)
+
+        ClotureJournee.objects.create(date=jour, perimetre=ClotureJournee.BILLETTERIE, site_origine="")
+        _, signales = anomalies_du_jour(jour, ClotureJournee.AGENCE)
+        self.assertNotIn("Service Billetterie pas clôturé", signales)
+
     def test_siege_et_agences_peuvent_cloturer_le_meme_jour(self):
         from django.utils import timezone
         from apps.transport.models_caisse import ClotureJournee, cloturer_journee

@@ -359,7 +359,8 @@ def anomalies_du_jour(jour, perimetre=ClotureJournee.AGENCE):
                 bloquants.append(f"Caisse {j.compte_tresorerie.numero} négative ({s:,.0f} FCFA) : vérifier les transferts, "
                                  f"les sorties et leurs pièces avant de clôturer".replace(",", " "))
         for p, _ in ClotureJournee.PERIMETRES[:3]:
-            if not ClotureJournee.objects.filter(date=jour, perimetre=p).exists():
+            # Une clôture reçue d'une agence ne clôture pas le service du dossier local.
+            if not ClotureJournee.objects.filter(date=jour, perimetre=p, site_origine="").exists():
                 signales.append(f"Service {dict(ClotureJournee.PERIMETRES)[p]} pas clôturé")
         attente = EvenementRecu.objects.filter(statut__in=[EvenementRecu.ATTENTE, EvenementRecu.CONFLIT]).count()
         if attente:
