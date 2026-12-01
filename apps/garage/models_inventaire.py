@@ -5,7 +5,6 @@ la fiche d'immobilisation et ne génèrent aucune écriture automatique.
 """
 import uuid
 from decimal import Decimal
-from functools import wraps
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -14,6 +13,8 @@ from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from apps.core.models import Sequence
+
+from .validation import relire_piece
 
 ZERO = Decimal("0")
 
@@ -165,28 +166,16 @@ class LigneInventairePhysiqueImmobilisation(models.Model):
             raise ValidationError(erreurs)
 
 
-def _atomic_sur_base_argument(fonction):
-    """Exécute une opération dans la transaction de la base de l'objet reçu.
-
-    Les copies miroir et bases d'exercice sont des alias Django distincts.
-    Verrouiller leurs lignes dans une transaction ouverte sur la base par
-    défaut ne protège pas les écritures de l'alias concerné.
-    """
-    @wraps(fonction)
-    def enveloppe(objet, *args, **kwargs):
-        alias = getattr(getattr(objet, "_state", None), "db", None) or "default"
-        with transaction.atomic(using=alias):
-            return fonction(objet, *args, **kwargs)
-    return enveloppe
-
 
 @transaction.atomic
 def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
     """Fige le registre des biens existant à la date choisie, sans écriture comptable."""
+    from apps.core.synchronisation import verifier_saisie
     from .models_magasin import (
         AjustementDepreciationImmobilisation, DotationAmortissement, Immobilisation,
     )
 
+    verifier_saisie("la saisie du garage")
     if date_inventaire is None or date_inventaire > timezone.localdate():
         raise ValidationError("La date d'inventaire ne peut pas être future.")
     intitule = (intitule or "").strip()
@@ -251,20 +240,21 @@ def ouvrir_inventaire_physique(date_inventaire, intitule, utilisateur=None):
     return inventaire
 
 
-@_atomic_sur_base_argument
+@transaction.atomic
 def enregistrer_observation_inventaire(
     ligne, present, etat="", reference_serie_constatee="", emplacement_constate="",
     vehicule_immatriculation_constatee="", commentaire="", utilisateur=None,
 ):
     """Enregistre le constat physique en conservant le snapshot comptable initial."""
     pk = getattr(ligne, "pk", ligne)
-    alias = getattr(getattr(ligne, "_state", None), "db", None) or "default"
     ligne_modele = LigneInventairePhysiqueImmobilisation
-    inventaire_id = ligne_modele.objects.using(alias).values_list("inventaire_id", flat=True).get(pk=pk)
-    inventaire = InventairePhysiqueImmobilisation.objects.using(alias).select_for_update().get(pk=inventaire_id)
+    if not isinstance(ligne, ligne_modele):
+        ligne = ligne_modele.objects.get(pk=pk)
+    relire_piece(ligne, "Cette ligne d'inventaire", requis=True)
+    inventaire = InventairePhysiqueImmobilisation.objects.select_for_update().get(pk=ligne.inventaire_id)
     if inventaire.statut != InventairePhysiqueImmobilisation.BROUILLON:
         raise ValidationError("Cet inventaire est déjà clôturé ; ses observations sont immuables.")
-    courante = ligne_modele.objects.using(alias).select_for_update().get(pk=pk)
+    courante = ligne
     if present not in (True, False):
         raise ValidationError("Indiquez si le bien a été retrouvé.")
     commentaire = (commentaire or "").strip()
@@ -289,23 +279,25 @@ def enregistrer_observation_inventaire(
     courante.observe_par = utilisateur
     courante.observe_le = timezone.now()
     courante.full_clean()
-    courante.save(using=alias, update_fields=[
+    courante.save(update_fields=[
         "present", "etat", "reference_serie_constatee", "emplacement_constate",
         "vehicule_immatriculation_constatee", "commentaire", "observe_par", "observe_le",
     ])
     return courante
 
 
-@_atomic_sur_base_argument
+@transaction.atomic
 def cloturer_inventaire_physique(inventaire, utilisateur=None):
     """Clôture l'inventaire après observation de chaque bien ; aucun ajustement automatique."""
     pk = getattr(inventaire, "pk", inventaire)
-    alias = getattr(getattr(inventaire, "_state", None), "db", None) or "default"
-    campagne = InventairePhysiqueImmobilisation.objects.using(alias).select_for_update().get(pk=pk)
+    if not isinstance(inventaire, InventairePhysiqueImmobilisation):
+        inventaire = InventairePhysiqueImmobilisation.objects.get(pk=pk)
+    relire_piece(inventaire, "Cet inventaire", requis=True)
+    campagne = inventaire
     if campagne.statut != InventairePhysiqueImmobilisation.BROUILLON:
         raise ValidationError("Cet inventaire est déjà clôturé.")
     lignes = list(
-        LigneInventairePhysiqueImmobilisation.objects.using(alias)
+        LigneInventairePhysiqueImmobilisation.objects
         .select_for_update().filter(inventaire=campagne).order_by("pk")
     )
     if not lignes:
@@ -322,5 +314,5 @@ def cloturer_inventaire_physique(inventaire, utilisateur=None):
     campagne.statut = InventairePhysiqueImmobilisation.VALIDE
     campagne.valide_par = utilisateur
     campagne.valide_le = timezone.now()
-    campagne.save(using=alias, update_fields=["statut", "valide_par", "valide_le"])
+    campagne.save(update_fields=["statut", "valide_par", "valide_le"])
     return campagne
