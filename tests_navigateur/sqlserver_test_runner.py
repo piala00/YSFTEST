@@ -653,23 +653,24 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure CI #1006 (29/11/2026) : shard 0 = 349 tests / 385.761s ;
-        # shard 1 = 506 tests / 445.507s. Connexions : ~0.18s d'ouverture et
-        # ~0.03s de fermeture cumulées par shard ; création/destruction : 13-16s / 3.5s.
-        # La simulation 61 jours prend 103.679s dans la suite et 121.842s en profil.
-        # Le profil isolé compte 13 903 atomic_enter et 13 900 savepoints : le
-        # TestCase englobant ajoutait un savepoint à chaque transaction métier.
-        # Le test long passe en TransactionTestCase ; les transactions métier
-        # restent testées, sans transaction artificielle autour des 61 jours.
+        # Mesure CI #1322 (01/12/2026) : shard 0 = 399 tests / 366.671s ;
+        # shard 1 = 518 tests / 625.178s. setup_databases = 19.411s / 25.173s,
+        # teardown_databases = 3.692s / 3.466s ; ouvertures de connexions = 0.229s / 0.348s.
+        # Le cycle des bases et les connexions ne sont donc pas le coût dominant.
+        # Trois scénarios complets déséquilibrent le shard 1 : migration SQLite↔SQL Server
+        # 67.688s, dossier généré réel 39.679s, scénario trois dossiers 34.961s.
+        # Ils passent au shard 0 pour viser environ 509s / 483s, sans couper une classe.
+        # La simulation 61 jours est maintenant à 39.088s dans la suite et 38.336s isolée.
+        # Le délai GNU timeout reste 16m ; aucun test n'est retiré ni ignoré.
         # Les classes restent indivisibles pour conserver setUpClass/tearDownClass.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 1,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
-            "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
+            "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
             "apps.echanges.tests_imprevus_voyage.ImprevusTroisDossiersTests": 1,
         }
