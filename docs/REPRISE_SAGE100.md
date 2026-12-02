@@ -167,3 +167,13 @@ soldes.csv ← F_ECRITUREC
 ## Immobilisations historiques — rapprochement .IMO / .MAE
 
 Le pré-contrôle en lecture seule du parc immobilisé et du grand livre comptable est décrit dans [le guide de reprise des immobilisations Sage 100](retour/GPT_REPRISE_SAGE_MAE_2026-12-01.md). Le guide précise le script SQL, les huit exports, les commandes de contrôle, les limites de version et les conditions préalables à l'import transactionnel.
+
+## Rattachements hiérarchiques des immobilisations Sage
+
+Dans Sage 100 Immobilisations, `IM_CodeRattache` identifie l'immobilisation principale à laquelle une fiche secondaire est rattachée. Les biens restent gérés individuellement ; ce lien ne doit donc ni fusionner leurs valeurs ni créer une écriture comptable commune. Sage documente également une profondeur maximale de dix niveaux.
+
+La migration 0019 reconstitue d'abord les liens déjà présents dans les instantanés des reprises antérieures, uniquement si la chaîne est complète, acyclique et limitée à dix niveaux. L'import ERP matérialise ensuite les nouveaux liens par `Immobilisation.immobilisation_principale`. Il résout les relations après la création de toutes les fiches du lot : l'ordre des lignes CSV n'a pas d'incidence. Un lot incrémental peut réutiliser un principal déjà importé dans le même dossier source. Les références absentes, les cycles et les chaînes de plus de dix niveaux sont refusés avant toute écriture ERP. Le code source reste conservé dans l'instantané `RepriseSageImmobilisation`.
+
+Ce rattachement hiérarchique est distinct de la nomenclature « composé/composant » de Sage (option « Considérer l'immobilisation comme un composé »). L'import ne déclenche pas de cession groupée et ne fusionne pas les fiches.
+
+Référence Sage : [Gérer les immobilisations composées et de type composé/composant — solution 211010150070348](https://fr-kb.sage.com/portal/app/portlets/results/viewsolution.jsp?solutionid=211010150070348).

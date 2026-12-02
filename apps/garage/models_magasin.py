@@ -341,6 +341,11 @@ class Immobilisation(models.Model):
     vehicule = models.ForeignKey(
         "transport.Vehicule", null=True, blank=True, on_delete=models.PROTECT, related_name="immobilisations",
     )
+    immobilisation_principale = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.PROTECT,
+        related_name="immobilisations_rattachees",
+        verbose_name="Immobilisation principale (rattachement Sage)",
+    )
     ligne_achat = models.OneToOneField(
         "garage.LigneAchatMagasin", null=True, blank=True, on_delete=models.PROTECT,
         related_name="fiche_immobilisation",
@@ -367,6 +372,8 @@ class Immobilisation(models.Model):
 
     def clean(self):
         erreurs = {}
+        if self.pk and self.immobilisation_principale_id == self.pk:
+            erreurs["immobilisation_principale"] = "Une immobilisation ne peut pas être rattachée à elle-même."
         if self.valeur_origine is not None and self.valeur_origine <= ZERO:
             erreurs["valeur_origine"] = "La valeur d'origine doit être strictement positive."
         if self.valeur_residuelle is not None and self.valeur_residuelle < ZERO:

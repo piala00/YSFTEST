@@ -105,7 +105,7 @@ def _empreinte(donnees):
 def _empreinte_erp_champs(champs):
     donnees = {}
     for nom, valeur in champs.items():
-        if nom in {"compte_immobilisation", "compte_amortissement", "compte_dotation", "journal", "vehicule"}:
+        if nom in {"compte_immobilisation", "compte_amortissement", "compte_dotation", "journal", "vehicule", "immobilisation_principale"}:
             donnees[nom] = getattr(valeur, "pk", None)
         elif isinstance(valeur, (date, datetime)):
             donnees[nom] = valeur.isoformat()
@@ -116,8 +116,8 @@ def _empreinte_erp_champs(champs):
     return _empreinte(donnees)
 
 
-def _empreinte_erp_fiche(fiche):
-    return _empreinte_erp_champs({
+def _empreinte_erp_fiche(fiche, inclure_rattachement=True):
+    champs = {
         "designation": fiche.designation,
         "reference_serie": fiche.reference_serie,
         "emplacement": fiche.emplacement,
@@ -133,7 +133,10 @@ def _empreinte_erp_fiche(fiche):
         "compte_dotation": fiche.compte_dotation,
         "journal": fiche.journal,
         "vehicule": fiche.vehicule,
-    })
+    }
+    if inclure_rattachement:
+        champs["immobilisation_principale"] = fiche.immobilisation_principale
+    return _empreinte_erp_champs(champs)
 
 
 def _lire_table(racine, nom, colonnes_requises):
@@ -217,6 +220,7 @@ def importer_immobilisations_sage(
         "import_comptable_autorise": False,
         "ecritures_comptables_creees": 0,
         "dotations_comptables_creees": 0,
+        "rattachements_modifies": 0,
         "statut": "IMPORT_A_CORRIGER",
     }
 
@@ -264,6 +268,12 @@ def importer_immobilisations_sage(
         for ligne in rapport_mapping.get("correspondances", [])
     }
     comptes = {compte.numero: compte for compte in Compte.objects.all()}
+    liens_existants = {
+        lien.source_code: lien
+        for lien in RepriseSageImmobilisation.objects.filter(source_dossier=source_dossier).select_related(
+            "immobilisation", "immobilisation__immobilisation_principale"
+        )
+    }
 
     noms_tables = (
         "13_familles.csv", "14_familles_amortissement.csv", "15_familles_analytique.csv",
@@ -316,6 +326,55 @@ def importer_immobilisations_sage(
     if erreurs:
         return resultat
 
+    # IM_CodeRattache désigne l'immobilisation principale d'un bien secondaire.
+    # Les lots peuvent être incrémentaux : un principal déjà importé dans le même
+    # dossier Sage reste résolvable même s'il n'est pas répété dans le CSV courant.
+    parents_par_code = {
+        code: _normaliser_code(
+            ((lien.donnees_source or {}).get("immobilisation") or {}).get("IM_CodeRattache")
+        )
+        for code, lien in liens_existants.items()
+    }
+    for ligne in actifs:
+        parents_par_code[_normaliser_code(ligne.get("IM_Code"))] = _normaliser_code(
+            ligne.get("IM_CodeRattache")
+        )
+
+    for code in sorted(codes_actifs):
+        parent = parents_par_code.get(code, "")
+        if parent and parent not in codes_actifs and parent not in liens_existants:
+            erreurs.append(
+                f"{code} : immobilisation principale Sage {parent} absente du lot "
+                "et de l'historique de reprise de ce dossier."
+            )
+    if erreurs:
+        return resultat
+
+    erreurs_rattachement = set()
+    for code in sorted(codes_actifs):
+        courant = code
+        visites = set()
+        profondeur = 0
+        while courant in parents_par_code and parents_par_code[courant]:
+            if courant in visites:
+                erreurs_rattachement.add(
+                    f"{code} : cycle détecté dans les rattachements Sage autour de {courant}."
+                )
+                break
+            visites.add(courant)
+            courant = parents_par_code[courant]
+            profondeur += 1
+            if profondeur > 10:
+                erreurs_rattachement.add(
+                    f"{code} : le rattachement Sage dépasse la limite de 10 niveaux."
+                )
+                break
+            if courant not in parents_par_code:
+                break
+    if erreurs_rattachement:
+        erreurs.extend(sorted(erreurs_rattachement))
+        return resultat
+
     plans_a_appliquer = []
     for ligne in actifs:
         code = _normaliser_code(ligne.get("IM_Code"))
@@ -329,8 +388,8 @@ def importer_immobilisations_sage(
         if not lieu:
             erreurs_bien.append(f"lieu inconnu : {lieu_code or '(vide)'}")
         code_rattache = _normaliser_code(ligne.get("IM_CodeRattache"))
-        if code_rattache and code_rattache not in codes_actifs:
-            erreurs_bien.append(f"immobilisation rattachée absente du lot : {code_rattache}")
+        if code_rattache and code_rattache not in codes_actifs and code_rattache not in liens_existants:
+            erreurs_bien.append(f"immobilisation principale absente du lot et de l'historique : {code_rattache}")
 
         try:
             type_immo = _entier(ligne.get("IM_TypeImmo"), f"{code} IM_TypeImmo", obligatoire=True)
@@ -465,22 +524,30 @@ def importer_immobilisations_sage(
                 correspondances[c] for c in comptes_snapshot if c in correspondances
             ],
             "configuration_amortissement_erp": "EN_ATTENTE_RAPPROCHEMENT_OUVERTURE",
-            "version_importeur": 1,
+            "version_importeur": 2,
         }
         empreinte_source = _empreinte(instantane)
         empreinte_erp = _empreinte_erp_champs(champs)
-        lien = RepriseSageImmobilisation.objects.select_related("immobilisation").filter(
+        lien = RepriseSageImmobilisation.objects.select_related(
+            "immobilisation", "immobilisation__immobilisation_principale"
+        ).filter(
             source_dossier=source_dossier, source_code=code,
         ).first()
         if lien:
-            if _empreinte_erp_fiche(lien.immobilisation) != lien.empreinte_erp:
+            version_lien = int((lien.donnees_source or {}).get("version_importeur", 1))
+            if _empreinte_erp_fiche(
+                lien.immobilisation,
+                inclure_rattachement=version_lien >= 2,
+            ) != lien.empreinte_erp:
                 action = "CONFLIT_FICHE_MODIFIEE_DANS_ERP"
                 erreurs.append(
                     f"{code} : la fiche ERP a été modifiée depuis le dernier import ; résolution manuelle requise."
                 )
-            elif empreinte_source == lien.empreinte_source:
+            elif empreinte_source == lien.empreinte_source and version_lien >= 2:
                 action = "DEJA_IMPORTEE"
             else:
+                # Les liens de version 1 doivent être réécrits pour intégrer
+                # le nouveau champ relationnel dans leur empreinte ERP.
                 action = "MISE_A_JOUR"
         else:
             action = "CREATION"
@@ -490,6 +557,7 @@ def importer_immobilisations_sage(
             "instantane": instantane,
             "empreinte_source": empreinte_source,
             "empreinte_erp": empreinte_erp,
+            "code_rattache": code_rattache,
             "action": action,
             "numero_erp": lien.immobilisation.numero if lien else "",
         })
@@ -497,6 +565,7 @@ def importer_immobilisations_sage(
     resultat["actions"] = [
         {
             "source_code": item["source_code"],
+            "immobilisation_principale_source": item["code_rattache"] or None,
             "action": item["action"],
             "numero_erp": item["numero_erp"],
             "plans_conserves": len(item["instantane"]["plans_amortissement"]),
@@ -532,17 +601,21 @@ def importer_immobilisations_sage(
         with transaction.atomic():
             for item in plans_a_appliquer:
                 lien = RepriseSageImmobilisation.objects.select_for_update().select_related(
-                    "immobilisation"
+                    "immobilisation", "immobilisation__immobilisation_principale"
                 ).filter(
                     source_dossier=source_dossier, source_code=item["source_code"],
                 ).first()
                 if lien:
                     fiche = lien.immobilisation
-                    if _empreinte_erp_fiche(fiche) != lien.empreinte_erp:
+                    if _empreinte_erp_fiche(
+                        fiche,
+                        inclure_rattachement=int((lien.donnees_source or {}).get("version_importeur", 1)) >= 2,
+                    ) != lien.empreinte_erp:
                         raise ValidationError(
                             f"{item['source_code']} : fiche ERP modifiée pendant l'import ; lot annulé."
                         )
-                    if item["empreinte_source"] == lien.empreinte_source:
+                    version_lien = int((lien.donnees_source or {}).get("version_importeur", 1))
+                    if item["empreinte_source"] == lien.empreinte_source and version_lien >= 2:
                         deja_importees += 1
                         continue
                     for nom, valeur in item["champs"].items():
@@ -567,6 +640,49 @@ def importer_immobilisations_sage(
                         immobilisation=fiche,
                     )
                     crees += 1
+
+            codes_a_verrouiller = {
+                code
+                for item in plans_a_appliquer
+                for code in (item["source_code"], item["code_rattache"])
+                if code
+            }
+            liens_par_code = {
+                lien.source_code: lien
+                for lien in RepriseSageImmobilisation.objects.select_for_update().select_related(
+                    "immobilisation", "immobilisation__immobilisation_principale"
+                ).filter(
+                    source_dossier=source_dossier,
+                    source_code__in=sorted(codes_a_verrouiller),
+                )
+            }
+            rattachements_modifies = 0
+            for item in plans_a_appliquer:
+                lien = liens_par_code.get(item["source_code"])
+                if lien is None:
+                    raise ValidationError(
+                        f"{item['source_code']} : lien de traçabilité absent après création du lot."
+                    )
+                code_parent = item["code_rattache"]
+                lien_parent = liens_par_code.get(code_parent) if code_parent else None
+                if code_parent and lien_parent is None:
+                    raise ValidationError(
+                        f"{item['source_code']} : immobilisation principale {code_parent} "
+                        "non résolue dans le dossier source."
+                    )
+                fiche = lien.immobilisation
+                parent_id = lien_parent.immobilisation_id if lien_parent else None
+                if fiche.immobilisation_principale_id != parent_id:
+                    fiche.immobilisation_principale = (
+                        lien_parent.immobilisation if lien_parent else None
+                    )
+                    fiche.full_clean(validate_unique=False)
+                    fiche.save(update_fields=["immobilisation_principale", "modifie_le"])
+                    rattachements_modifies += 1
+                empreinte_erp = _empreinte_erp_fiche(fiche)
+                if lien.empreinte_erp != empreinte_erp:
+                    lien.empreinte_erp = empreinte_erp
+                    lien.save(update_fields=["empreinte_erp", "modifie_le"])
     except (IntegrityError, ValidationError) as exc:
         resultat["erreurs"] = [f"Import transactionnel annulé : {exc}"]
         resultat["import_fiches_erp_autorise"] = False
@@ -574,10 +690,12 @@ def importer_immobilisations_sage(
         resultat["crees"] = 0
         resultat["mises_a_jour"] = 0
         resultat["deja_importees"] = 0
+        resultat["rattachements_modifies"] = 0
         return resultat
 
     resultat["crees"] = crees
     resultat["mises_a_jour"] = mis_a_jour
     resultat["deja_importees"] = deja_importees
+    resultat["rattachements_modifies"] = rattachements_modifies
     resultat["statut"] = "IMPORT_FICHES_REUSSI"
     return resultat

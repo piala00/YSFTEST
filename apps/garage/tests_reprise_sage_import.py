@@ -15,7 +15,9 @@ from apps.garage.models_magasin import (
 )
 from apps.garage.models_reprise_sage import RepriseSageImmobilisation
 from apps.garage.reprise_sage_csv import FICHIERS_REQUIS, auditer_dossier
-from apps.garage.reprise_sage_import import importer_immobilisations_sage
+from apps.garage.reprise_sage_import import (
+    _empreinte_erp_fiche, importer_immobilisations_sage,
+)
 
 
 CHAMPS_SUPPLEMENTAIRES = {
@@ -194,6 +196,101 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertEqual(DotationAmortissement.objects.count(), 0)
         self.assertIsNone(fiche.ecriture_acquisition_id)
         self.assertEqual(resultat["ecritures_comptables_creees"], 0)
+
+    def test_rattachement_sage_est_resolu_apres_creation_du_lot_et_idempotent(self):
+        parent = self._bien(
+            IM_Code="BUS-PRINCIPAL", IM_Intitule="Autocar principal",
+        )
+        enfant = self._bien(
+            IM_Code="MOTEUR-001", IM_Intitule="Moteur", IM_CodeRattache="BUS-PRINCIPAL",
+        )
+        self.tables["18_immobilisations.csv"] = [enfant, parent]
+        self.tables["21_numeros_serie.csv"][0]["IM_Code"] = "MOTEUR-001"
+        self.tables["22_plans_amortissement.csv"][0]["IM_Code"] = "MOTEUR-001"
+        self.tables["26_dotations.csv"][0]["IM_Code"] = "MOTEUR-001"
+        self.tables["28_historiques.csv"][0]["IM_Code"] = "MOTEUR-001"
+        self._ecrire_tables()
+
+        premier = self._importer(appliquer=True)
+
+        self.assertEqual(premier["statut"], "IMPORT_FICHES_REUSSI", premier["erreurs"])
+        lien_enfant = RepriseSageImmobilisation.objects.get(source_code="MOTEUR-001")
+        lien_parent = RepriseSageImmobilisation.objects.get(source_code="BUS-PRINCIPAL")
+        self.assertEqual(
+            lien_enfant.immobilisation.immobilisation_principale_id,
+            lien_parent.immobilisation_id,
+        )
+        self.assertIsNone(lien_parent.immobilisation.immobilisation_principale_id)
+
+        second = self._importer(appliquer=True)
+        self.assertEqual(second["deja_importees"], 2)
+        self.assertEqual(second["rattachements_modifies"], 0)
+
+    def test_rattachement_sage_peut_utiliser_un_principal_importe_dans_un_lot_precedent(self):
+        parent = self._bien(IM_Code="BUS-PRINCIPAL", IM_Intitule="Autocar principal")
+        self.tables["18_immobilisations.csv"] = [parent]
+        for nom in ("21_numeros_serie.csv", "22_plans_amortissement.csv", "26_dotations.csv", "28_historiques.csv"):
+            self.tables[nom] = []
+        self._ecrire_tables()
+        self.assertEqual(self._importer(appliquer=True)["crees"], 1)
+
+        enfant = self._bien(
+            IM_Code="MOTEUR-001", IM_Intitule="Moteur", IM_CodeRattache="BUS-PRINCIPAL",
+        )
+        self.tables["18_immobilisations.csv"] = [enfant]
+        self._ecrire_tables()
+        resultat = self._importer(appliquer=True)
+
+        self.assertEqual(resultat["statut"], "IMPORT_FICHES_REUSSI", resultat["erreurs"])
+        lien_enfant = RepriseSageImmobilisation.objects.get(source_code="MOTEUR-001")
+        lien_parent = RepriseSageImmobilisation.objects.get(source_code="BUS-PRINCIPAL")
+        self.assertEqual(
+            lien_enfant.immobilisation.immobilisation_principale_id,
+            lien_parent.immobilisation_id,
+        )
+
+    def test_rattachements_sage_cycliques_ou_trop_profonds_sont_refuses_avant_ecriture(self):
+        a = self._bien(IM_Code="IMM-A", IM_Intitule="Bien A", IM_CodeRattache="IMM-B")
+        b = self._bien(IM_Code="IMM-B", IM_Intitule="Bien B", IM_CodeRattache="IMM-A")
+        self.tables["18_immobilisations.csv"] = [a, b]
+        for nom in ("21_numeros_serie.csv", "22_plans_amortissement.csv", "26_dotations.csv", "28_historiques.csv"):
+            self.tables[nom] = []
+        self._ecrire_tables()
+        cycle = self._importer(appliquer=True)
+        self.assertFalse(cycle["import_fiches_erp_autorise"])
+        self.assertTrue(any("cycle détecté" in erreur for erreur in cycle["erreurs"]))
+        self.assertEqual(Immobilisation.objects.count(), 0)
+
+        chaine = []
+        for index in range(12):
+            parent_code = f"IMM-{index + 1:02d}" if index < 11 else ""
+            chaine.append(self._bien(
+                IM_Code=f"IMM-{index:02d}",
+                IM_Intitule=f"Bien {index:02d}",
+                IM_CodeRattache=parent_code,
+            ))
+        self.tables["18_immobilisations.csv"] = chaine
+        self._ecrire_tables()
+        profondeur = self._importer(appliquer=True)
+        self.assertFalse(profondeur["import_fiches_erp_autorise"])
+        self.assertTrue(any("dépasse la limite de 10 niveaux" in erreur for erreur in profondeur["erreurs"]))
+        self.assertEqual(Immobilisation.objects.count(), 0)
+
+    def test_ancien_lien_est_migre_vers_empreinte_avec_rattachement_sans_faux_conflit(self):
+        self._importer(appliquer=True)
+        lien = RepriseSageImmobilisation.objects.get()
+        lien.donnees_source["version_importeur"] = 1
+        lien.empreinte_erp = _empreinte_erp_fiche(
+            lien.immobilisation, inclure_rattachement=False,
+        )
+        lien.save(update_fields=["donnees_source", "empreinte_erp", "modifie_le"])
+
+        resultat = self._importer(appliquer=True)
+
+        self.assertEqual(resultat["statut"], "IMPORT_FICHES_REUSSI", resultat["erreurs"])
+        self.assertEqual(resultat["mises_a_jour"], 1)
+        lien.refresh_from_db()
+        self.assertEqual(lien.donnees_source["version_importeur"], 2)
 
     def test_reimport_identique_est_idempotent(self):
         premier = self._importer(appliquer=True)
