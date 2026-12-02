@@ -68,3 +68,10 @@ Projection simple avant prise en compte des variations de fixtures : environ 608
 Artefact installateur Transport de la CI #1569 : `ERP-OHADA-Transport-ESSAI-IDENTITE-FICTIVE-Installation`, 75 808 399 octets. SHA-256 de l'EXE extrait : `9c9ff75f07803b5ff2681ec623b0147f5690f04aac89f57183167c1170681565`.
 
 L'artefact est une recette avec identité fictive, pas une licence de production.
+
+
+## Correction du test de partition — CI #1571
+
+Le premier passage de la CI #1571 a révélé une assertion de test devenue obsolète : `tests/test_sqlserver_runner_partition.py` attendait encore `BaseSQLServerTests` sur le shard 1, alors que la nouvelle répartition issue des mesures #1569 l'affecte au shard 0.
+
+Le runner et le test dédié `tests_navigateur/test_sqlserver_sharding.py` étaient déjà cohérents. Seule cette troisième assertion n'avait pas été mise à jour. Le correctif aligne le test de partition sur la mesure CI #1569 ; il ne modifie ni le runner, ni les délais, ni la liste des tests. La CI complète est relancée sur le commit suivant.
