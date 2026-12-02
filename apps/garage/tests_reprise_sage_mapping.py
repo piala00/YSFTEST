@@ -279,7 +279,7 @@ class MappingComptesSageTests(unittest.TestCase):
 
         self.assertFalse(resultat["mapping_valide"])
         texte = "\\n".join(resultat["erreurs"])
-        self.assertIn("rôle source attendu DOTATION_PROVISION", texte)
+        self.assertIn("rôle source attendu DOTATION_PROVISION_EXPLOITATION ou DOTATION_PROVISION", texte)
         self.assertIn("rôle source attendu REPRISE_AMORTISSEMENT", texte)
         self.assertIn("rôle source attendu REPRISE_SUBVENTION", texte)
 
@@ -293,6 +293,49 @@ class MappingComptesSageTests(unittest.TestCase):
         )
         self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
         self.assertEqual(resultat["comptes_sources_attendus"], 10)
+
+    def test_dotations_691_et_697_sont_distinctes_et_alias_historique_borne(self):
+        rapport_mae = json.loads(json.dumps(self.rapport_mae))
+        nouveaux = {
+            "6914000": {"type": 0, "intitule": "Dotations aux dépréciations d'exploitation"},
+            "6972000": {"type": 0, "intitule": "Dotations aux dépréciations financières"},
+        }
+        rapport_mae["comptes"]["par_code"].update(nouveaux)
+        rapport_mae["rapprochement_immobilisations"]["comptes_sources"].extend(nouveaux)
+        comptes_erp = self.comptes_erp + [
+            {"numero": code, "intitule": info["intitule"], "actif": True}
+            for code, info in nouveaux.items()
+        ]
+        lignes = self.lignes + [
+            self._ligne("6914000", "6914000", "DOTATION_PROVISION_EXPLOITATION"),
+            self._ligne("6972000", "6972000", "DOTATION_PROVISION_FINANCIERE"),
+        ]
+
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        lignes[7]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        lignes[8]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique DOTATION_PROVISION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+
+        lignes[7]["role_comptable_a_valider"] = "DOTATION_PROVISION_FINANCIERE"
+        lignes[8]["role_comptable_a_valider"] = "DOTATION_PROVISION_EXPLOITATION"
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu DOTATION_PROVISION_EXPLOITATION", texte)
+        self.assertIn("rôle source attendu DOTATION_PROVISION_FINANCIERE", texte)
 
     def test_roles_791_et_797_sont_distincts_et_non_interchangeables(self):
         rapport_mae = json.loads(json.dumps(self.rapport_mae))

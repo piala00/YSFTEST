@@ -131,7 +131,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 {
                     "compte_source_sage": "6914000",
                     "compte_erp_cible": "6914000",
-                    "role_comptable_a_valider": "DOTATION_PROVISION",
+                    "role_comptable_a_valider": "DOTATION_PROVISION_EXPLOITATION",
                     "validation": "VALIDE",
                 },
                 {
@@ -451,8 +451,73 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         modele = generer_modele_mapping_comptes(rapport)
         roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
         self.assertEqual(roles["6811000"], "DOTATION_AMORTISSEMENT")
-        self.assertEqual(roles["6914000"], "DOTATION_PROVISION")
+        self.assertEqual(roles["6914000"], "DOTATION_PROVISION_EXPLOITATION")
         self.assertEqual(roles["7914000"], "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION")
+
+    def test_mapping_distingue_dotations_exploitation_et_financieres(self):
+        self._ajouter_mouvements_resultat()
+        code_financier = "6972000"
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": code_financier,
+            "CG_Type": "0",
+            "CG_Intitule": "Dotations aux dépréciations financières",
+            "N_Nature": "6",
+        })
+        self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+            "JO_Num": "OD", "EC_No": "8", "EC_NoLink": "0",
+            "JM_Date": "2024-01-01", "EC_Jour": "15",
+            "EC_Piece": "DOTATION-FINANCIERE", "CG_Num": code_financier,
+            "EC_Sens": "0", "EC_Montant": "75", "EC_CType": "0",
+            "EC_ANType": "0",
+        })
+        self.tables["11_soldes_comptes_68_69_79.csv"].append({
+            "CG_Num": code_financier, "EC_CType": "0", "nombre_lignes": "1",
+            "total_debit": "75", "total_credit": "0",
+            "solde_debit_moins_credit": "75", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        modele = generer_modele_mapping_comptes(rapport)
+        roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
+        self.assertEqual(roles["6914000"], "DOTATION_PROVISION_EXPLOITATION")
+        self.assertEqual(roles[code_financier], "DOTATION_PROVISION_FINANCIERE")
+
+        comptes_erp = self._comptes_erp() + [{
+            "numero": code_financier,
+            "intitule": "Dotations aux dépréciations financières",
+            "actif": True,
+        }]
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION_EXPLOITATION"
+        lignes.append({
+            "compte_source_sage": code_financier,
+            "compte_erp_cible": code_financier,
+            "role_comptable_a_valider": "DOTATION_PROVISION_FINANCIERE",
+            "validation": "VALIDE",
+        })
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION_FINANCIERE"
+        lignes[-1]["role_comptable_a_valider"] = "DOTATION_PROVISION_EXPLOITATION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu DOTATION_PROVISION_EXPLOITATION", texte)
+        self.assertIn("rôle source attendu DOTATION_PROVISION_FINANCIERE", texte)
+
+        # Les fichiers déjà validés avec le rôle générique restent lisibles,
+        # mais le rapport demande de passer aux rôles précis.
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        lignes[-1]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique DOTATION_PROVISION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
 
     def test_mapping_distingue_reprises_depreciation_exploitation_et_financieres(self):
         self._ajouter_mouvements_resultat()
@@ -550,7 +615,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertFalse(resultat["mapping_valide"])
         texte = "\\n".join(resultat["erreurs"])
-        self.assertIn("rôle source attendu DOTATION_PROVISION", texte)
+        self.assertIn("rôle source attendu DOTATION_PROVISION_EXPLOITATION ou DOTATION_PROVISION", texte)
         self.assertIn("rôle source attendu REPRISE_AMORTISSEMENT", texte)
         self.assertIn("rôle source attendu REPRISE_SUBVENTION", texte)
 

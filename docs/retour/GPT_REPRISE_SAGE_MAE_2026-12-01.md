@@ -123,3 +123,17 @@ Les cibles peuvent être regroupées : plusieurs comptes Sage peuvent pointer ve
 
 Cette commande valide uniquement le mapping. Elle ne crée aucune immobilisation, ne génère aucune dotation et ne passe aucune écriture. L'import transactionnel idempotent reste une étape distincte, conditionnée au rapprochement réel des soldes 2/28/29 et à l'approbation métier.
 
+
+
+## Mise à jour du 2 décembre 2026 — précision des dotations 691/697
+
+Le mapping propose maintenant deux rôles distincts, selon le Guide d'application du SYSCOHADA révisé :
+
+- `DOTATION_PROVISION_EXPLOITATION` pour les comptes 691 (notamment 6911, 6913 et 6914) ;
+- `DOTATION_PROVISION_FINANCIERE` pour les comptes 697 (notamment 6971 et 6972).
+
+L'ancien rôle `DOTATION_PROVISION` reste accepté pour les fichiers déjà validés, mais un avertissement invite à le remplacer par le rôle précis. Un compte 69 non classé en 691/697 n'est pas deviné : le rôle source suggéré reste vide et une revue humaine est nécessaire.
+
+Les deux validateurs (.MAE et mapping dédié) appliquent la même compatibilité. Les tests vérifient les deux suggestions, le refus d'intervertir les rôles et la lecture des anciens mappings. Aucun compte cible n'est proposé, aucune écriture n'est créée et l'import reste désactivé.
+
+Référence : Guide d'application du SYSCOHADA révisé, sections sur les dotations aux dépréciations (p. 80) et les provisions pour risques et charges (p. 84–86) : https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pdf#page=80.

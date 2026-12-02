@@ -1034,6 +1034,14 @@ def valider_mapping_comptes(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {attendus}."
                 )
+            if role == "DOTATION_PROVISION" and _role_source_compte(source) in {
+                "DOTATION_PROVISION_EXPLOITATION",
+                "DOTATION_PROVISION_FINANCIERE",
+            }:
+                avertissements.append(
+                    f"Alias historique DOTATION_PROVISION utilisé pour {source}; "
+                    f"préférer {_role_source_compte(source)}."
+                )
 
         if validation != "VALIDE":
             erreurs_ligne.append(

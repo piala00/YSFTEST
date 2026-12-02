@@ -23,6 +23,8 @@ ROLES_COMPTABLES = {
     "DOTATION",
     "DOTATION_AMORTISSEMENT",
     "DOTATION_PROVISION",
+    "DOTATION_PROVISION_EXPLOITATION",
+    "DOTATION_PROVISION_FINANCIERE",
     "REPRISE_DEPRECIATION",
     "REPRISE_PROVISION_DEPRECIATION",
     "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
@@ -39,7 +41,9 @@ PREFIXES_COMPTABLES = {
     "DEPRECIATION": ("29",),
     "DOTATION": ("68", "69"),
     "DOTATION_AMORTISSEMENT": ("68",),
-    "DOTATION_PROVISION": ("69",),
+    "DOTATION_PROVISION": ("69",),  # alias historique 691/697
+    "DOTATION_PROVISION_EXPLOITATION": ("691",),
+    "DOTATION_PROVISION_FINANCIERE": ("697",),
     "REPRISE": ("79",),
     "REPRISE_DEPRECIATION": ("791", "797"),
     "REPRISE_PROVISION_DEPRECIATION": ("791", "797"),
@@ -71,8 +75,12 @@ def role_source_compte(code: str) -> str | None:
         return "DEPRECIATION"
     if code.startswith("68"):
         return "DOTATION_AMORTISSEMENT"
+    if code.startswith("691"):
+        return "DOTATION_PROVISION_EXPLOITATION"
+    if code.startswith("697"):
+        return "DOTATION_PROVISION_FINANCIERE"
     if code.startswith("69"):
-        return "DOTATION_PROVISION"
+        return None  # sous-compte 69 non classé : revue manuelle obligatoire
     if code.startswith("791"):
         return "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
     if code.startswith("797"):
@@ -89,8 +97,14 @@ def role_source_compte(code: str) -> str | None:
 
 
 def roles_compatibles_source(code: str) -> set[str]:
-    """Conserve les alias historiques des reprises 791/797."""
+    """Conserve les alias historiques non ambigus ou explicitement bornés."""
     role = role_source_compte(code)
+    if role in {
+        "DOTATION_PROVISION_EXPLOITATION",
+        "DOTATION_PROVISION_FINANCIERE",
+    }:
+        # L'ancien rôle 69 reste lisible, mais les nouveaux modèles sont précis.
+        return {role, "DOTATION_PROVISION"}
     if role in {
         "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
         "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
@@ -260,6 +274,14 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
                 erreurs.append(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {attendus}."
+                )
+            if role == "DOTATION_PROVISION" and role_source_compte(source) in {
+                "DOTATION_PROVISION_EXPLOITATION",
+                "DOTATION_PROVISION_FINANCIERE",
+            }:
+                avertissements.append(
+                    f"Alias historique DOTATION_PROVISION utilisé pour {source}; "
+                    f"préférer {role_source_compte(source)}."
                 )
             if role != "AUTRE":
                 if not _prefixe_compatible(source, role):
