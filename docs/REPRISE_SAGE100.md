@@ -166,6 +166,10 @@ soldes.csv ← F_ECRITUREC
 
 ## Immobilisations historiques — rapprochement .IMO / .MAE
 
+Dans Sage 100, `EC_NoLink` non nul référence le `EC_No` de l'écriture d'à-nouveau générée ; ce champ n'est pas unique et plusieurs lignes sources peuvent donc partager la même cible. L'export `.MAE` réalise une auto-jointure en lecture seule sur `F_ECRITUREC` et ajoute `EC_NoLinkCible`. Le pré-contrôle refuse un lien orphelin, une cible différente de la référence ou une cible présente alors que `EC_NoLink=0`. Il ne suppose jamais qu'un lien est unique et conserve les références vérifiées dans le rapport.
+
+Référence Sage : [Structure de la table F_ECRITUREC, champ EC_NoLink](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=107).
+
 Le pré-contrôle en lecture seule du parc immobilisé et du grand livre comptable est décrit dans [le guide de reprise des immobilisations Sage 100](retour/GPT_REPRISE_SAGE_MAE_2026-12-01.md). Le guide précise le script SQL, les huit exports, les commandes de contrôle, les limites de version et les conditions préalables à l'import transactionnel.
 
 ## Rattachements hiérarchiques des immobilisations Sage
