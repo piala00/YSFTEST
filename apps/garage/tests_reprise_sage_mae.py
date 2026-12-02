@@ -181,7 +181,11 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         rapport = auditer_dossier_mae(self.dossier)
 
         self.assertFalse(rapport["controle_source_ok"])
-        self.assertTrue(any("EC_No absent des mouvements de classe 2" in erreur for erreur in rapport["erreurs"]))
+        self.assertTrue(any(
+            "09_mouvements_analytiques.csv" in erreur
+            and "EC_No absent des mouvements du périmètre classe 2 (999)" in erreur
+            for erreur in rapport["erreurs"]
+        ))
 
     def test_imputation_analytique_exige_section_imputable_et_cle_unique(self):
         self.tables["09_mouvements_analytiques.csv"][0]["CA_Num"] = "INCONNUE"
