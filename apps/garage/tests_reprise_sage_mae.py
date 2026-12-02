@@ -104,19 +104,18 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 "06_mouvements_comptes_2_28.csv",
                 "10_mouvements_comptes_68_69_79.csv",
             }:
+                par_numero = {
+                    str(source.get("EC_No", "") or "").strip(): source
+                    for source in self.tables[nom]
+                    if str(source.get("EC_No", "") or "").strip()
+                }
                 for ligne in self.tables[nom]:
-                    par_numero = {
-                        str(source.get("EC_No", "") or "").strip(): source
-                        for source in self.tables[nom]
-                        if str(source.get("EC_No", "") or "").strip()
-                    }
-                    for ligne in self.tables[nom]:
-                        lien = str(ligne.get("EC_NoLink", "") or "").strip()
-                        origine = par_numero.get(lien)
-                        ligne.setdefault(
-                            "EC_NoLinkOrigine",
-                            str(origine.get("EC_No", "")) if origine else "",
-                        )
+                    lien = str(ligne.get("EC_NoLink", "") or "").strip()
+                    origine = par_numero.get(lien)
+                    ligne.setdefault(
+                        "EC_NoLinkOrigine",
+                        str(origine.get("EC_No", "")) if origine else "",
+                    )
             with (self.dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
                 ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
                 ecrivain.writeheader()
