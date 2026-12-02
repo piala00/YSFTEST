@@ -325,7 +325,9 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertTrue(synthese["non_comparable_au_solde_gl"])
         self.assertEqual(synthese["nombre"], 1)
         self.assertEqual(synthese["par_mise_en_comptabilite"][0]["montant_cession_fcfa"], "8000000")
-        self.assertEqual(synthese["par_mise_en_comptabilite"][0]["quantite_cedee"], "2.5")
+        self.assertTrue(synthese["quantite_cedee_non_totalisee"])
+        self.assertNotIn("quantite_cedee", synthese["par_mise_en_comptabilite"][0])
+        self.assertNotIn("quantite_cedee", synthese["par_nature"][0])
         self.assertEqual(synthese["par_mise_en_comptabilite"][0]["amortissements_residuels_fcfa"], "125000")
         nature = synthese["par_nature"][0]
         self.assertEqual(nature["amortissements_economiques_ifrs_fcfa"], "5400000")
@@ -356,15 +358,19 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         etats = {ligne["mise_en_comptabilite"]: ligne for ligne in synthese["par_mise_en_comptabilite"]}
         self.assertEqual(etats[True]["montant_cession_fcfa"], "8000000")
         self.assertEqual(etats[False]["montant_cession_fcfa"], "2000000")
-        self.assertEqual(etats[True]["quantite_cedee"], "1")
-        self.assertEqual(etats[False]["quantite_cedee"], "0.5")
         self.assertEqual(etats[True]["vnc_fcfa"], "7000000")
         self.assertEqual(etats[False]["amortissements_economiques_fcfa"], "500000")
         natures = {ligne["nature_cession_code"]: ligne for ligne in synthese["par_nature"]}
         self.assertEqual(natures[2]["nombre"], 1)
-        self.assertEqual(natures[2]["quantite_cedee"], "1")
         self.assertEqual(natures[3]["montant_cession_fcfa"], "2000000")
-        self.assertEqual(natures[3]["quantite_cedee"], "0.5")
+        quantites_par_bien = {
+            ligne["immobilisation"]: ligne["quantite_cedee"]
+            for ligne in rapport["cessions"]["par_bien"]
+        }
+        self.assertEqual(quantites_par_bien, {"BUS-001": "1", "BUS-002": "0.5"})
+        self.assertTrue(synthese["quantite_cedee_non_totalisee"])
+        self.assertTrue(all("quantite_cedee" not in ligne for ligne in synthese["par_mise_en_comptabilite"]))
+        self.assertTrue(all("quantite_cedee" not in ligne for ligne in synthese["par_nature"]))
 
     def test_quantite_cession_non_numerique_est_refusee(self):
         self._ligne(
@@ -417,7 +423,7 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertTrue(any("CE_Regle" in erreur and "hors domaine" in erreur for erreur in rapport["erreurs"]))
         self.assertEqual(rapport["cessions"]["synthese"]["nombre"], 0)
 
-    def test_ancien_csv_cession_sans_champs_etendus_reste_compatible(self):
+    def test_csv_cession_sans_champs_facultatifs_reste_compatible(self):
         self._ligne(
             "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
             FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
