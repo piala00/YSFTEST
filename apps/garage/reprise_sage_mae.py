@@ -219,6 +219,7 @@ def auditer_dossier_mae(
         "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
         "EC_NoLink et EC_ANType sont conservés pour contrôler les reports à nouveau.",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
+        "Les cumuls économiques et dérogatoires .IMO sont comparés au crédit net des comptes 28, sans fusionner les EC_CType.",
         "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
     ]
     rapport = {
@@ -255,6 +256,7 @@ def auditer_dossier_mae(
             "sections_ambigues": [],
             "valeurs_brutes_vs_soldes_nets": [],
             "valeurs_famille_a_confirmer_vs_soldes_nets": [],
+            "amortissements_comptabilises_vs_soldes": [],
         },
         "erreurs": erreurs,
         "avertissements": avertissements,
@@ -818,6 +820,39 @@ def auditer_dossier_mae(
                         if len(soldes_compte) == 1 else None
                     ),
                 })
+            comparaisons_amortissements = []
+            cumuls_amortissements = (
+                rapport_immobilisations.get("amortissements_cumules_par_compte", {}) or {}
+            )
+            for code, valeurs in sorted(cumuls_amortissements.items()):
+                compte = _cle(code)
+                cumul = _decimaliser(str(valeurs.get("cumul_comptabilise_fcfa", "0")))
+                soldes_compte = soldes_par_compte.get(compte, [])
+                solde_gl_credit_net = None
+                ecart = None
+                if len(soldes_compte) == 1:
+                    solde_net = _decimaliser(str(soldes_compte[0]["solde_debit_moins_credit"]))
+                    solde_gl_credit_net = -solde_net
+                    ecart = solde_gl_credit_net - cumul
+                    statut = "COMPARAISON_INDICATIVE_UNIQUE_EC_CTYPE"
+                elif not soldes_compte:
+                    statut = "COMPTE_ABSENT_DU_GRAND_LIVRE"
+                else:
+                    statut = "EC_CTYPE_MULTIPLE_A_SEPARER"
+                comparaisons_amortissements.append({
+                    "compte": compte,
+                    "immobilisations": valeurs.get("immobilisations", 0),
+                    "cumul_comptabilise_imo_fcfa": str(cumul),
+                    "solde_mae_credit_net_fcfa": (
+                        str(solde_gl_credit_net) if solde_gl_credit_net is not None else None
+                    ),
+                    "ecart_indicatif_non_conclusif": str(ecart) if ecart is not None else None,
+                    "soldes_mae_par_type": soldes_compte,
+                    "par_nature": valeurs.get("par_nature", {}),
+                    "date_arret_mae": rapport["soldes"].get("date_arret"),
+                    "statut": statut,
+                })
+
             rapport["rapprochement_immobilisations"] = {
                 "effectue": True,
                 "empreinte_imo": empreinte_imo_liee,
@@ -829,6 +864,7 @@ def auditer_dossier_mae(
                 "sections_ambigues": sections_ambigues,
                 "valeurs_brutes_vs_soldes_nets": comparaisons,
                 "valeurs_famille_a_confirmer_vs_soldes_nets": comparaisons_famille,
+                "amortissements_comptabilises_vs_soldes": comparaisons_amortissements,
             }
 
     rapport["controle_source_ok"] = not erreurs
