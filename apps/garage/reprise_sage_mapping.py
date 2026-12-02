@@ -31,8 +31,8 @@ ROLES_COMPTABLES = {
     "AUTRE",
 }
 
-# Les rôles historiques restent acceptés pour les modèles déjà renseignés.
-# Les nouveaux rôles distinguent les traitements prévus par le SYSCOHADA révisé.
+# Les rôles génériques restent disponibles pour les comptes 79 non subdivisés.
+# Les racines 68/69/791/797/798/799 exigent désormais une nature comptable précise.
 PREFIXES_COMPTABLES = {
     "AMORTISSEMENT": ("28",),
     "DEPRECIATION": ("29",),
