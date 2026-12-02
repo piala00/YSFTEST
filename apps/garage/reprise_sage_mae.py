@@ -57,6 +57,26 @@ FICHIERS_MAE_REQUIS = {
         "EA_Montant", "EA_Quantite",
     ),
 }
+ 
+LIBELLES_EC_ANTYPE = {
+    0: "Non",
+    1: "Écriture reprise détail",
+    2: "Écriture reprise solde",
+    3: "Écriture d'AN manuel",
+    4: "Écriture d'AN résultat",
+}
+
+
+def _decrire_types_an(types_an):
+    """Associe chaque valeur EC_ANType observée à son libellé Sage documenté."""
+    return [
+        {
+            "code": int(code),
+            "libelle": LIBELLES_EC_ANTYPE.get(int(code), "Hors domaine"),
+            "nombre": nombre,
+        }
+        for code, nombre in sorted(types_an.items(), key=lambda item: int(item[0]))
+    ]
 
 
 def _cle(valeur: str) -> str:
@@ -237,7 +257,7 @@ def _auditer_mouvements_comptes_resultat(
     if date_arret and any(jour > _date(date_arret) for jour in dates_mouvements):
         erreurs.append(f"{nom_mouvements} : une écriture dépasse la date d'arrêt du résumé.")
     soldes_lignes = [{"compte": cle[0], "ec_ctype": cle[1], "nombre_lignes": total["nombre_lignes"], "total_debit": str(total["total_debit"]), "total_credit": str(total["total_credit"]), "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"])} for cle, total in sorted(calcules.items())]
-    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "avec_lien_historique": len(liens), "liens_historique_verifies": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
+    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an), "avec_lien_historique": len(liens), "liens_historique_verifies": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
 
 def auditer_dossier_mae(
     dossier,
@@ -260,6 +280,7 @@ def auditer_dossier_mae(
         "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
         "Chaque EC_NoLink non nul d'une écriture de report est vérifié contre l'EC_No de son écriture d'origine dans F_ECRITUREC.",
         "EC_NoLink n'est pas unique : plusieurs écritures de report peuvent référencer la même écriture d'origine.",
+        "EC_ANType : 0=Non, 1=reprise détail, 2=reprise solde, 3=AN manuel, 4=AN résultat (domaine Sage 100 V12.25).",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
         "Les cumuls économiques et dérogatoires .IMO sont comparés au crédit net des comptes 28, sans fusionner les EC_CType.",
         "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
@@ -581,7 +602,7 @@ def auditer_dossier_mae(
 
     rapport["mouvements"] = {
         "nombre": len(mouvements),
-        "par_type_an": dict(sorted(types_an.items())),
+        "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an),
         "avec_lien_historique": len(liens),
         "liens_historique_verifies": len(liens),
         "exemples_liens": liens[:25],

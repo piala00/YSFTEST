@@ -16,6 +16,7 @@ from apps.comptabilite.models import Compte
 
 from apps.garage.reprise_sage_mae import (
     FICHIERS_MAE_REQUIS,
+    _decrire_types_an,
     auditer_dossier_mae,
     generer_modele_mapping_comptes,
     valider_mapping_comptes,
@@ -242,7 +243,22 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no"], "3")
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link"], "1")
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link_origine"], "1")
+        self.assertEqual(rapport["mouvements"]["types_a_nouveau"], [
+            {"code": 0, "libelle": "Non", "nombre": 2},
+            {"code": 1, "libelle": "Écriture reprise détail", "nombre": 2},
+        ])
 
+    def test_libelles_ec_antype_couvrent_le_domaine_documente_sage(self):
+        self.assertEqual(
+            _decrire_types_an({"0": 1, "1": 2, "2": 3, "3": 4, "4": 5}),
+            [
+                {"code": 0, "libelle": "Non", "nombre": 1},
+                {"code": 1, "libelle": "Écriture reprise détail", "nombre": 2},
+                {"code": 2, "libelle": "Écriture reprise solde", "nombre": 3},
+                {"code": 3, "libelle": "Écriture d'AN manuel", "nombre": 4},
+                {"code": 4, "libelle": "Écriture d'AN résultat", "nombre": 5},
+            ],
+        )
 
     def test_ec_nolink_orphelin_est_refuse(self):
         self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLink"] = "999"

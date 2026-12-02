@@ -220,3 +220,20 @@ https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pd
 
 Référence de la distinction 691/697 : Guide d'application du SYSCOHADA révisé, application sur les dépréciations (comptes 691 et 697, p. 80) et provisions pour risques et charges (comptes 6911 et 6971, p. 84–86) :
 https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pdf#page=80.
+
+
+## Lecture du type d'à-nouveau Sage (EC_ANType)
+
+Le rapport .MAE conserve les codes numériques et ajoute `types_a_nouveau` avec le libellé documenté pour chaque valeur observée :
+
+| EC_ANType | Signification Sage 100 |
+|---:|---|
+| 0 | Non (écriture hors à-nouveau) |
+| 1 | Écriture reprise détail |
+| 2 | Écriture reprise solde |
+| 3 | Écriture d'à-nouveau manuel |
+| 4 | Écriture d'à-nouveau résultat |
+
+Les comptes, montants, `EC_CType` et liens `EC_NoLink` restent contrôlés séparément. Le libellé ne déclenche aucune conversion ni aucune écriture. Une valeur hors domaine reste une erreur de contrôle, et n'est jamais reclassée automatiquement.
+
+Référence : [Sage 100 V12.25 — Structure des bases, champ EC_ANType, pages 104–108 (actualisation juillet 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=260804122453677#page=105).

@@ -75,3 +75,60 @@ L'artefact est une recette avec identité fictive, pas une licence de production
 Le premier passage de la CI #1571 a révélé une assertion de test devenue obsolète : `tests/test_sqlserver_runner_partition.py` attendait encore `BaseSQLServerTests` sur le shard 1, alors que la nouvelle répartition issue des mesures #1569 l'affecte au shard 0.
 
 Le runner et le test dédié `tests_navigateur/test_sqlserver_sharding.py` étaient déjà cohérents. Seule cette troisième assertion n'avait pas été mise à jour. Le correctif aligne le test de partition sur la mesure CI #1569 ; il ne modifie ni le runner, ni les délais, ni la liste des tests. La CI complète est relancée sur le commit suivant.
+
+
+## Validation complète — CI #1588, 2 décembre 2026
+
+- Commit testé : `53ee5a5e66f55bff43f275a0cd57c15cdffa2347`.
+- GitHub Actions #1588 : **9/9 jobs SUCCESS**, sans fusion ni déploiement.
+- Audit JavaScript #211 : SUCCESS.
+- URL : https://github.com/piala00/YSFTEST/actions/runs/46903170171
+
+### SQL Server 2022 — mesures par shard
+
+| Mesure | Shard 0 | Shard 1 |
+|---|---:|---:|
+| Tests | 504 | 562 |
+| Durée du runner | 501,447 s | 509,606 s |
+| Création de la base | 23,201 s | 26,216 s |
+| Destruction de la base | 3,726 s | 3,816 s |
+| Connexions ouvertes | 99 | 110 |
+| Temps cumulé d'ouverture | 0,217 s | 0,242 s |
+| Requêtes curseur | 276 241 | 274 002 |
+| Temps cumulé des requêtes curseur | 163,649 s | 168,051 s |
+| Blocs transactionnels | 30 585 | 30 125 |
+| Temps transactionnel inclusif | 855,644 s | 895,276 s |
+
+Les temps transactionnels sont inclusifs et imbriqués : ils ne sont pas additionnables pour calculer le temps mural. Les connexions ne constituent pas le goulot. Les créations de bases restent le coût fixe le plus visible (23 à 26 s), mais les deux suites terminent en environ 8 min 30 s, sous la limite GNU inchangée de 16 min.
+
+Les tests les plus coûteux observés :
+- Shard 0 : migration SQLite→SQL Server→retour 67,625 s ; simulation longue 42,639 s ; copie miroir 35,071 s.
+- Shard 1 : scénario interagences trois dossiers 49,811 s ; dossier généré/export/import 36,750 s ; relais Internet 28,451 s.
+
+Le profil ciblé de la simulation longue a exécuté le test en 41,901 s ; création DB 23,211 s, destruction 3,578 s, 4 connexions ouvertes en 0,039 s.
+
+Deux exceptions de curseur ont été identifiées et rattachées à des scénarios qui réussissent :
+- Shard 0 : `LiaisonComptableTests.test_T13_code_tiers_unique`, contrainte d'unicité volontairement déclenchée.
+- Shard 1 : `CloturesJourneeMultiSitesTests.test_siege_et_agences_peuvent_cloturer_le_meme_jour`, conflit de concurrence attendu.
+Aucun échec de suite ni timeout 124/137.
+
+### P0.3 — clôture N vers N+1
+
+Les migrations Django ont été appliquées sur les deux bases de test. Les 14 tests de clôture ont réussi en 58,192 s, y compris les soldes, les relations historiques, les reprises après rollback et l'utilisabilité de N+1.
+
+### Recette Windows Transport
+
+Le job Windows Transport a réussi :
+- compilation native et vérification de l'absence du code source dans le paquet ;
+- démarrage de l'EXE et parcours du garage/export natif ;
+- clôture N→N+1 depuis l'EXE ;
+- service Windows installé, redémarré, mis à jour, désinstallé et réinstallé ;
+- conservation des données après désinstallation ;
+- bouton « Copier le code » réellement testé.
+
+Artefacts de recette (identité fictive, expiration 9 décembre 2026) :
+- Installateur : https://github.com/piala00/YSFTEST/actions/runs/46903170171/artifacts/15616842937 — 75 274 017 octets, SHA-256 `295ed7d9a15012819773d56a1f6144a809cb53d354b9add2b40bdba9d5dbb8a1`.
+- EXE Transport : https://github.com/piala00/YSFTEST/actions/runs/46903170171/artifacts/15617187248 — 56 071 302 octets, SHA-256 `51735942987feaddbad3a72614debc730ab4e9827dcb3128a7e91996bd7000f`.
+- Diagnostics installateur : https://github.com/piala00/YSFTEST/actions/runs/46903170171/artifacts/15618501745.
+
+La recette utilise des données et une identité fictive. Elle ne constitue pas une licence de production.
