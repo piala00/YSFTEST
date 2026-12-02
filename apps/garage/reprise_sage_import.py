@@ -27,8 +27,10 @@ from .reprise_sage_csv import (
     _decimaliser,
     _lire_csv,
     auditer_dossier,
+    empreinte_export_csv,
 )
 from .reprise_sage_mapping import auditer_mapping_comptes
+from .reprise_sage_mae import FICHIERS_MAE_REQUIS
 
 
 CHAMPS_IMPORT = {
@@ -274,8 +276,19 @@ def importer_immobilisations_sage(
             "régénérez le rapprochement .MAE."
         )
         return resultat
+    dossier_mae = Path(str(rapport_mae.get("dossier", "") or "")).expanduser()
+    if not dossier_mae.is_dir():
+        erreurs.append("Le dossier CSV .MAE du rapport est absent ou inaccessible ; réexportez et contrôlez la comptabilité Sage.")
+        return resultat
+    empreinte_mae_fraiche = empreinte_export_csv(dossier_mae, tuple(FICHIERS_MAE_REQUIS))
+    if empreinte_mae_fraiche != empreinte_mae:
+        erreurs.append(
+            "Le rapport .MAE ne correspond plus exactement aux CSV présents "
+            "(empreinte SHA-256 différente) ; régénérez le rapport comptable."
+        )
+        return resultat
     resultat["empreinte_source_imo"] = empreinte_imo
-    resultat["empreinte_source_mae"] = empreinte_mae
+    resultat["empreinte_source_mae"] = empreinte_mae_fraiche
     sources_imo = set(rapport_imo_frais.get("comptes_sources", []))
     sources_mae = set(rapprochement_mae.get("comptes_sources", []))
     if sources_imo != sources_mae:
