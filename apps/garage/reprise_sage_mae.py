@@ -30,7 +30,7 @@ FICHIERS_MAE_REQUIS = {
         "CG_Num", "N_Analytique", "CA_Num", "CG_ATRepart", "CG_AVRepart",
     ),
     "06_mouvements_comptes_2_28.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "JM_Date", "EC_Jour", "EC_Piece",
+        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece,
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "07_soldes_comptes_2_28.csv": (
@@ -44,7 +44,7 @@ FICHIERS_MAE_REQUIS = {
         "EA_Montant", "EA_Quantite",
     ),
     "10_mouvements_comptes_68_69_79.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "JM_Date", "EC_Jour", "EC_Piece",
+        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece,
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "11_soldes_comptes_68_69_79.csv": (
@@ -93,6 +93,40 @@ def _montants_equivalents(a: Decimal, b: Decimal) -> bool:
     # EC_Montant peut être stocké comme flottant dans Sage ; une tolérance
     # d'un centime évite les faux écarts binaires sans masquer un écart comptable.
     return abs(a - b) <= Decimal("0.01")
+
+
+def _auditer_lien_historique(ligne, nom_fichier, index, erreurs):
+    """Vérifie la cible réelle d'un lien d'à-nouveau exporté par Sage."""
+    brut_lien = str(ligne.get("EC_NoLink", "") or "").strip()
+    if not brut_lien:
+        erreurs.append(f"{nom_fichier} ligne {index} : EC_NoLink absent.")
+        return None
+    lien = _entier(brut_lien, f"{nom_fichier} EC_NoLink", erreurs, index)
+    cible = _entier(
+        ligne.get("EC_NoLinkCible", ""),
+        f"{nom_fichier} EC_NoLinkCible",
+        erreurs,
+        index,
+    )
+    if lien is None:
+        return None
+    if lien == 0:
+        if cible is not None:
+            erreurs.append(
+                f"{nom_fichier} ligne {index} : EC_NoLinkCible doit être vide lorsque EC_NoLink=0."
+            )
+        return None
+    if cible is None:
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_NoLink {lien} ne référence aucune écriture existante dans F_ECRITUREC."
+        )
+        return None
+    if cible != lien:
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_NoLinkCible {cible} ne correspond pas à EC_NoLink {lien}."
+        )
+        return None
+    return {"ec_no_link": str(lien), "ec_no_link_cible": str(cible)}
 
 
 def _auditer_mouvements_comptes_resultat(
@@ -161,8 +195,9 @@ def _auditer_mouvements_comptes_resultat(
             total["nombre_lignes"] += 1
             total["total_debit" if sens == 0 else "total_credit"] += montant
         types_an[str(type_an)] += 1
-        lien = (ligne.get("EC_NoLink", "") or "").strip()
-        if lien and lien not in ("0", "0.0"): liens.append({"ec_no": numero, "ec_no_link": lien, "compte": compte})
+        lien = _auditer_lien_historique(ligne, nom_mouvements, index, erreurs)
+        if lien:
+            liens.append({"ec_no": numero, "compte": compte, **lien})
     fournis, dates_arret = {}, set()
     for index, ligne in enumerate(soldes, start=2):
         compte = _cle(ligne.get("CG_Num", ""))
@@ -202,7 +237,7 @@ def _auditer_mouvements_comptes_resultat(
     if date_arret and any(jour > _date(date_arret) for jour in dates_mouvements):
         erreurs.append(f"{nom_mouvements} : une écriture dépasse la date d'arrêt du résumé.")
     soldes_lignes = [{"compte": cle[0], "ec_ctype": cle[1], "nombre_lignes": total["nombre_lignes"], "total_debit": str(total["total_debit"]), "total_credit": str(total["total_credit"]), "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"])} for cle, total in sorted(calcules.items())]
-    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "avec_lien_historique": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
+    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "avec_lien_historique": len(liens), "liens_historique_verifies": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
 
 def auditer_dossier_mae(
     dossier,
@@ -223,7 +258,8 @@ def auditer_dossier_mae(
         "Les mouvements patrimoniaux de classe 2 et les mouvements de résultat 68/69/79 sont exportés séparément.",
         "Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées.",
         "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
-        "EC_NoLink et EC_ANType sont conservés pour contrôler les reports à nouveau.",
+        "Chaque EC_NoLink non nul est vérifié contre l'EC_No cible réel de F_ECRITUREC.",
+        "EC_NoLink n'est pas unique : plusieurs écritures sources peuvent référencer le même à-nouveau.",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
         "Les cumuls économiques et dérogatoires .IMO sont comparés au crédit net des comptes 28, sans fusionner les EC_CType.",
         "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
@@ -537,14 +573,17 @@ def auditer_dossier_mae(
             else:
                 total["total_credit"] += montant
         types_an[str(type_an)] += 1
-        lien = (ligne.get("EC_NoLink", "") or "").strip()
-        if lien and lien not in ("0", "0.0"):
-            liens.append({"ec_no": numero, "ec_no_link": lien, "compte": compte})
+        lien = _auditer_lien_historique(
+            ligne, "06_mouvements_comptes_2_28.csv", index, erreurs
+        )
+        if lien:
+            liens.append({"ec_no": numero, "compte": compte, **lien})
 
     rapport["mouvements"] = {
         "nombre": len(mouvements),
         "par_type_an": dict(sorted(types_an.items())),
         "avec_lien_historique": len(liens),
+        "liens_historique_verifies": len(liens),
         "exemples_liens": liens[:25],
         "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None,
         "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None,
