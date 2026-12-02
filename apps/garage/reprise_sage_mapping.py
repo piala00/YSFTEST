@@ -59,6 +59,38 @@ def _prefixe_compatible(numero, role):
     return prefixes is None or numero.startswith(prefixes)
 
 
+def role_source_compte(code: str) -> str | None:
+    """Retourne le rôle comptable précis attendu pour la racine SYSCOHADA source."""
+    code = str(code or "").strip().upper()
+    if code.startswith("28"):
+        return "AMORTISSEMENT"
+    if code.startswith("29"):
+        return "DEPRECIATION"
+    if code.startswith("68"):
+        return "DOTATION_AMORTISSEMENT"
+    if code.startswith("69"):
+        return "DOTATION_PROVISION"
+    if code.startswith(("791", "797")):
+        return "REPRISE_DEPRECIATION"
+    if code.startswith("798"):
+        return "REPRISE_AMORTISSEMENT"
+    if code.startswith("799"):
+        return "REPRISE_SUBVENTION"
+    if code.startswith("79"):
+        return "REPRISE"
+    if code.startswith("2"):
+        return "IMMOBILISATION"
+    return None
+
+
+def roles_compatibles_source(code: str) -> set[str]:
+    """Conserve l'alias historique non ambigu des reprises 791/797."""
+    role = role_source_compte(code)
+    if role == "REPRISE_DEPRECIATION":
+        return {role, "REPRISE_PROVISION_DEPRECIATION"}
+    return {role} if role else set()
+
+
 def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
     """Contrôle un mapping rempli manuellement contre .MAE et le plan ERP actif.
 
@@ -207,11 +239,19 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
                 f"Mapping ligne {index} : rôle invalide pour {source}; rôles admis : "
                 + ", ".join(sorted(ROLES_COMPTABLES)) + "."
             )
-        elif role != "AUTRE":
-            if not _prefixe_compatible(source, role):
-                erreurs.append(f"Mapping ligne {index} : le rôle {role} ne correspond pas à la classe du compte Sage {source}.")
-            if not _prefixe_compatible(cible, role):
-                erreurs.append(f"Mapping ligne {index} : le compte ERP {cible} n'appartient pas à la classe attendue pour {role}.")
+        else:
+            roles_attendus = roles_compatibles_source(source)
+            if roles_attendus and role not in roles_attendus:
+                attendus = " ou ".join(sorted(roles_attendus))
+                erreurs.append(
+                    f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
+                    f"rôle source attendu {attendus}."
+                )
+            if role != "AUTRE":
+                if not _prefixe_compatible(source, role):
+                    erreurs.append(f"Mapping ligne {index} : le rôle {role} ne correspond pas à la classe du compte Sage {source}.")
+                if not _prefixe_compatible(cible, role):
+                    erreurs.append(f"Mapping ligne {index} : le compte ERP {cible} n'appartient pas à la classe attendue pour {role}.")
         if validation not in {"VALIDE", "APPROUVE"}:
             erreurs.append(
                 f"Mapping ligne {index} : validation explicite VALIDE requise pour {source} "
