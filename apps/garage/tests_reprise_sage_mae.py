@@ -313,6 +313,38 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in lignes))
         self.assertTrue(all(ligne["validation"] == "A_VALIDER" for ligne in lignes))
 
+    def test_modele_mapping_inclut_soldes_28_29_absents_de_imo(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        rapport["rapprochement_immobilisations"] = {
+            "effectue": True,
+            "comptes_sources": ["2450000"],
+        }
+        rapport["comptes"]["par_code"].update({
+            "2810000": {"type": 0, "intitule": "Amortissements du matériel"},
+            "2910000": {"type": 0, "intitule": "Dépréciations du matériel"},
+        })
+        rapport["soldes"]["par_compte"].extend([
+            {
+                "compte": "2810000", "ec_ctype": 0, "nombre_lignes": 1,
+                "total_debit": "0", "total_credit": "250000",
+                "solde_debit_moins_credit": "-250000",
+            },
+            {
+                "compte": "2910000", "ec_ctype": 0, "nombre_lignes": 1,
+                "total_debit": "0", "total_credit": "50000",
+                "solde_debit_moins_credit": "-50000",
+            },
+        ])
+
+        lignes = generer_modele_mapping_comptes(rapport)
+
+        self.assertEqual(
+            [ligne["compte_source_sage"] for ligne in lignes],
+            ["2450000", "2810000", "2845000", "2910000"],
+        )
+        self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in lignes))
+        self.assertTrue(all(ligne["role_comptable_a_valider"] == "" for ligne in lignes))
+
     def test_code_compte_duplique_est_refuse(self):
         self.tables["02_comptes_generaux.csv"].append(self.tables["02_comptes_generaux.csv"][0].copy())
         self._ecrire_tous()
