@@ -359,6 +359,7 @@ def _analyser_dotations(tables, erreurs):
     comptabilisation = Counter()
     total_non_comparable = Decimal("0")
     simulations = 0
+    references_cession = []
     plans_valides = set(PLANS_AMORTISSEMENT_SAGE)
 
     for numero, ligne in enumerate(lignes, start=2):
@@ -384,6 +385,12 @@ def _analyser_dotations(tables, erreurs):
         cession_no = _entier_sage(
             ligne.get("CE_No"), "CE_No (cession rattachée)", erreurs, numero, obligatoire=False,
         )
+        if immobilisation and cession_no not in (None, 0):
+            references_cession.append({
+                "immobilisation": immobilisation,
+                "numero_cession": cession_no,
+                "ligne_csv": numero,
+            })
 
         if debut and fin and fin < debut:
             erreurs.append(f"{nom} ligne {numero} : DO_FinExo précède DO_DebutExo.")
@@ -405,9 +412,13 @@ def _analyser_dotations(tables, erreurs):
         ):
             continue
 
+        # Sage 100 V12.10 : l'index IDO_PLAN distingue aussi DO_DateDeb et
+        # DO_DateFin. Les omettre fusionnerait des périodes distinctes.
         cle = (
             immobilisation, plan, debut.isoformat(), fin.isoformat(),
-            etat, etat_orig, maj_cpta,
+            date_debut.isoformat() if date_debut else None,
+            date_fin.isoformat() if date_fin else None,
+            etat, etat_orig, maj_cpta, cession_no,
         )
         groupe = groupes.setdefault(cle, {
             "immobilisation": immobilisation,
@@ -415,6 +426,9 @@ def _analyser_dotations(tables, erreurs):
             "libelle_plan": PLANS_AMORTISSEMENT_SAGE[plan],
             "date_debut_exercice": debut.isoformat(),
             "date_fin_exercice": fin.isoformat(),
+            "date_debut_dotation": date_debut.isoformat() if date_debut else None,
+            "date_fin_dotation": date_fin.isoformat() if date_fin else None,
+            "numero_cession": cession_no,
             "etat": etat,
             "libelle_etat": ETATS_DOTATION_SAGE[etat],
             "etat_orig": etat_orig,
@@ -456,8 +470,10 @@ def _analyser_dotations(tables, erreurs):
         })
     par_bien_plan.sort(key=lambda g: (
         g["immobilisation"], g["plan"], g["date_debut_exercice"], g["date_fin_exercice"],
+        g["date_debut_dotation"] or "", g["date_fin_dotation"] or "",
         g["etat"], g["etat_orig"] if g["etat_orig"] is not None else -1,
         int(g["mise_en_comptabilite"]),
+        g["numero_cession"] if g["numero_cession"] is not None else -1,
     ))
 
     synthese_lignes = []
@@ -482,6 +498,7 @@ def _analyser_dotations(tables, erreurs):
         "lignes_maj_cpta_non": comptabilisation[0],
         "par_bien_plan_exercice_et_etat": par_bien_plan,
         "synthese_par_plan_et_etat": synthese_lignes,
+        "_references_cession": references_cession,
         "montant_total_tous_plans_non_comparable": str(total_non_comparable),
         "interpretation": (
             "Les lignes restent séparées par immobilisation, plan, exercice, état et état de comptabilisation. "
@@ -557,9 +574,18 @@ def _analyser_cessions(tables, erreurs):
     nom = "27_cessions.csv"
     lignes = tables.get(nom, [])
     groupes = {}
+    numeros_vus = {}
     for numero, ligne in enumerate(lignes, start=2):
         immobilisation = (ligne.get("IM_Code") or "").strip()
         numero_cession = _entier_sage(ligne.get("CE_No"), "CE_No", erreurs, numero)
+        if numero_cession is not None:
+            if numero_cession in numeros_vus:
+                erreurs.append(
+                    f"{nom} ligne {numero} : CE_No dupliqué {numero_cession} "
+                    f"(déjà utilisé par {numeros_vus[numero_cession]})."
+                )
+            else:
+                numeros_vus[numero_cession] = immobilisation
         date_cession = _date_sage(ligne.get("CE_Date"), "CE_Date", erreurs, numero, obligatoire=True)
         cloture = _entier_sage(ligne.get("CE_Cloture"), "CE_Cloture", erreurs, numero, {0, 1})
         maj_cpta = _entier_sage(ligne.get("CE_MajCpta"), "CE_MajCpta", erreurs, numero, {0, 1})
@@ -784,10 +810,29 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
     if len(types_plan) > 5:
         avertissements.append(f"{len(types_plan)} types de plans détectés ; vérifier le schéma source Sage avant mapping.")
 
-    dotations = tables.get("26_dotations.csv", [])
-    rapport["dotations"] = _analyser_dotations(tables, erreurs)
-    rapport["historiques"] = _analyser_historiques(tables, erreurs)
     rapport["cessions"] = _analyser_cessions(tables, erreurs)
+    dotations = _analyser_dotations(tables, erreurs)
+    cessions_par_numero = {
+        evenement["numero"]: bien["immobilisation"]
+        for bien in rapport["cessions"]["par_bien"]
+        for evenement in bien["evenements"]
+    }
+    for reference in dotations.pop("_references_cession"):
+        numero_cession = reference["numero_cession"]
+        immobilisation_cession = cessions_par_numero.get(numero_cession)
+        if immobilisation_cession is None:
+            erreurs.append(
+                f"26_dotations.csv ligne {reference['ligne_csv']} : "
+                f"CE_No {numero_cession} ne référence aucune cession exportée."
+            )
+        elif immobilisation_cession != reference["immobilisation"]:
+            erreurs.append(
+                f"26_dotations.csv ligne {reference['ligne_csv']} : "
+                f"CE_No {numero_cession} appartient à {immobilisation_cession}, "
+                f"pas à {reference['immobilisation']}."
+            )
+    rapport["dotations"] = dotations
+    rapport["historiques"] = _analyser_historiques(tables, erreurs)
     rapport["virements_poste"] = _analyser_virements_poste(tables, erreurs)
 
     rapport["mouvements"] = {

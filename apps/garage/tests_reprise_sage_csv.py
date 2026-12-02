@@ -347,3 +347,102 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
 
         self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
         self.assertEqual(rapport["totaux_source_fcfa"]["valeur_origine_brute"], "1252500.75")
+
+    def test_dotations_conservent_les_periodes_distinctes_de_l_index_sage(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
+        )
+        commun = {
+            "IM_Code": "BUS-001", "DO_TypeAmo": "0",
+            "DO_DebutExo": "2024-01-01", "DO_FinExo": "2024-12-31",
+            "DO_Etat": "7", "DO_EtatOrig": "7", "DO_MajCpta": "1",
+            "DO_ValDeb": "12500000", "DO_Dotation": "1250000", "CE_No": "0",
+        }
+        self._ligne("26_dotations.csv", **{
+            **commun, "DO_DateDeb": "2024-01-01", "DO_DateFin": "2024-06-30",
+        })
+        self._ligne("26_dotations.csv", **{
+            **commun, "DO_DateDeb": "2024-07-01", "DO_DateFin": "2024-12-31",
+        })
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        details = rapport["dotations"]["par_bien_plan_exercice_et_etat"]
+        self.assertEqual(len(details), 2)
+        self.assertEqual(
+            [(ligne["date_debut_dotation"], ligne["date_fin_dotation"]) for ligne in details],
+            [("2024-01-01", "2024-06-30"), ("2024-07-01", "2024-12-31")],
+        )
+
+    def test_dotation_cession_est_rattachee_par_numero_a_la_meme_immobilisation(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
+        )
+        self._ligne(
+            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="0",
+            DO_DebutExo="2024-01-01", DO_FinExo="2024-12-31",
+            DO_Etat="2", DO_EtatOrig="2", DO_MajCpta="1",
+            DO_ValDeb="12500000", DO_Dotation="0", CE_No="17",
+            DO_DateDeb="2024-06-30", DO_DateFin="2024-06-30",
+        )
+        self._ligne(
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2024-06-30", CE_No="17",
+            CE_Vnc="7000000", CE_AmoEco="5500000", CE_Cloture="1", CE_MajCpta="1",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        detail = rapport["dotations"]["par_bien_plan_exercice_et_etat"][0]
+        self.assertEqual(detail["numero_cession"], 17)
+        self.assertEqual(detail["numeros_cessions_rattachees"], [17])
+
+    def test_dotation_cession_orpheline_ou_rattachee_a_un_autre_bien_est_refusee(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar A",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-002", IM_Intitule="Autocar B",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="0",
+            DO_DebutExo="2024-01-01", DO_FinExo="2024-12-31",
+            DO_Etat="2", DO_EtatOrig="2", DO_MajCpta="1",
+            DO_ValDeb="100", DO_Dotation="0", CE_No="17",
+            DO_DateDeb="2024-06-30", DO_DateFin="2024-06-30",
+        )
+        self._ligne(
+            "27_cessions.csv", IM_Code="BUS-002", CE_Date="2024-06-30", CE_No="17",
+            CE_Vnc="50", CE_AmoEco="50", CE_Cloture="1", CE_MajCpta="1",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("CE_No 17 appartient à BUS-002, pas à BUS-001" in e for e in rapport["erreurs"]))
+
+    def test_numero_cession_sage_duplique_est_refuse(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar A",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-002", IM_Intitule="Autocar B",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        for code, date in (("BUS-001", "2024-06-30"), ("BUS-002", "2024-07-01")):
+            self._ligne(
+                "27_cessions.csv", IM_Code=code, CE_Date=date, CE_No="17",
+                CE_Vnc="50", CE_AmoEco="50", CE_Cloture="1", CE_MajCpta="1",
+            )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("CE_No dupliqué 17" in e for e in rapport["erreurs"]))
+
