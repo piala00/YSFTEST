@@ -531,6 +531,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             "compte_source_sage": "2460000",
             "compte_erp_cible": "2441000",
             "role_comptable_a_valider": "IMMOBILISATION",
+            "validation": "VALIDE",
         })
 
         resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
@@ -548,7 +549,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         rapport_path = self.dossier / "rapport_mapping.json"
         mapping_path = self.dossier / "mapping_rempli.csv"
         with mapping_path.open("w", encoding="utf-8-sig", newline="") as flux:
-            champs = ("compte_source_sage", "compte_erp_cible", "role_comptable_a_valider")
+            champs = ("compte_source_sage", "compte_erp_cible", "role_comptable_a_valider", "validation")
             ecrivain = csv.DictWriter(flux, fieldnames=champs, delimiter=";")
             ecrivain.writeheader()
             ecrivain.writerows(self._mapping_rempli())
@@ -823,7 +824,7 @@ class ValidationMappingSageBaseERPReelleTests(TestCase):
 
         mapping_path = dossier / "mapping_rempli.csv"
         with mapping_path.open("w", encoding="utf-8-sig", newline="") as flux:
-            champs = ("compte_source_sage", "compte_erp_cible", "role_comptable_a_valider")
+            champs = ("compte_source_sage", "compte_erp_cible", "role_comptable_a_valider", "validation")
             ecrivain = csv.DictWriter(flux, fieldnames=champs, delimiter=";")
             ecrivain.writeheader()
             ecrivain.writerows([
