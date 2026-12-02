@@ -5,14 +5,19 @@ import re
 import tempfile
 import unittest
 from io import StringIO
+from unittest.mock import patch
 from pathlib import Path
 
 from django.core.management import call_command
+from django.test import TestCase
+
+from apps.comptabilite.models import Compte
 
 from apps.garage.reprise_sage_mae import (
     FICHIERS_MAE_REQUIS,
     auditer_dossier_mae,
     generer_modele_mapping_comptes,
+    valider_mapping_comptes,
 )
 
 
@@ -98,6 +103,74 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
                 ecrivain.writeheader()
                 ecrivain.writerows(self.tables[nom])
+
+    def _mapping_rempli(self, avec_resultat=False):
+        lignes = [
+            {
+                "compte_source_sage": "2450000",
+                "compte_erp_cible": "2441000",
+                "role_comptable_a_valider": "IMMOBILISATION",
+            },
+            {
+                "compte_source_sage": "2845000",
+                "compte_erp_cible": "2841000",
+                "role_comptable_a_valider": "AMORTISSEMENT",
+            },
+        ]
+        if avec_resultat:
+            lignes.extend([
+                {
+                    "compte_source_sage": "6811000",
+                    "compte_erp_cible": "6811000",
+                    "role_comptable_a_valider": "DOTATION",
+                },
+                {
+                    "compte_source_sage": "6914000",
+                    "compte_erp_cible": "6914000",
+                    "role_comptable_a_valider": "DOTATION",
+                },
+                {
+                    "compte_source_sage": "7914000",
+                    "compte_erp_cible": "7914000",
+                    "role_comptable_a_valider": "REPRISE",
+                },
+            ])
+        return lignes
+
+    def _comptes_erp(self):
+        return [
+            {"numero": "2441000", "intitule": "Matériel de transport", "actif": True},
+            {"numero": "2841000", "intitule": "Amortissements matériel", "actif": True},
+            {"numero": "6811000", "intitule": "Dotations aux amortissements", "actif": True},
+            {"numero": "6914000", "intitule": "Dotations aux dépréciations", "actif": True},
+            {"numero": "7914000", "intitule": "Reprises de dépréciations", "actif": True},
+        ]
+
+    def _ajouter_mouvements_resultat(self):
+        lignes = [
+            ("6811000", "Dotations aux amortissements", 0, "1250", "1250", "0"),
+            ("6914000", "Dotations aux dépréciations", 0, "300", "300", "0"),
+            ("7914000", "Reprises de dépréciations", 1, "200", "0", "200"),
+        ]
+        for index, (code, intitule, sens, montant, debit, credit) in enumerate(lignes, start=5):
+            self.tables["02_comptes_generaux.csv"].append({
+                "CG_Num": code, "CG_Type": "0", "CG_Intitule": intitule, "N_Nature": "6",
+            })
+            self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+                "JO_Num": "OD", "EC_No": str(index), "EC_NoLink": "0",
+                "JM_Date": "2024-01-01", "EC_Jour": "15", "EC_Piece": "DOT-REPRISE",
+                "CG_Num": code, "EC_Sens": str(sens), "EC_Montant": montant,
+                "EC_CType": "0", "EC_ANType": "0",
+            })
+            self.tables["11_soldes_comptes_68_69_79.csv"].append({
+                "CG_Num": code, "EC_CType": "0", "nombre_lignes": "1",
+                "total_debit": debit, "total_credit": credit,
+                "solde_debit_moins_credit": str(
+                    __import__("decimal").Decimal(debit) - __import__("decimal").Decimal(credit)
+                ),
+                "date_arret": "2025-12-31",
+            })
+        self._ecrire_tous()
 
     def test_source_mae_valide_recalcule_et_verifie_les_soldes_2_28(self):
         rapport = auditer_dossier_mae(self.dossier)
@@ -327,8 +400,140 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         lignes = generer_modele_mapping_comptes(rapport)
 
         self.assertEqual([ligne["compte_source_sage"] for ligne in lignes], ["2450000", "2845000"])
+        self.assertEqual(
+            [ligne["role_source_suggere"] for ligne in lignes],
+            ["IMMOBILISATION", "AMORTISSEMENT"],
+        )
         self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in lignes))
+        self.assertTrue(all(ligne["role_comptable_a_valider"] == "" for ligne in lignes))
         self.assertTrue(all(ligne["validation"] == "A_VALIDER" for ligne in lignes))
+
+    def test_modele_mapping_ignore_les_comptes_de_total_non_imputables(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        rapport["comptes"]["par_code"]["2000000"] = {
+            "type": 1, "intitule": "Total immobilisations", "nature": 0,
+        }
+
+        lignes = generer_modele_mapping_comptes(rapport)
+
+        codes = {ligne["compte_source_sage"] for ligne in lignes}
+        self.assertNotIn("2000000", codes)
+        self.assertEqual(codes, {"2450000", "2845000"})
+
+    def test_mapping_valide_classes_2_68_69_79_et_conserve_les_centralisations(self):
+        self._ajouter_mouvements_resultat()
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        resultat = valider_mapping_comptes(
+            rapport, self._mapping_rempli(avec_resultat=True), self._comptes_erp(),
+        )
+
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertFalse(resultat["import_erp_autorise"])
+        self.assertEqual(resultat["nombre_comptes_source"], 5)
+        soldes = {
+            (ligne["compte_erp_cible"], ligne["ec_ctype"]): ligne
+            for ligne in resultat["soldes_par_compte_cible"]
+        }
+        self.assertEqual(soldes[("2441000", 0)]["solde_debit_moins_credit"], "25000000")
+        self.assertEqual(soldes[("2841000", 0)]["solde_debit_moins_credit"], "-5000000")
+        self.assertEqual(soldes[("6811000", 0)]["solde_debit_moins_credit"], "1250")
+        self.assertEqual(soldes[("6914000", 0)]["solde_debit_moins_credit"], "300")
+        self.assertEqual(soldes[("7914000", 0)]["solde_debit_moins_credit"], "-200")
+
+        modele = generer_modele_mapping_comptes(rapport)
+        roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
+        self.assertEqual(roles["6811000"], "DOTATION")
+        self.assertEqual(roles["6914000"], "DOTATION")
+        self.assertEqual(roles["7914000"], "REPRISE")
+
+    def test_mapping_incomplet_et_role_incompatible_sont_refuses(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = self._mapping_rempli()[:1]
+        lignes[0]["role_comptable_a_valider"] = "AMORTISSEMENT"
+
+        resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
+        texte = "\n".join(resultat["erreurs"])
+
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertIn("rôle source attendu IMMOBILISATION", texte)
+        self.assertIn("Mapping absent pour le compte Sage 2845000", texte)
+
+    def test_mapping_refuse_cible_inactive_ou_hors_classe(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = self._mapping_rempli()
+        lignes[0]["compte_erp_cible"] = "6040000"
+        comptes_erp = [
+            {"numero": "6040000", "intitule": "Achats", "actif": True},
+            {"numero": "2841000", "intitule": "Amortissements", "actif": False},
+        ]
+
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        texte = "\n".join(resultat["erreurs"])
+
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertIn("cible 6040000 incompatible avec le rôle IMMOBILISATION", texte)
+        self.assertIn("compte ERP cible inactif 2841000", texte)
+
+    def test_mapping_signale_regroupement_et_separe_ec_ctype(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        rapport["comptes"]["par_code"]["2460000"] = {
+            "type": 0, "intitule": "Autre matériel", "nature": 11,
+        }
+        rapport["soldes"]["par_compte"].extend([
+            {
+                "compte": "2450000", "ec_ctype": 1, "nombre_lignes": 1,
+                "total_debit": "750", "total_credit": "0",
+                "solde_debit_moins_credit": "750",
+            },
+            {
+                "compte": "2460000", "ec_ctype": 0, "nombre_lignes": 1,
+                "total_debit": "100", "total_credit": "0",
+                "solde_debit_moins_credit": "100",
+            },
+        ])
+        lignes = self._mapping_rempli()
+        lignes.append({
+            "compte_source_sage": "2460000",
+            "compte_erp_cible": "2441000",
+            "role_comptable_a_valider": "IMMOBILISATION",
+        })
+
+        resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
+
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any("Regroupement explicite" in texte for texte in resultat["avertissements"]))
+        soldes = {
+            (ligne["compte_erp_cible"], ligne["ec_ctype"]): ligne
+            for ligne in resultat["soldes_par_compte_cible"]
+        }
+        self.assertEqual(soldes[("2441000", 0)]["total_debit"], "25000100")
+        self.assertEqual(soldes[("2441000", 1)]["total_debit"], "750")
+
+    def test_commande_controle_mapping_rempli_contre_plan_erp_sans_import(self):
+        rapport_path = self.dossier / "rapport_mapping.json"
+        mapping_path = self.dossier / "mapping_rempli.csv"
+        with mapping_path.open("w", encoding="utf-8-sig", newline="") as flux:
+            champs = ("compte_source_sage", "compte_erp_cible", "role_comptable_a_valider")
+            ecrivain = csv.DictWriter(flux, fieldnames=champs, delimiter=";")
+            ecrivain.writeheader()
+            ecrivain.writerows(self._mapping_rempli())
+
+        sortie = StringIO()
+        with patch.object(Compte.objects, "values", return_value=self._comptes_erp()):
+            call_command(
+                "previsualiser_reprise_sage_comptabilite",
+                str(self.dossier),
+                rapport=str(rapport_path),
+                mapping_fourni=str(mapping_path),
+                stdout=sortie,
+            )
+
+        rapport = json.loads(rapport_path.read_text(encoding="utf-8"))
+        self.assertTrue(rapport["mapping_comptes"]["mapping_valide"])
+        self.assertFalse(rapport["mapping_comptes"]["import_erp_autorise"])
+        self.assertIn("Mapping contrôlé contre le plan comptable ERP", sortie.getvalue())
 
     def test_modele_mapping_inclut_soldes_28_29_absents_de_imo(self):
         rapport = auditer_dossier_mae(self.dossier)
@@ -558,3 +763,62 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         for prefixe in ("68%", "69%", "79%"):
             self.assertIn(f"e.CG_Num LIKE '{prefixe}'", sans_commentaires)
         self.assertIn("12_mouvements_analytiques_68_69_79.csv", script)
+
+class ValidationMappingSageBaseERPReelleTests(TestCase):
+    """Vérifie la commande contre les comptes d'une base Django réellement migrée."""
+
+    def test_commande_interroge_le_plan_erp_reel_sans_creer_decriture(self):
+        Compte.objects.bulk_create([
+            Compte(numero="2441000", intitule="Matériel de transport", actif=True),
+            Compte(numero="2841000", intitule="Amortissements matériel", actif=True),
+        ])
+        temporaire = tempfile.TemporaryDirectory()
+        self.addCleanup(temporaire.cleanup)
+        dossier = Path(temporaire.name)
+        for nom, colonnes in FICHIERS_MAE_REQUIS.items():
+            lignes = []
+            if nom == "02_comptes_generaux.csv":
+                lignes = [
+                    {"CG_Num": "2450000", "CG_Type": "0", "CG_Intitule": "Matériel", "N_Nature": "11"},
+                    {"CG_Num": "2845000", "CG_Type": "0", "CG_Intitule": "Amortissement", "N_Nature": "6"},
+                ]
+            with (dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
+                ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=";")
+                ecrivain.writeheader()
+                ecrivain.writerows(lignes)
+
+        mapping_path = dossier / "mapping_rempli.csv"
+        with mapping_path.open("w", encoding="utf-8-sig", newline="") as flux:
+            champs = ("compte_source_sage", "compte_erp_cible", "role_comptable_a_valider")
+            ecrivain = csv.DictWriter(flux, fieldnames=champs, delimiter=";")
+            ecrivain.writeheader()
+            ecrivain.writerows([
+                {
+                    "compte_source_sage": "2450000",
+                    "compte_erp_cible": "2441000",
+                    "role_comptable_a_valider": "IMMOBILISATION",
+                },
+                {
+                    "compte_source_sage": "2845000",
+                    "compte_erp_cible": "2841000",
+                    "role_comptable_a_valider": "AMORTISSEMENT",
+                },
+            ])
+
+        rapport_path = dossier / "rapport.json"
+        sortie = StringIO()
+        call_command(
+            "previsualiser_reprise_sage_comptabilite",
+            str(dossier),
+            rapport=str(rapport_path),
+            mapping_fourni=str(mapping_path),
+            stdout=sortie,
+        )
+
+        rapport = json.loads(rapport_path.read_text(encoding="utf-8"))
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertTrue(rapport["mapping_comptes"]["mapping_valide"])
+        self.assertEqual(rapport["mapping_comptes"]["nombre_comptes_mappes"], 2)
+        self.assertFalse(rapport["import_erp_autorise"])
+        self.assertEqual(Compte.objects.count(), 2)
+
