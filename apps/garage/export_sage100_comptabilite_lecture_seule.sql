@@ -125,7 +125,7 @@ SELECT
     e.JO_Num,
     e.EC_No,
     ISNULL(e.EC_NoLink, 0) AS EC_NoLink,
-    cible.EC_No AS EC_NoLinkCible,
+    origine.EC_No AS EC_NoLinkOrigine,
     e.JM_Date,
     e.EC_Jour,
     DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) AS date_comptable,
@@ -141,8 +141,8 @@ SELECT
     ISNULL(e.EC_ANType, 0) AS EC_ANType,
     e.EC_Cloture
 FROM dbo.F_ECRITUREC AS e
-LEFT JOIN dbo.F_ECRITUREC AS cible
-    ON cible.EC_No = e.EC_NoLink
+LEFT JOIN dbo.F_ECRITUREC AS origine
+    ON origine.EC_No = e.EC_NoLink
    AND ISNULL(e.EC_NoLink, 0) <> 0
 WHERE e.CG_Num LIKE '2%'
   AND (
@@ -207,14 +207,14 @@ ORDER BY e.CG_Num, e.JM_Date, e.EC_No, a.N_Analytique, a.EA_Ligne;
 -- Le périmètre est distinct des comptes patrimoniaux ; EC_No reste globalement unique.
 SELECT
     e.JO_Num, e.EC_No, ISNULL(e.EC_NoLink, 0) AS EC_NoLink,
-    cible.EC_No AS EC_NoLinkCible, e.JM_Date, e.EC_Jour,
+    origine.EC_No AS EC_NoLinkOrigine, e.JM_Date, e.EC_Jour,
     DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) AS date_comptable,
     e.EC_Date, e.EC_Piece, e.EC_RefPiece, e.CG_Num, e.CT_Num, e.EC_Intitule,
     e.EC_Sens, e.EC_Montant, ISNULL(e.EC_CType, 0) AS EC_CType,
     ISNULL(e.EC_ANType, 0) AS EC_ANType, e.EC_Cloture
 FROM dbo.F_ECRITUREC AS e
-LEFT JOIN dbo.F_ECRITUREC AS cible
-    ON cible.EC_No = e.EC_NoLink
+LEFT JOIN dbo.F_ECRITUREC AS origine
+    ON origine.EC_No = e.EC_NoLink
    AND ISNULL(e.EC_NoLink, 0) <> 0
 WHERE (e.CG_Num LIKE '68%' OR e.CG_Num LIKE '69%' OR e.CG_Num LIKE '79%')
   AND (@DateArret IS NULL OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret)

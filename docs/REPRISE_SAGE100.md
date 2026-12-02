@@ -166,9 +166,9 @@ soldes.csv ← F_ECRITUREC
 
 ## Immobilisations historiques — rapprochement .IMO / .MAE
 
-Dans Sage 100, `EC_NoLink` non nul référence le `EC_No` de l'écriture d'à-nouveau générée ; ce champ n'est pas unique et plusieurs lignes sources peuvent donc partager la même cible. L'export `.MAE` réalise une auto-jointure en lecture seule sur `F_ECRITUREC` et ajoute `EC_NoLinkCible`. Le pré-contrôle refuse un lien orphelin, une cible différente de la référence ou une cible présente alors que `EC_NoLink=0`. Il ne suppose jamais qu'un lien est unique et conserve les références vérifiées dans le rapport.
+Dans Sage 100, une écriture de report à nouveau porte `EC_NoLink`, qui renvoie au `EC_No` de l'écriture d'origine (N-1) reportée. Ce champ n'est pas unique : plusieurs écritures de report peuvent référencer une même écriture d'origine. L'export `.MAE` réalise une auto-jointure en lecture seule sur `F_ECRITUREC` (`origine.EC_No = e.EC_NoLink`) et ajoute `EC_NoLinkOrigine`. Le pré-contrôle refuse un lien orphelin, une référence différente du `EC_No` retrouvé ou une origine renseignée alors que `EC_NoLink=0`. Il conserve les références vérifiées sans imposer d'unicité artificielle.
 
-Référence Sage : [Structure de la table F_ECRITUREC, champ EC_NoLink](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=107).
+Références Sage : [Structure des bases Sage 100 V12.25, champ EC_NoLink, pages 104–108](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=260804122453677#page=107) ; [réponse vérifiée sur le lien entre report à nouveau et écriture d'origine](https://communityhub.sage.com/fr/sage-100/f/discussion-generale/246340/lien-entre-les-ecritures-de-report-a-nouveau-et-son-ecriture-d-origine).
 
 Le pré-contrôle en lecture seule du parc immobilisé et du grand livre comptable est décrit dans [le guide de reprise des immobilisations Sage 100](retour/GPT_REPRISE_SAGE_MAE_2026-12-01.md). Le guide précise le script SQL, les huit exports, les commandes de contrôle, les limites de version et les conditions préalables à l'import transactionnel.
 

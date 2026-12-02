@@ -30,7 +30,7 @@ FICHIERS_MAE_REQUIS = {
         "CG_Num", "N_Analytique", "CA_Num", "CG_ATRepart", "CG_AVRepart",
     ),
     "06_mouvements_comptes_2_28.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece",
+        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkOrigine", "JM_Date", "EC_Jour", "EC_Piece",
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "07_soldes_comptes_2_28.csv": (
@@ -44,7 +44,7 @@ FICHIERS_MAE_REQUIS = {
         "EA_Montant", "EA_Quantite",
     ),
     "10_mouvements_comptes_68_69_79.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece",
+        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkOrigine", "JM_Date", "EC_Jour", "EC_Piece",
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "11_soldes_comptes_68_69_79.csv": (
@@ -96,37 +96,37 @@ def _montants_equivalents(a: Decimal, b: Decimal) -> bool:
 
 
 def _auditer_lien_historique(ligne, nom_fichier, index, erreurs):
-    """Vérifie la cible réelle d'un lien d'à-nouveau exporté par Sage."""
+    """Vérifie l'écriture d'origine référencée par un report à nouveau Sage."""
     brut_lien = str(ligne.get("EC_NoLink", "") or "").strip()
     if not brut_lien:
         erreurs.append(f"{nom_fichier} ligne {index} : EC_NoLink absent.")
         return None
     lien = _entier(brut_lien, f"{nom_fichier} EC_NoLink", erreurs, index)
-    cible = _entier(
-        ligne.get("EC_NoLinkCible", ""),
-        f"{nom_fichier} EC_NoLinkCible",
+    origine = _entier(
+        ligne.get("EC_NoLinkOrigine", ""),
+        f"{nom_fichier} EC_NoLinkOrigine",
         erreurs,
         index,
     )
     if lien is None:
         return None
     if lien == 0:
-        if cible is not None:
+        if origine is not None:
             erreurs.append(
-                f"{nom_fichier} ligne {index} : EC_NoLinkCible doit être vide lorsque EC_NoLink=0."
+                f"{nom_fichier} ligne {index} : EC_NoLinkOrigine doit être vide lorsque EC_NoLink=0."
             )
         return None
-    if cible is None:
+    if origine is None:
         erreurs.append(
-            f"{nom_fichier} ligne {index} : EC_NoLink {lien} ne référence aucune écriture existante dans F_ECRITUREC."
+            f"{nom_fichier} ligne {index} : EC_NoLink {lien} ne référence aucune écriture d'origine existante dans F_ECRITUREC."
         )
         return None
-    if cible != lien:
+    if origine != lien:
         erreurs.append(
-            f"{nom_fichier} ligne {index} : EC_NoLinkCible {cible} ne correspond pas à EC_NoLink {lien}."
+            f"{nom_fichier} ligne {index} : EC_NoLinkOrigine {origine} ne correspond pas à EC_NoLink {lien}."
         )
         return None
-    return {"ec_no_link": str(lien), "ec_no_link_cible": str(cible)}
+    return {"ec_no_link": str(lien), "ec_no_link_origine": str(origine)}
 
 
 def _auditer_mouvements_comptes_resultat(
@@ -258,8 +258,8 @@ def auditer_dossier_mae(
         "Les mouvements patrimoniaux de classe 2 et les mouvements de résultat 68/69/79 sont exportés séparément.",
         "Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées.",
         "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
-        "Chaque EC_NoLink non nul est vérifié contre l'EC_No cible réel de F_ECRITUREC.",
-        "EC_NoLink n'est pas unique : plusieurs écritures sources peuvent référencer le même à-nouveau.",
+        "Chaque EC_NoLink non nul d'une écriture de report est vérifié contre l'EC_No de son écriture d'origine dans F_ECRITUREC.",
+        "EC_NoLink n'est pas unique : plusieurs écritures de report peuvent référencer la même écriture d'origine.",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
         "Les cumuls économiques et dérogatoires .IMO sont comparés au crédit net des comptes 28, sans fusionner les EC_CType.",
         "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
