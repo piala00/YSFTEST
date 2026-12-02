@@ -4,7 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from apps.garage.reprise_sage_csv import FICHIERS_REQUIS, auditer_dossier
+from apps.garage.reprise_sage_csv import (
+    FICHIERS_REQUIS,
+    _repartir_amortissements_cumules,
+    auditer_dossier,
+)
 
 
 class PrevisualisationRepriseSageTests(unittest.TestCase):
@@ -446,3 +450,71 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any("CE_No dupliqué 17" in e for e in rapport["erreurs"]))
 
+
+
+class RepartitionAmortissementsCumulesSageTests(unittest.TestCase):
+    def test_cumuls_economiques_et_derogatoires_sont_groupes_par_compte(self):
+        resultat = _repartir_amortissements_cumules([
+            {
+                "IM_Code": "BUS-001",
+                "IM_Compte01": "2845000",
+                "IM_CumulMajCptaEco": "1 000 000",
+                "IM_Compte03": "2845000",
+                "IM_CumulMajCptaDerog": "200000",
+            },
+            {
+                "IM_Code": "BUS-002",
+                "IM_Compte01": "2845000",
+                "IM_CumulMajCptaEco": "3 000 000",
+                "IM_Compte03": "",
+                "IM_CumulMajCptaDerog": "0",
+            },
+        ])
+
+        compte = resultat["par_compte"]["2845000"]
+        self.assertEqual(compte["immobilisations"], 2)
+        self.assertEqual(compte["cumul_comptabilise_fcfa"], "4200000")
+        self.assertEqual(compte["par_nature"]["ECONOMIQUE"], {
+            "immobilisations": 2,
+            "cumul_comptabilise_fcfa": "4000000",
+        })
+        self.assertEqual(compte["par_nature"]["DEROGATOIRE"], {
+            "immobilisations": 1,
+            "cumul_comptabilise_fcfa": "200000",
+        })
+        self.assertEqual(resultat["erreurs"], [])
+
+    def test_cumul_non_nul_sans_compte_est_signale(self):
+        resultat = _repartir_amortissements_cumules([{
+            "IM_Code": "BUS-003",
+            "IM_Compte01": "",
+            "IM_CumulMajCptaEco": "150000",
+            "IM_Compte03": "",
+            "IM_CumulMajCptaDerog": "0",
+        }])
+
+        self.assertEqual(resultat["sans_compte"], 1)
+        self.assertEqual(resultat["par_compte"], {})
+        self.assertIn("sans IM_Compte01", resultat["erreurs"][0][1])
+
+    def test_cumul_negatif_et_compte_hors_classe_28_sont_signales(self):
+        resultat = _repartir_amortissements_cumules([
+            {
+                "IM_Code": "BUS-004",
+                "IM_Compte01": "2845000",
+                "IM_CumulMajCptaEco": "-10",
+                "IM_Compte03": "",
+                "IM_CumulMajCptaDerog": "0",
+            },
+            {
+                "IM_Code": "BUS-005",
+                "IM_Compte01": "6811000",
+                "IM_CumulMajCptaEco": "100",
+                "IM_Compte03": "",
+                "IM_CumulMajCptaDerog": "0",
+            },
+        ])
+
+        self.assertEqual(len(resultat["erreurs"]), 2)
+        self.assertIn("négatif", resultat["erreurs"][0][1])
+        self.assertIn("classe 28", resultat["erreurs"][1][1])
