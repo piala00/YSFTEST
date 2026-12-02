@@ -253,7 +253,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any(
-            "ne référence aucune écriture existante dans F_ECRITUREC" in erreur
+            "ne référence aucune écriture d'origine existante dans F_ECRITUREC" in erreur
             for erreur in rapport["erreurs"]
         ))
 
