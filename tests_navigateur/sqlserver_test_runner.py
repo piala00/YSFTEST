@@ -653,20 +653,21 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure réelle CI #1409 (2026-12-01) : shard 0 = 431 tests / 565.491s ;
-        # shard 1 = 518 tests / 449.660s. BaseSQLServerTests a coûté 65.850s sur shard 0.
-        # Son déplacement seul projette environ 499.641s / 515.510s, sans découper
-        # les classes ni leurs fixtures. Le délai GNU timeout reste 16m ; aucun test
-        # n'est retiré ni ignoré. Les créations/destructions et connexions sont mesurées
-        # séparément : elles ne constituent pas le premier goulot d'étranglement.
+        # Mesure réelle CI #1512 (2026-12-02) : shard 0 = 474 tests / 620.732s ;
+        # shard 1 = 545 tests / 433.882s. Les classes DossierGenereReelTests (44.519s)
+        # et ScenarioTroisDossiersTests (39.748s) sont transférées vers le shard 1.
+        # Projection fondée sur leurs durées mesurées : environ 536.465s / 518.149s.
+        # Les classes restent indivisibles avec leurs fixtures. Le délai GNU reste 16m ;
+        # aucun test n'est retiré ni ignoré. Créations, requêtes, connexions et transactions
+        # restent instrumentées séparément.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 0,
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 0,
             "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
-            "apps.echanges.tests.ScenarioTroisDossiersTests": 0,
+            "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
             "apps.echanges.tests_imprevus_voyage.ImprevusTroisDossiersTests": 1,
         }

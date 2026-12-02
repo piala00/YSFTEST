@@ -15,16 +15,16 @@ class SqlServerShardAssignmentTests(unittest.TestCase):
         classes = (
             "apps.transport.tests.SimulationPlusieursMoisTests",
             "apps.transport.tests.SimulationLongueTransactionTests",
-            "apps.core.tests_dossiers_parcours.DossierGenereReelTests",
             "apps.core.tests_base_donnees.BaseSQLiteTests",
-            "apps.echanges.tests.ScenarioTroisDossiersTests",
         )
         for class_name in classes:
             with self.subTest(class_name=class_name):
                 self.assertEqual(shard_for_class(class_name, 2), 0)
 
-    def test_synchronisation_et_imprevus_restent_sur_shard_1(self):
+    def test_dossiers_multi_agences_et_synchronisation_restent_sur_shard_1(self):
         classes = (
+            "apps.core.tests_dossiers_parcours.DossierGenereReelTests",
+            "apps.echanges.tests.ScenarioTroisDossiersTests",
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests",
             "apps.echanges.tests_imprevus_voyage.ImprevusTroisDossiersTests",
         )
