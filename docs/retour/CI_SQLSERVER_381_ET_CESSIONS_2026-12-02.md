@@ -105,3 +105,7 @@ La CI #1553 valide le parent `a0f1a363`, pas les commits `a015e76` et `628103a`.
 La CI #1603 a exécuté le nouveau test de contrat et a correctement échoué : le SELECT utilise aussi `CE_Date`, qui n'était pas encore dans la liste des gardes `COL_LENGTH`. Le test a ainsi révélé une omission réelle au lieu de laisser passer un schéma incomplet.
 
 Correctif publié dans `3ac0c538126b25e137b6e63b901a5ab54417a5fe` : ajout de `COL_LENGTH('dbo.F_CESSION', 'CE_Date')`. La suite complète doit être relancée sur le nouveau HEAD ; le résultat de #1603 reste un échec attendu du commit précédent `2ee66b4`, pas une validation du correctif.
+
+## 8. Déclenchement de validation
+
+La branche `ccr-5592a371-fusjt2` est déjà la tête de la PR brouillon #42 vers `main`. Le déclencheur push spécifique à cette branche a été retiré afin d'éviter deux suites SQL Server concurrentes (push + pull_request) sur le même SHA. La validation complète passe par la PR #42 ; elle reste ouverte en brouillon et ne sera pas fusionnée dans ce chantier.
