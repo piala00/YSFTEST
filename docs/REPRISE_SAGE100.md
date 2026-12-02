@@ -237,3 +237,27 @@ Le rapport .MAE conserve les codes numériques et ajoute `types_a_nouveau` avec 
 Les comptes, montants, `EC_CType` et liens `EC_NoLink` restent contrôlés séparément. Le libellé ne déclenche aucune conversion ni aucune écriture. Une valeur hors domaine reste une erreur de contrôle, et n'est jamais reclassée automatiquement.
 
 Référence : [Sage 100 V12.25 — Structure des bases, champ EC_ANType, pages 104–108 (actualisation juillet 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=260804122453677#page=105).
+
+
+## Cessions Sage — montants, natures et statut comptable
+
+Le fichier `27_cessions.csv` conserve maintenant les champs documentés de la table Sage `F_CESSION` :
+`CE_NatCess`, `CE_ValCess`, `CE_Vnc`, `CE_AmoEco`, `CE_ValueCT`, `CE_ValueLT`, `CE_TVA`,
+`CE_TVAReversee`, `CE_Regime`, `CE_Reprise`, `CE_Cloture` et `CE_MajCpta`.
+Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
+de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement.
+
+**Limite volontaire :** `CE_No` est le compteur de la table `F_CESSION`, pas `EC_No` de
+`F_ECRITUREC`. `CE_MajCpta` indique l'état de mise à jour comptable mais ne fournit pas la clé
+de l'écriture générée. Le rapport ne prétend donc pas rapprocher une cession individuellement avec
+une écriture du grand livre et ne compare pas le total historique des cessions à un solde GL.
+
+Pour le SYSCOHADA révisé, les cessions non courantes relèvent des comptes 81/82 ; les cessions
+courantes, fréquentes et récurrentes — notamment chez les transporteurs — relèvent des comptes
+654/754. Le code conserve la nature Sage et les montants sans choisir automatiquement entre ces
+comptes : la qualification dépend de la réalité de l'activité et doit être approuvée par le responsable
+comptable. Les comptes 81/82 et 654/754 ne sont pas interchangeables.
+
+Références :
+- [Sage 100 — Structure de F_CESSION, champs CE_NatCess, CE_ValCess, CE_Vnc, CE_ValueCT, CE_ValueLT et CE_MajCpta (V12.10, actualisation 2026, pages 349–350)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=349).
+- [Guide d'application SYSCOHADA révisé — cessions non courantes 81/82 et cessions courantes 654/754, page 70](https://axexpertise.com/wp-content/uploads/2020/02/Guide-d-application-du-SYSCOHADA-1.pdf#page=70).
