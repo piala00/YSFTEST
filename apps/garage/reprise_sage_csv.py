@@ -32,7 +32,7 @@ FICHIERS_REQUIS = {
     "16_lieux.csv": ("LI_No",),
     "18_immobilisations.csv": (
         "IM_Code", "IM_Intitule", "FA_CodeFamille", "LI_No", "IM_ValAcq", "IM_CptImmo",
-    ) + COMPTES_IMMOBILISATION,
+    ) + COMPTES_IMMOBILISATION + ("IM_CumulMajCptaEco", "IM_CumulMajCptaDerog"),
     "20_documents.csv": ("IM_Code", "ME_Fichier"),
     "21_numeros_serie.csv": ("IM_Code", "IM_NoSerie"),
     "22_plans_amortissement.csv": ("IM_Code", "IA_TypeAmo", "IA_Annee", "IA_Taux"),
@@ -256,6 +256,94 @@ def _repartir_valeur_origine(
         "resolutions": resolutions,
         "erreurs": erreurs,
     }
+
+
+def _repartir_amortissements_cumules(lignes: list[dict[str, str]]) -> dict:
+    """Ventile les cumuls comptabilisés par compte d'amortissement Sage.
+
+    IM_CumulMajCptaEco est rattaché à IM_Compte01 (amortissement économique)
+    et IM_CumulMajCptaDerog à IM_Compte03 (amortissement dérogatoire).
+    Les montants restent séparés par nature, même si les deux rubriques
+    utilisent le même compte général.
+    """
+    definitions = (
+        ("ECONOMIQUE", "IM_Compte01", "IM_CumulMajCptaEco"),
+        ("DEROGATOIRE", "IM_Compte03", "IM_CumulMajCptaDerog"),
+    )
+    groupes = {}
+    erreurs = []
+    sans_compte = []
+
+    for numero, ligne in enumerate(lignes, start=2):
+        immobilisation = (ligne.get("IM_Code") or "").strip()
+        for nature, champ_compte, champ_montant in definitions:
+            try:
+                montant = _decimaliser(ligne.get(champ_montant, ""))
+            except ValueError as exc:
+                erreurs.append((numero, f"{champ_montant} : {exc}"))
+                continue
+            if montant < 0:
+                erreurs.append((numero, f"{champ_montant} négatif ({montant})"))
+                continue
+            if montant == 0:
+                continue
+
+            compte = (ligne.get(champ_compte) or "").strip()
+            if not compte:
+                sans_compte.append({
+                    "ligne": numero,
+                    "immobilisation": immobilisation,
+                    "nature": nature,
+                    "champ_compte": champ_compte,
+                    "cumul_fcfa": str(montant),
+                })
+                erreurs.append((
+                    numero,
+                    f"{champ_montant} non nul sans {champ_compte}; aucun compte d'amortissement ne peut être rapproché",
+                ))
+                continue
+            if not compte.startswith("28"):
+                erreurs.append((
+                    numero,
+                    f"{champ_compte} doit désigner un compte de classe 28 pour {nature} ({compte})",
+                ))
+
+            groupe = groupes.setdefault(compte, {
+                "_immobilisations": set(),
+                "cumul": Decimal("0"),
+                "par_nature": {},
+            })
+            groupe["_immobilisations"].add(immobilisation or f"LIGNE-{numero}")
+            groupe["cumul"] += montant
+            detail = groupe["par_nature"].setdefault(nature, {
+                "_immobilisations": set(),
+                "cumul": Decimal("0"),
+            })
+            detail["_immobilisations"].add(immobilisation or f"LIGNE-{numero}")
+            detail["cumul"] += montant
+
+    par_compte = {}
+    for compte, groupe in sorted(groupes.items()):
+        par_nature = {
+            nature: {
+                "immobilisations": len(detail["_immobilisations"]),
+                "cumul_comptabilise_fcfa": str(detail["cumul"]),
+            }
+            for nature, detail in sorted(groupe["par_nature"].items())
+        }
+        par_compte[compte] = {
+            "immobilisations": len(groupe["_immobilisations"]),
+            "cumul_comptabilise_fcfa": str(groupe["cumul"]),
+            "par_nature": par_nature,
+        }
+
+    return {
+        "par_compte": par_compte,
+        "sans_compte": len(sans_compte),
+        "exemples_sans_compte": sans_compte[:25],
+        "erreurs": erreurs,
+    }
+
 
 def _valeurs(lignes: list[dict[str, str]], champ: str) -> set[str]:
     return {ligne.get(champ, "").strip() for ligne in lignes if ligne.get(champ, "").strip()}
@@ -664,6 +752,7 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "La correspondance des comptes et journaux doit être validée avec la base comptable .MAE.",
         "Le rapprochement des soldes des comptes 2/28 est obligatoire avant toute reprise comptable.",
         "Le cumul DO_Dotation additionne plusieurs plans ; il ne constitue pas un total comptable comparable au grand livre.",
+        "Les cumuls IM_CumulMajCptaEco et IM_CumulMajCptaDerog sont rapprochés séparément via IM_Compte01 et IM_Compte03 ; les écarts restent indicatifs.",
         "IM_CptImmo est le compte porté par la fiche immobilisation ; FA_AEImmo est le compte par défaut de la famille, modifiable au niveau du bien. Si IM_CptImmo est vide, FA_AEImmo est présenté comme candidat à confirmer, jamais affecté automatiquement.",
         "Le solde des comptes 2/28 doit être contrôlé séparément avec le grand livre .MAE.",
         "Les dotations sont ventilées par bien, plan, exercice, état et drapeau DO_MajCpta ; les états et plans ne doivent pas être additionnés entre eux.",
@@ -696,6 +785,8 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "valeur_origine_par_compte_immo": {},
         "valeur_origine_par_compte_famille_a_confirmer": {},
         "valeur_origine_par_famille": {},
+        "amortissements_cumules_par_compte": {},
+        "amortissements_cumules_sans_compte": [],
         "resolution_comptes_immo": {},
         "immobilisations_sans_compte_immo": 0,
         "totaux_source_fcfa": {"valeur_origine_brute": "0", "dotations_tous_plans_brutes_non_comparables": "0"},
@@ -893,6 +984,12 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
             f"{avec_defaut} compte(s) FA_AEImmo de famille proposé(s) à confirmer manuellement, "
             f"{sans_defaut} sans compte de famille. Aucune affectation automatique."
         )
+    amortissements = _repartir_amortissements_cumules(actifs)
+    rapport["amortissements_cumules_par_compte"] = amortissements["par_compte"]
+    rapport["amortissements_cumules_sans_compte"] = amortissements["exemples_sans_compte"]
+    for index, message in amortissements["erreurs"]:
+        erreurs.append(f"18_immobilisations.csv ligne {index} : {message}.")
+
     rapport["totaux_source_fcfa"] = {
         "valeur_origine_brute": str(total_origine),
         "dotations_tous_plans_brutes_non_comparables": rapport["dotations"]["montant_total_tous_plans_non_comparable"],
