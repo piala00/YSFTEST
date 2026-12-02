@@ -653,10 +653,10 @@ def shard_for_class(key, count):
         raise ValueError("nombre de shards invalide")
     assigned = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big") % count
     if count == 2:
-        # Mesure réelle CI #1512 (2026-12-02) : shard 0 = 474 tests / 620.732s ;
-        # shard 1 = 545 tests / 433.882s. Les classes DossierGenereReelTests (44.519s)
-        # et ScenarioTroisDossiersTests (39.748s) sont transférées vers le shard 1.
-        # Projection fondée sur leurs durées mesurées : environ 536.465s / 518.149s.
+        # Mesure réelle CI #1569 (2026-12-02) : shard 0 = 499 tests / 532.020s ;
+        # shard 1 = 562 tests / 672.270s. BaseSQLServerTests a pris 76.859s sur le shard 1.
+        # Le déplacer seul vers le shard 0 projette environ 608.879s / 595.411s,
+        # sans surcharger le shard 0 avec les autres classes lourdes du shard 1.
         # Les classes restent indivisibles avec leurs fixtures. Le délai GNU reste 16m ;
         # aucun test n'est retiré ni ignoré. Créations, requêtes, connexions et transactions
         # restent instrumentées séparément.
@@ -665,7 +665,7 @@ def shard_for_class(key, count):
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 0,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
