@@ -242,10 +242,12 @@ Référence : [Sage 100 V12.25 — Structure des bases, champ EC_ANType, pages 1
 ## Cessions Sage — montants, natures et statut comptable
 
 Le fichier `27_cessions.csv` conserve maintenant les champs documentés de la table Sage `F_CESSION` :
-`CE_NatCess`, `CE_ValCess`, `CE_Vnc`, `CE_AmoEco`, `CE_ValueCT`, `CE_ValueLT`, `CE_TVA`,
+`CE_Quantite` (quantité cédée, numérique réel double), `CE_NatCess`, `CE_ValCess`, `CE_Vnc`, `CE_AmoEco`, `CE_ValueCT`, `CE_ValueLT`, `CE_TVA`,
 `CE_TVAReversee`, `CE_Regime`, `CE_Reprise`, `CE_Cloture` et `CE_MajCpta`.
 Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
-de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement.
+de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. La quantité cédée est
+conservée par événement et cumulée séparément par immobilisation, nature et statut comptable ; elle
+n'est jamais ajoutée aux montants en FCFA. Les quantités fractionnaires restent décimales.
 Le manuel de structure Sage documente le domaine numérique 0 à 9 de `CE_NatCess`, mais pas le libellé de chaque code ; le rapport conserve donc le code brut sans lui attribuer une signification non vérifiée.
 
 **Limite volontaire :** `CE_No` est le compteur de la table `F_CESSION`, pas `EC_No` de
@@ -260,5 +262,5 @@ comptes : la qualification dépend de la réalité de l'activité et doit être 
 comptable. Les comptes 81/82 et 654/754 ne sont pas interchangeables.
 
 Références :
-- [Sage 100 — Structure de F_CESSION, champs CE_NatCess, CE_ValCess, CE_Vnc, CE_ValueCT, CE_ValueLT et CE_MajCpta (V12.10, actualisation 2026, pages 349–350)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=349).
+- [Sage 100 — Structure de F_CESSION, champ CE_Quantite (quantité cédée, réel double) et champs de cession (V12.10, actualisation 2026, pages 349–351)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=349).
 - [Guide d'application SYSCOHADA révisé — cessions non courantes 81/82 et cessions courantes 654/754, page 70](https://axexpertise.com/wp-content/uploads/2020/02/Guide-d-application-du-SYSCOHADA-1.pdf#page=70).
