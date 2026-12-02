@@ -148,3 +148,12 @@ La compatibilité des anciens mappings est conservée sans autoriser de permutat
 - `REPRISE_DEPRECIATION` et `REPRISE_PROVISION_DEPRECIATION` restent acceptés pour 791/797, mais la cible doit garder exactement la racine source (791→791, 797→797).
 
 Les deux validateurs (.MAE et mapping dédié) appliquent cette contrainte. Les tests couvrent l'acceptation des alias historiques, l'avertissement de modernisation et le refus des cibles croisées. Les imports et écritures restent désactivés.
+
+
+## Mise à jour du 2 décembre 2026 — cible EC_NoLink sans orientation présumée
+
+Le contrôle ne nomme plus la cible « origine » par défaut. Le manuel officiel Sage 100 V12.25 (actualisation juillet 2026, pages 104–110) décrit un enregistrement qui pointe vers l'écriture d'à-nouveau générée ; une réponse vérifiée de Sage Community décrit le lien depuis le report vers l'écriture d'origine. Le CSV produit par le nouveau script utilise donc `EC_NoLinkCible` et `EC_ANTypeCible`. Le validateur vérifie l'existence de la cible et son identifiant, conserve son type, mais laisse `orientation_lien=non_deduite`.
+
+Les exports historiques avec `EC_NoLinkOrigine` restent acceptés comme alias de compatibilité. Ils ne sont plus interprétés comme une preuve du sens du lien. Les tests couvrent les deux orientations, la cible orpheline, la cible incohérente, un `EC_ANTypeCible` hors domaine et la lecture d'un ancien CSV. Le SQL reste strictement en lecture seule et le nombre de jeux de résultats ne change pas.
+
+Référence officielle : https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=260804122453677#page=107

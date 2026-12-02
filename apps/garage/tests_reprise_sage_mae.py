@@ -99,29 +99,46 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
     def tearDown(self):
         self.temporaire.cleanup()
 
-    def _ecrire_tous(self, separateur=";"):
+    def _ecrire_tous(self, separateur=";", schema_legacy=False):
         for nom, colonnes in FICHIERS_MAE_REQUIS.items():
+            colonnes_export = list(colonnes)
             if nom in {
                 "06_mouvements_comptes_2_28.csv",
                 "10_mouvements_comptes_68_69_79.csv",
             }:
-                # Sur une ligne de report, EC_NoLink référence l'écriture d'origine (N-1).
                 par_numero = {
                     str(source.get("EC_No", "") or "").strip(): source
                     for source in self.tables[nom]
                     if str(source.get("EC_No", "") or "").strip()
                 }
+                if schema_legacy:
+                    colonnes_export.append("EC_NoLinkOrigine")
+                else:
+                    colonnes_export.extend(("EC_NoLinkCible", "EC_ANTypeCible"))
                 for ligne in self.tables[nom]:
                     lien = str(ligne.get("EC_NoLink", "") or "").strip()
-                    origine = par_numero.get(lien)
-                    ligne.setdefault(
-                        "EC_NoLinkOrigine",
-                        str(origine.get("EC_No", "")) if origine else "",
-                    )
+                    cible = par_numero.get(lien)
+                    if schema_legacy:
+                        ligne.setdefault(
+                            "EC_NoLinkOrigine",
+                            str(cible.get("EC_No", "")) if cible else "",
+                        )
+                    else:
+                        ligne.setdefault(
+                            "EC_NoLinkCible",
+                            str(cible.get("EC_No", "")) if cible else "",
+                        )
+                        ligne.setdefault(
+                            "EC_ANTypeCible",
+                            str(cible.get("EC_ANType", "")) if cible else "",
+                        )
             with (self.dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
-                ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
+                ecrivain = csv.DictWriter(flux, fieldnames=colonnes_export, delimiter=separateur)
                 ecrivain.writeheader()
-                ecrivain.writerows(self.tables[nom])
+                ecrivain.writerows({
+                    colonne: ligne.get(colonne, "")
+                    for colonne in colonnes_export
+                } for ligne in self.tables[nom])
 
     def _mapping_rempli(self, avec_resultat=False):
         lignes = [
@@ -242,11 +259,60 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertEqual(rapport["mouvements"]["par_type_an"], {"0": 2, "1": 2})
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no"], "3")
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link"], "1")
-        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link_origine"], "1")
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link_cible"], "1")
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_an_type_cible"], 0)
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["orientation_lien"], "non_deduite")
         self.assertEqual(rapport["mouvements"]["types_a_nouveau"], [
             {"code": 0, "libelle": "Non", "nombre": 2},
             {"code": 1, "libelle": "Écriture reprise détail", "nombre": 2},
         ])
+
+    def test_ec_nolink_resout_les_deux_orientations_sans_en_deduire_le_sens(self):
+        mouvements = self.tables["06_mouvements_comptes_2_28.csv"]
+        # La documentation Sage V12.25 décrit aussi le lien de l'écriture
+        # source vers l'écriture d'à-nouveau générée.
+        mouvements[0]["EC_NoLink"] = "3"
+        mouvements[0]["EC_NoLinkCible"] = "3"
+        mouvements[0]["EC_ANTypeCible"] = "1"
+        mouvements[2]["EC_NoLink"] = "0"
+        mouvements[2]["EC_NoLinkCible"] = ""
+        mouvements[2]["EC_ANTypeCible"] = ""
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        lien = next(
+            exemple for exemple in rapport["mouvements"]["exemples_liens"]
+            if exemple["ec_no"] == "1"
+        )
+        self.assertEqual(lien["ec_no_link_cible"], "3")
+        self.assertEqual(lien["ec_an_type_cible"], 1)
+        self.assertEqual(lien["ec_an_type_cible_libelle"], "Écriture reprise détail")
+        self.assertEqual(lien["orientation_lien"], "non_deduite")
+
+    def test_ancien_csv_ec_nolink_origine_reste_compatible(self):
+        self._ecrire_tous(schema_legacy=True)
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual(
+            rapport["mouvements"]["exemples_liens"][0]["ec_no_link_cible"],
+            "1",
+        )
+
+    def test_ec_antype_cible_hors_domaine_est_refuse(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_ANTypeCible"] = "5"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "EC_ANTypeCible hors domaine 0 à 4" in erreur
+            for erreur in rapport["erreurs"]
+        ))
 
     def test_libelles_ec_antype_couvrent_le_domaine_documente_sage(self):
         self.assertEqual(
@@ -262,38 +328,40 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
     def test_ec_nolink_orphelin_est_refuse(self):
         self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLink"] = "999"
-        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkOrigine"] = ""
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkCible"] = ""
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_ANTypeCible"] = ""
         self._ecrire_tous()
 
         rapport = auditer_dossier_mae(self.dossier)
 
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any(
-            "ne référence aucune écriture d'origine existante dans F_ECRITUREC" in erreur
+            "ne référence aucune écriture liée existante dans F_ECRITUREC" in erreur
             for erreur in rapport["erreurs"]
         ))
 
-    def test_ec_nolink_origine_differente_est_refuse(self):
-        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkOrigine"] = "4"
+    def test_ec_nolink_cible_differente_est_refusee(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkCible"] = "4"
         self._ecrire_tous()
 
         rapport = auditer_dossier_mae(self.dossier)
 
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any(
-            "ne correspond pas à EC_NoLink" in erreur
+            "EC_NoLinkCible 4 ne correspond pas à EC_NoLink 1" in erreur
             for erreur in rapport["erreurs"]
         ))
 
-    def test_ec_nolink_nul_ne_doit_pas_avoir_d_origine(self):
-        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_NoLinkOrigine"] = "1"
+    def test_ec_nolink_nul_ne_doit_pas_avoir_de_cible(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_NoLinkCible"] = "1"
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_ANTypeCible"] = "0"
         self._ecrire_tous()
 
         rapport = auditer_dossier_mae(self.dossier)
 
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any(
-            "EC_NoLinkOrigine doit être vide lorsque EC_NoLink=0" in erreur
+            "EC_NoLinkCible doit être vide lorsque EC_NoLink=0" in erreur
             for erreur in rapport["erreurs"]
         ))
 
@@ -1071,14 +1139,15 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink')", sans_commentaires)
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREA', 'EA_Ligne')", sans_commentaires)
         self.assertIn("INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No", sans_commentaires)
-        self.assertEqual(sans_commentaires.count("LEFT JOIN dbo.F_ECRITUREC AS origine"), 2)
-        self.assertIn("origine.EC_No AS EC_NoLinkOrigine", sans_commentaires)
+        self.assertEqual(sans_commentaires.count("LEFT JOIN dbo.F_ECRITUREC AS lien"), 2)
+        self.assertEqual(sans_commentaires.count("lien.EC_No AS EC_NoLinkCible"), 2)
+        self.assertEqual(sans_commentaires.count("lien.EC_ANType AS EC_ANTypeCible"), 2)
         self.assertIn("THROW 51000", sans_commentaires)
         self.assertNotRegex(
             sans_commentaires,
             r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\b",
         )
-        for champ in ("EC_NoLink", "EC_NoLinkOrigine", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
+        for champ in ("EC_NoLink", "EC_NoLinkCible", "EC_ANTypeCible", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
             self.assertIn(champ, sans_commentaires)
         for prefixe in ("68%", "69%", "79%"):
             self.assertIn(f"e.CG_Num LIKE '{prefixe}'", sans_commentaires)

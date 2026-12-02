@@ -30,7 +30,7 @@ FICHIERS_MAE_REQUIS = {
         "CG_Num", "N_Analytique", "CA_Num", "CG_ATRepart", "CG_AVRepart",
     ),
     "06_mouvements_comptes_2_28.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkOrigine", "JM_Date", "EC_Jour", "EC_Piece",
+        "JO_Num", "EC_No", "EC_NoLink", "JM_Date", "EC_Jour", "EC_Piece",
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "07_soldes_comptes_2_28.csv": (
@@ -44,7 +44,7 @@ FICHIERS_MAE_REQUIS = {
         "EA_Montant", "EA_Quantite",
     ),
     "10_mouvements_comptes_68_69_79.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkOrigine", "JM_Date", "EC_Jour", "EC_Piece",
+        "JO_Num", "EC_No", "EC_NoLink", "JM_Date", "EC_Jour", "EC_Piece",
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "11_soldes_comptes_68_69_79.csv": (
@@ -116,38 +116,73 @@ def _montants_equivalents(a: Decimal, b: Decimal) -> bool:
 
 
 def _auditer_lien_historique(ligne, nom_fichier, index, erreurs):
-    """Vérifie l'écriture d'origine référencée par un report à nouveau Sage."""
+    """Résout la cible EC_NoLink sans présumer qu'elle est l'origine ou l'à-nouveau."""
     brut_lien = str(ligne.get("EC_NoLink", "") or "").strip()
     if not brut_lien:
         erreurs.append(f"{nom_fichier} ligne {index} : EC_NoLink absent.")
         return None
     lien = _entier(brut_lien, f"{nom_fichier} EC_NoLink", erreurs, index)
-    origine = _entier(
-        ligne.get("EC_NoLinkOrigine", ""),
-        f"{nom_fichier} EC_NoLinkOrigine",
-        erreurs,
-        index,
-    )
     if lien is None:
         return None
+
+    valeurs_cibles = {}
+    for colonne in ("EC_NoLinkCible", "EC_NoLinkOrigine"):
+        brut = str(ligne.get(colonne, "") or "").strip()
+        if brut:
+            valeur = _entier(brut, f"{nom_fichier} {colonne}", erreurs, index)
+            if valeur is not None:
+                valeurs_cibles[colonne] = valeur
+    cible = valeurs_cibles.get("EC_NoLinkCible")
+    cible_legacy = valeurs_cibles.get("EC_NoLinkOrigine")
+    if cible is not None and cible_legacy is not None and cible != cible_legacy:
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_NoLinkCible et l'ancien alias "
+            f"EC_NoLinkOrigine divergent ({cible} / {cible_legacy})."
+        )
+        return None
+    if cible is None:
+        cible = cible_legacy
+
+    brut_type_cible = str(ligne.get("EC_ANTypeCible", "") or "").strip()
+    type_cible = _entier(
+        brut_type_cible, f"{nom_fichier} EC_ANTypeCible", erreurs, index
+    )
+    if brut_type_cible and type_cible is None:
+        return None
+
     if lien == 0:
-        if origine is not None:
+        if cible is not None:
             erreurs.append(
-                f"{nom_fichier} ligne {index} : EC_NoLinkOrigine doit être vide lorsque EC_NoLink=0."
+                f"{nom_fichier} ligne {index} : EC_NoLinkCible doit être vide lorsque EC_NoLink=0."
+            )
+        if type_cible is not None:
+            erreurs.append(
+                f"{nom_fichier} ligne {index} : EC_ANTypeCible doit être vide lorsque EC_NoLink=0."
             )
         return None
-    if origine is None:
+    if cible is None:
         erreurs.append(
-            f"{nom_fichier} ligne {index} : EC_NoLink {lien} ne référence aucune écriture d'origine existante dans F_ECRITUREC."
+            f"{nom_fichier} ligne {index} : EC_NoLink {lien} ne référence aucune "
+            "écriture liée existante dans F_ECRITUREC."
         )
         return None
-    if origine != lien:
+    if cible != lien:
         erreurs.append(
-            f"{nom_fichier} ligne {index} : EC_NoLinkOrigine {origine} ne correspond pas à EC_NoLink {lien}."
+            f"{nom_fichier} ligne {index} : EC_NoLinkCible {cible} ne correspond pas à EC_NoLink {lien}."
         )
         return None
-    return {"ec_no_link": str(lien), "ec_no_link_origine": str(origine)}
-
+    if type_cible is not None and type_cible not in (0, 1, 2, 3, 4):
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_ANTypeCible hors domaine 0 à 4."
+        )
+        return None
+    return {
+        "ec_no_link": str(lien),
+        "ec_no_link_cible": str(cible),
+        "ec_an_type_cible": type_cible,
+        "ec_an_type_cible_libelle": LIBELLES_EC_ANTYPE.get(type_cible),
+        "orientation_lien": "non_deduite",
+    }
 
 def _auditer_mouvements_comptes_resultat(
     tables, comptes_par_code, journaux_par_code, periodes_journaux,
@@ -257,7 +292,7 @@ def _auditer_mouvements_comptes_resultat(
     if date_arret and any(jour > _date(date_arret) for jour in dates_mouvements):
         erreurs.append(f"{nom_mouvements} : une écriture dépasse la date d'arrêt du résumé.")
     soldes_lignes = [{"compte": cle[0], "ec_ctype": cle[1], "nombre_lignes": total["nombre_lignes"], "total_debit": str(total["total_debit"]), "total_credit": str(total["total_credit"]), "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"])} for cle, total in sorted(calcules.items())]
-    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an), "avec_lien_historique": len(liens), "liens_historique_verifies": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
+    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an), "avec_lien_historique": len(liens), "liens_historique_verifies": len(liens), "liens_ec_nolink_resolus": len(liens), "orientation_lien_non_deduite": True, "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
 
 def auditer_dossier_mae(
     dossier,
@@ -278,8 +313,8 @@ def auditer_dossier_mae(
         "Les mouvements patrimoniaux de classe 2 et les mouvements de résultat 68/69/79 sont exportés séparément.",
         "Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées.",
         "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
-        "Chaque EC_NoLink non nul d'une écriture de report est vérifié contre l'EC_No de son écriture d'origine dans F_ECRITUREC.",
-        "EC_NoLink n'est pas unique : plusieurs écritures de report peuvent référencer la même écriture d'origine.",
+        "Chaque EC_NoLink non nul est résolu vers la cible EC_No existante dans F_ECRITUREC, sans présumer le sens origine/à-nouveau.",
+        "EC_NoLink n'est pas unique ; le rapport conserve la cible et son EC_ANType sans imposer d'unicité ni d'orientation.",
         "EC_ANType : 0=Non, 1=reprise détail, 2=reprise solde, 3=AN manuel, 4=AN résultat (domaine Sage 100 V12.25).",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
         "Les cumuls économiques et dérogatoires .IMO sont comparés au crédit net des comptes 28, sans fusionner les EC_CType.",
@@ -605,6 +640,8 @@ def auditer_dossier_mae(
         "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an),
         "avec_lien_historique": len(liens),
         "liens_historique_verifies": len(liens),
+        "liens_ec_nolink_resolus": len(liens),
+        "orientation_lien_non_deduite": True,
         "exemples_liens": liens[:25],
         "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None,
         "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None,
