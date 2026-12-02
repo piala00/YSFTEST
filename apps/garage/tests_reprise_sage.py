@@ -107,12 +107,12 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
             item for item in self.instructions if "FROM dbo.F_CESSION" in item
         )
         selection = re.search(
-            r"\\bSELECT\\b(.*?)\\bFROM\\s+dbo\\.F_CESSION\\b",
+            r"\bSELECT\b(.*?)\bFROM\s+dbo\.F_CESSION\b",
             instruction,
             flags=re.I | re.S,
         )
         self.assertIsNotNone(selection)
-        champs = sorted(set(re.findall(r"\\bCE_[A-Za-z0-9_]+\\b", selection.group(1))))
+        champs = sorted(set(re.findall(r"\bCE_[A-Za-z0-9_]+\b", selection.group(1))))
         self.assertGreaterEqual(len(champs), 15)
         for champ in champs:
             with self.subTest(champ=champ):
