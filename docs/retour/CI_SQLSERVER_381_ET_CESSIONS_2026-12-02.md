@@ -109,3 +109,16 @@ Correctif publié dans `3ac0c538126b25e137b6e63b901a5ab54417a5fe` : ajout de `CO
 ## 8. Déclenchement de validation
 
 La branche `ccr-5592a371-fusjt2` est déjà la tête de la PR brouillon #42 vers `main`. Le déclencheur push spécifique à cette branche a été retiré afin d'éviter deux suites SQL Server concurrentes (push + pull_request) sur le même SHA. La validation complète passe par la PR #42 ; elle reste ouverte en brouillon et ne sera pas fusionnée dans ce chantier.
+
+
+## Rééquilibrage mesuré après la CI #1609
+
+La CI #1609 (2 décembre 2026, HEAD `8c9021ae781682e921c450415fe84633a7492164`) a mesuré :
+
+- shard 0 : 500 tests en 528,861 s ;
+- shard 1 : 560 tests en 650,276 s ;
+- `apps.core.tests_base_donnees.BaseSQLServerTests.test_sqlite_vers_sqlserver_puis_gestion_et_retour` : 73,765 s sur le shard 1.
+
+Le scénario de migration SQL Server reste indivisible avec ses fixtures. Son transfert vers le shard 0 projette environ 602,626 s pour le shard 0 et 576,511 s pour le shard 1, soit un écart nettement réduit. La commande GNU conserve strictement la limite de 16 minutes : aucun test n'est supprimé, ignoré ou raccourci.
+
+La CI #1609 a aussi confirmé la création de la base en 28,702 s, sa destruction en 3,745 s, 110 ouvertures de connexion pour 0,301 s cumulées et 273 995 exécutions SQL en 194,854 s sur le shard 1. Les connexions ne constituent donc pas le goulot principal.

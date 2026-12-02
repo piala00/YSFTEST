@@ -13,17 +13,16 @@ shard_for_class = MODULE.shard_for_class
 
 
 class SqlServerPartitionTests(unittest.TestCase):
-    def test_classes_couteuses_reparties_selon_mesures_ci_1512(self):
+    def test_classes_couteuses_reparties_selon_mesures_ci_1609(self):
         attendus = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 0,
-            # La mesure CI #1409 avait identifié BaseSQLServerTests comme coûteuse
-            # sur le shard 0 ; son affectation au shard 1 est conservée.
-            # La mesure CI #1512 justifie aussi le transfert des deux scénarios
-            # multi-agences ci-dessus vers le shard 1, sans découper leurs classes.
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            # CI #1609 : BaseSQLServerTests a duré 73,765 s sur le shard 1.
+            # Son transfert équilibre la mesure 528,861 s / 650,276 s vers
+            # environ 602,626 s / 576,511 s, sans découper ses fixtures.
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,

@@ -5,10 +5,10 @@ from tests_navigateur.sqlserver_test_runner import shard_for_class
 
 
 class SqlServerShardAssignmentTests(unittest.TestCase):
-    def test_migration_sqlserver_lourde_est_deplacee_vers_shard_1(self):
+    def test_migration_sqlserver_lourde_est_deplacee_vers_shard_0(self):
         self.assertEqual(
             shard_for_class("apps.core.tests_base_donnees.BaseSQLServerTests", 2),
-            1,
+            0,
         )
 
     def test_simulations_et_dossiers_generes_restent_sur_shard_0(self):

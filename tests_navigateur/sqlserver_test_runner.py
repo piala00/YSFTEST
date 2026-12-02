@@ -657,15 +657,16 @@ def shard_for_class(key, count):
         # shard 1 = 545 tests / 433.882s. Les classes DossierGenereReelTests (44.519s)
         # et ScenarioTroisDossiersTests (39.748s) sont transférées vers le shard 1.
         # Projection fondée sur leurs durées mesurées : environ 536.465s / 518.149s.
-        # Les classes restent indivisibles avec leurs fixtures. Le délai GNU reste 16m ;
-        # aucun test n'est retiré ni ignoré. Créations, requêtes, connexions et transactions
-        # restent instrumentées séparément.
+        # CI #1609 (2 décembre 2026) : shard 0 = 500 tests / 528,861 s ;
+        # shard 1 = 560 tests / 650,276 s. BaseSQLServerTests a pris 73,765 s sur le shard 1.
+        # Son transfert vers le shard 0 projette environ 602,626 s / 576,511 s.
+        # Les classes restent indivisibles ; délai GNU 16m inchangé, aucun test ignoré.
         overrides = {
             "apps.transport.tests.SimulationPlusieursMoisTests": 0,
             "apps.transport.tests.SimulationLongueTransactionTests": 0,
             "apps.core.tests_dossiers_parcours.DossierGenereReelTests": 1,
             "apps.core.tests_base_donnees.BaseSQLiteTests": 0,
-            "apps.core.tests_base_donnees.BaseSQLServerTests": 1,
+            "apps.core.tests_base_donnees.BaseSQLServerTests": 0,
             "apps.core.tests_administration_onglets.AdministrationOngletsTests": 1,
             "apps.echanges.tests.ScenarioTroisDossiersTests": 1,
             "apps.echanges.tests_synchro.SynchronisationRelaisInternetTests": 1,
