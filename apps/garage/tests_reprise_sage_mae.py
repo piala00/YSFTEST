@@ -111,11 +111,13 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 "compte_source_sage": "2450000",
                 "compte_erp_cible": "2441000",
                 "role_comptable_a_valider": "IMMOBILISATION",
+                "validation": "VALIDE",
             },
             {
                 "compte_source_sage": "2845000",
                 "compte_erp_cible": "2841000",
                 "role_comptable_a_valider": "AMORTISSEMENT",
+                "validation": "VALIDE",
             },
         ]
         if avec_resultat:
@@ -124,16 +126,19 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                     "compte_source_sage": "6811000",
                     "compte_erp_cible": "6811000",
                     "role_comptable_a_valider": "DOTATION",
+                    "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "6914000",
                     "compte_erp_cible": "6914000",
                     "role_comptable_a_valider": "DOTATION",
+                    "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "7914000",
                     "compte_erp_cible": "7914000",
                     "role_comptable_a_valider": "REPRISE",
+                    "validation": "VALIDE",
                 },
             ])
         return lignes
@@ -459,6 +464,33 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         self.assertFalse(resultat["mapping_valide"])
         self.assertIn("rôle source attendu IMMOBILISATION", texte)
+        self.assertIn("Mapping absent pour le compte Sage 2845000", texte)
+
+    def test_mapping_refuse_une_ligne_non_validee_humainement(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = self._mapping_rempli()
+        lignes[0]["validation"] = "A_VALIDER"
+
+        resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
+
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any(
+            "validation doit être VALIDE après revue humaine" in erreur
+            for erreur in resultat["erreurs"]
+        ))
+
+    def test_mapping_refuse_source_dupliquee_et_source_inconnue(self):
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = self._mapping_rempli()
+        lignes[1]["compte_source_sage"] = "9990000"
+        lignes.append(lignes[0].copy())
+
+        resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
+        texte = "\n".join(resultat["erreurs"])
+
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertIn("compte source dupliqué 2450000", texte)
+        self.assertIn("compte source inconnu 9990000", texte)
         self.assertIn("Mapping absent pour le compte Sage 2845000", texte)
 
     def test_mapping_refuse_cible_inactive_ou_hors_classe(self):
@@ -799,11 +831,13 @@ class ValidationMappingSageBaseERPReelleTests(TestCase):
                     "compte_source_sage": "2450000",
                     "compte_erp_cible": "2441000",
                     "role_comptable_a_valider": "IMMOBILISATION",
+                    "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "2845000",
                     "compte_erp_cible": "2841000",
                     "role_comptable_a_valider": "AMORTISSEMENT",
+                    "validation": "VALIDE",
                 },
             ])
 
