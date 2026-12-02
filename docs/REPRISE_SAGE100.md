@@ -166,6 +166,10 @@ soldes.csv ← F_ECRITUREC
 
 ## Immobilisations historiques — rapprochement .IMO / .MAE
 
+Le champ `EC_NoLink` relie une écriture à une autre écriture de `F_ECRITUREC`, mais le rapport ne doit pas présumer le sens de ce lien. Le manuel officiel Sage 100 V12.25 (actualisation juillet 2026, pages 104–110) décrit, pour une écriture donnée, le lien vers l'écriture d'à-nouveau générée. Une réponse vérifiée de Sage Community décrit le lien depuis l'écriture de report vers l'écriture d'origine. Pour ne pas transformer cette différence de contexte en hypothèse métier, l'export `.MAE` expose désormais `EC_NoLinkCible` et `EC_ANTypeCible` après auto-jointure en lecture seule (`lien.EC_No = e.EC_NoLink`). Le pré-contrôle vérifie que la cible existe, que son identifiant correspond à `EC_NoLink` et que son `EC_ANType` est dans le domaine 0 à 4 lorsqu'il est fourni. Il conserve la direction comme « non déduite » ; il n'affirme pas que la cible est nécessairement l'origine. Les anciens CSV contenant `EC_NoLinkOrigine` restent acceptés comme alias historique de la cible, sans interprétation sémantique.
+
+`EC_NoLink` n'est pas unique ; aucune unicité n'est imposée. Références : [manuel officiel Sage 100 V12.25, actualisation juillet 2026, champ EC_NoLink et EC_ANType, pages 104–110](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=260804122453677#page=107) ; [réponse vérifiée Sage Community sur le report à nouveau et l'écriture d'origine](https://communityhub.sage.com/fr/sage-100/f/discussion-generale/246340/lien-entre-les-ecritures-de-report-a-nouveau-et-son-ecriture-d-origine).
+
 Le pré-contrôle en lecture seule du parc immobilisé et du grand livre comptable est décrit dans [le guide de reprise des immobilisations Sage 100](retour/GPT_REPRISE_SAGE_MAE_2026-12-01.md). Le guide précise le script SQL, les huit exports, les commandes de contrôle, les limites de version et les conditions préalables à l'import transactionnel.
 
 ## Rattachements hiérarchiques des immobilisations Sage
@@ -191,39 +195,68 @@ aux classes attendues. Il ne déduit jamais un compte cible.
 | `AMORTISSEMENT` | 28 | Amortissements cumulés |
 | `DEPRECIATION` | 29 | Dépréciations cumulées |
 | `DOTATION_AMORTISSEMENT` (alias historique `DOTATION`) | 68 | Dotations aux amortissements |
-| `DOTATION_PROVISION` | 69 | Dotations aux provisions et dépréciations |
-| `REPRISE_PROVISION_DEPRECIATION` (alias historique `REPRISE_DEPRECIATION`) | 791 ou 797 | Reprises de provisions/dépréciations |
+| `DOTATION_PROVISION_EXPLOITATION` | 691 | Dotations aux provisions et dépréciations d’exploitation |
+| `DOTATION_PROVISION_FINANCIERE` | 697 | Dotations aux provisions et dépréciations financières |
+| `DOTATION_PROVISION` (alias historique) | 691 ou 697 | Compatibilité des anciens mappings uniquement |
+| `REPRISE_PROVISION_DEPRECIATION_EXPLOITATION` | 791 | Reprises de provisions et dépréciations d'exploitation |
+| `REPRISE_PROVISION_DEPRECIATION_FINANCIERE` | 797 | Reprises de provisions et dépréciations financières |
+| `REPRISE_PROVISION_DEPRECIATION` (alias historiques `REPRISE_DEPRECIATION`) | 791 ou 797 | Compatibilité des anciens mappings uniquement |
 | `REPRISE_AMORTISSEMENT` | 798 | Reprises d'amortissements |
 | `REPRISE_SUBVENTION` | 799 | Reprises de subventions d'investissement |
 | `AUTRE` | sans préfixe imposé | Exception explicitement approuvée et justifiée |
 
 Les comptes 68, 69 et 79 ne sont pas interchangeables : le compte 68 concerne les dotations aux amortissements ;
-le 69 les dotations aux provisions et dépréciations ; le 79 les reprises, avec distinction des subdivisions 791/797,
-798 et 799. Le validateur refuse notamment qu'un compte 798 ou 799 soit présenté comme une reprise 791/797.
+le 69 les dotations aux provisions et dépréciations ; au sein du compte 79, le 791 concerne les reprises
+d'exploitation et le 797 les reprises financières. Les comptes 798 et 799 restent distincts pour les reprises
+d'amortissements et de subventions d'investissement. Le validateur refuse notamment qu'un compte 798 ou 799 soit présenté comme une reprise 791/797.
 
-Les alias `DOTATION` et `REPRISE_DEPRECIATION` restent acceptés pour les modèles existants, mais les nouveaux
-modèles doivent utiliser les rôles plus précis. La validation du mapping ne déclenche toujours aucune écriture :
+Les alias `DOTATION`, `DOTATION_PROVISION`, `REPRISE_DEPRECIATION` et `REPRISE_PROVISION_DEPRECIATION` restent acceptés pour les modèles existants, avec un avertissement. Leur cible reste liée à la racine précise du compte source : `DOTATION` est limité à 68 ; `DOTATION_PROVISION` conserve 691→691 ou 697→697 ; les alias de reprise conservent 791→791 ou 797→797. Un alias ne peut donc jamais faire passer une dotation d’exploitation en dotation financière, ni une reprise 791 en reprise 797. Les nouveaux modèles utilisent les rôles distincts 691/697 et 791/797. Un compte 69 qui ne commence ni par 691 ni par 697 ne reçoit pas de suggestion automatique : il exige une revue manuelle. La validation du mapping ne déclenche toujours aucune écriture :
 la date d'ouverture, les soldes complets, les contreparties et l'équilibre global doivent être rapprochés séparément.
 
-Références de contrôle : Guide d'application du SYSCOHADA révisé (dotations aux amortissements et provisions) ;
-Journal officiel de l'OHADA, contenu et fonctionnement du compte 79 (subdivisions 791, 797, 798 et 799).
+Référence de contrôle : Guide d'application du SYSCOHADA révisé, notamment les reprises 7913/7914 (exploitation),
+7972 (financières), 798 (amortissements) et 799 (subventions), p. 82 :
+https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pdf#page=82.
+
+
+Référence de la distinction 691/697 : Guide d'application du SYSCOHADA révisé, application sur les dépréciations (comptes 691 et 697, p. 80) et provisions pour risques et charges (comptes 6911 et 6971, p. 84–86) :
+https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pdf#page=80.
+
+
+## Lecture du type d'à-nouveau Sage (EC_ANType)
+
+Le rapport .MAE conserve les codes numériques et ajoute `types_a_nouveau` avec le libellé documenté pour chaque valeur observée :
+
+| EC_ANType | Signification Sage 100 |
+|---:|---|
+| 0 | Non (écriture hors à-nouveau) |
+| 1 | Écriture reprise détail |
+| 2 | Écriture reprise solde |
+| 3 | Écriture d'à-nouveau manuel |
+| 4 | Écriture d'à-nouveau résultat |
+
+Les comptes, montants, `EC_CType` et liens `EC_NoLink` restent contrôlés séparément. Le libellé ne déclenche aucune conversion ni aucune écriture. Une valeur hors domaine reste une erreur de contrôle, et n'est jamais reclassée automatiquement.
+
+Référence : [Sage 100 V12.25 — Structure des bases, champ EC_ANType, pages 104–108 (actualisation juillet 2026)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=260804122453677#page=105).
+
 
 ## Cessions Sage — montants, natures et statut comptable
 
 Le fichier `27_cessions.csv` conserve les champs documentés de la table Sage `F_CESSION` :
-`CE_Quantite`, `CE_NatCess`, `CE_ValCess`, `CE_Regle`, `CE_Taux`, `CE_TVA`,
-`CE_Commentaire`, `CE_No`, `CE_ValueCT`, `CE_ValueLT`, `CE_TVAReversee`,
-`CE_Vnc`, `CE_AmoEco`, `CE_AmoResidu`, `CE_Regime`, `CE_Reprise`,
-`CE_AmoEcolFRS`, `CE_Cloture` et `CE_MajCpta`.
+`CE_Quantite` (quantité cédée), `CE_NatCess`, `CE_ValCess`, `CE_Regle` (règle de TVA),
+`CE_Taux`, `CE_TVA`, `CE_Commentaire`, `CE_No`, `CE_ValueCT`, `CE_ValueLT`,
+`CE_TVAReversee`, `CE_Vnc`, `CE_AmoEco`, `CE_AmoResidu`, `CE_Regime`,
+`CE_Reprise`, `CE_AmoEcolFRS`, `CE_Cloture` et `CE_MajCpta`.
 Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
 de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. Les quantités fractionnaires
 restent décimales et séparées des montants FCFA ; les valeurs de TVA, amortissements résiduels et IFRS
-sont conservées sans être assimilées à des écritures du grand livre. Les cinq champs additionnels restent
-facultatifs à la lecture des anciens CSV, mais le script SQL actuel les sélectionne et les contrôle
+sont conservées sans être assimilées à des écritures du grand livre. Les cinq champs ajoutés à la prévisualisation
+restent facultatifs à la lecture des anciens CSV, mais le script SQL actuel les sélectionne et les contrôle
 dans le schéma Sage avant export.
-La règle de TVA est contrôlée selon le domaine Sage : 0 = aucune règle, 1 = immeuble ; le taux reste
-une valeur numérique source et n'est pas recalculé à partir du montant de TVA. Le commentaire est
-conservé tel quel.
+
+Le contrôle de la règle de TVA applique le domaine Sage documenté : 0 = aucune règle, 1 = immeuble.
+Le taux reste une valeur numérique source (il n'est pas recalculé à partir du montant de TVA).
+Le commentaire est conservé tel quel. Les amortissements résiduels et économiques IFRS sont
+totalisés séparément, sans les additionner à la VNC ni les substituer aux montants du grand livre.
 Le manuel de structure Sage documente le domaine numérique 0 à 9 de `CE_NatCess`, mais pas le libellé de chaque code ; le rapport conserve donc le code brut sans lui attribuer une signification non vérifiée.
 
 **Limite volontaire :** `CE_No` est le compteur de la table `F_CESSION`, pas `EC_No` de

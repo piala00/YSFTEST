@@ -28,7 +28,8 @@ La date d'arrêt est facultative : NULL = toutes les écritures disponibles ;
 remplacer NULL par une date ISO, par exemple '2026-12-31', pour borner les exports.
 Les comptes et mouvements de classe 2 restent détaillés. Les classes 68/69/79
 sont exportées séparément pour rapprocher dotations et reprises. EC_CType
-(normal/central) n'est jamais fusionné. EC_NoLink et EC_ANType sont conservés.
+(normal/central) n'est jamais fusionné. EC_NoLink et EC_ANType sont conservés ; la cible est exportée
+sous EC_NoLinkCible/EC_ANTypeCible, sans supposer qu'elle est toujours l'origine ou toujours l'à-nouveau.
 
 Les soldes 2/28/29 et 68/69/79 sont des soldes de grand livre, pas une valeur brute
 d'immobilisation. Le seul périmètre 68/69/79 ne permet pas de vérifier l'équilibre
@@ -124,7 +125,9 @@ ORDER BY CG_Num, N_Analytique, CA_Num;
 SELECT
     e.JO_Num,
     e.EC_No,
-    e.EC_NoLink,
+    ISNULL(e.EC_NoLink, 0) AS EC_NoLink,
+    lien.EC_No AS EC_NoLinkCible,
+    lien.EC_ANType AS EC_ANTypeCible,
     e.JM_Date,
     e.EC_Jour,
     DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) AS date_comptable,
@@ -140,6 +143,9 @@ SELECT
     ISNULL(e.EC_ANType, 0) AS EC_ANType,
     e.EC_Cloture
 FROM dbo.F_ECRITUREC AS e
+LEFT JOIN dbo.F_ECRITUREC AS lien
+    ON lien.EC_No = e.EC_NoLink
+   AND ISNULL(e.EC_NoLink, 0) <> 0
 WHERE e.CG_Num LIKE '2%'
   AND (
       @DateArret IS NULL
@@ -202,12 +208,17 @@ ORDER BY e.CG_Num, e.JM_Date, e.EC_No, a.N_Analytique, a.EA_Ligne;
 -- 10. Mouvements des comptes de dotations et reprises (classes 68, 69 et 79).
 -- Le périmètre est distinct des comptes patrimoniaux ; EC_No reste globalement unique.
 SELECT
-    e.JO_Num, e.EC_No, e.EC_NoLink, e.JM_Date, e.EC_Jour,
+    e.JO_Num, e.EC_No, ISNULL(e.EC_NoLink, 0) AS EC_NoLink,
+    lien.EC_No AS EC_NoLinkCible,
+    lien.EC_ANType AS EC_ANTypeCible, e.JM_Date, e.EC_Jour,
     DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) AS date_comptable,
     e.EC_Date, e.EC_Piece, e.EC_RefPiece, e.CG_Num, e.CT_Num, e.EC_Intitule,
     e.EC_Sens, e.EC_Montant, ISNULL(e.EC_CType, 0) AS EC_CType,
     ISNULL(e.EC_ANType, 0) AS EC_ANType, e.EC_Cloture
 FROM dbo.F_ECRITUREC AS e
+LEFT JOIN dbo.F_ECRITUREC AS lien
+    ON lien.EC_No = e.EC_NoLink
+   AND ISNULL(e.EC_NoLink, 0) <> 0
 WHERE (e.CG_Num LIKE '68%' OR e.CG_Num LIKE '69%' OR e.CG_Num LIKE '79%')
   AND (@DateArret IS NULL OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret)
 ORDER BY e.CG_Num, e.JM_Date, e.EC_Jour, e.JO_Num, e.EC_No;

@@ -14,6 +14,12 @@ from pathlib import Path
 from .reprise_sage_csv import (
     ErreurExportCSV, _decimaliser, _lire_csv, empreinte_export_csv,
 )
+from .reprise_sage_mapping import (
+    ROLES_COMPTABLES,
+    cible_compatible_source as _cible_compatible_source,
+    role_source_compte as _role_source_compte,
+    roles_compatibles_source,
+)
 
 
 FICHIERS_MAE_REQUIS = {
@@ -51,6 +57,26 @@ FICHIERS_MAE_REQUIS = {
         "EA_Montant", "EA_Quantite",
     ),
 }
+ 
+LIBELLES_EC_ANTYPE = {
+    0: "Non",
+    1: "Écriture reprise détail",
+    2: "Écriture reprise solde",
+    3: "Écriture d'AN manuel",
+    4: "Écriture d'AN résultat",
+}
+
+
+def _decrire_types_an(types_an):
+    """Associe chaque valeur EC_ANType observée à son libellé Sage documenté."""
+    return [
+        {
+            "code": int(code),
+            "libelle": LIBELLES_EC_ANTYPE.get(int(code), "Hors domaine"),
+            "nombre": nombre,
+        }
+        for code, nombre in sorted(types_an.items(), key=lambda item: int(item[0]))
+    ]
 
 
 def _cle(valeur: str) -> str:
@@ -88,6 +114,75 @@ def _montants_equivalents(a: Decimal, b: Decimal) -> bool:
     # d'un centime évite les faux écarts binaires sans masquer un écart comptable.
     return abs(a - b) <= Decimal("0.01")
 
+
+def _auditer_lien_historique(ligne, nom_fichier, index, erreurs):
+    """Résout la cible EC_NoLink sans présumer qu'elle est l'origine ou l'à-nouveau."""
+    brut_lien = str(ligne.get("EC_NoLink", "") or "").strip()
+    if not brut_lien:
+        erreurs.append(f"{nom_fichier} ligne {index} : EC_NoLink absent.")
+        return None
+    lien = _entier(brut_lien, f"{nom_fichier} EC_NoLink", erreurs, index)
+    if lien is None:
+        return None
+
+    valeurs_cibles = {}
+    for colonne in ("EC_NoLinkCible", "EC_NoLinkOrigine"):
+        brut = str(ligne.get(colonne, "") or "").strip()
+        if brut:
+            valeur = _entier(brut, f"{nom_fichier} {colonne}", erreurs, index)
+            if valeur is not None:
+                valeurs_cibles[colonne] = valeur
+    cible = valeurs_cibles.get("EC_NoLinkCible")
+    cible_legacy = valeurs_cibles.get("EC_NoLinkOrigine")
+    if cible is not None and cible_legacy is not None and cible != cible_legacy:
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_NoLinkCible et l'ancien alias "
+            f"EC_NoLinkOrigine divergent ({cible} / {cible_legacy})."
+        )
+        return None
+    if cible is None:
+        cible = cible_legacy
+
+    brut_type_cible = str(ligne.get("EC_ANTypeCible", "") or "").strip()
+    type_cible = _entier(
+        brut_type_cible, f"{nom_fichier} EC_ANTypeCible", erreurs, index
+    )
+    if brut_type_cible and type_cible is None:
+        return None
+
+    if lien == 0:
+        if cible is not None:
+            erreurs.append(
+                f"{nom_fichier} ligne {index} : EC_NoLinkCible doit être vide lorsque EC_NoLink=0."
+            )
+        if type_cible is not None:
+            erreurs.append(
+                f"{nom_fichier} ligne {index} : EC_ANTypeCible doit être vide lorsque EC_NoLink=0."
+            )
+        return None
+    if cible is None:
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_NoLink {lien} ne référence aucune "
+            "écriture liée existante dans F_ECRITUREC."
+        )
+        return None
+    if cible != lien:
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_NoLinkCible {cible} ne correspond pas à EC_NoLink {lien}."
+        )
+        return None
+    if type_cible is not None and type_cible not in (0, 1, 2, 3, 4):
+        erreurs.append(
+            f"{nom_fichier} ligne {index} : EC_ANTypeCible hors domaine 0 à 4."
+        )
+        return None
+    return {
+        "ec_no_link": str(lien),
+        "ec_no_link_cible": str(cible),
+        "ec_an_type_cible": type_cible,
+        "ec_an_type_cible_libelle": LIBELLES_EC_ANTYPE.get(type_cible),
+        "orientation_lien": "non_deduite",
+    }
 
 def _auditer_mouvements_comptes_resultat(
     tables, comptes_par_code, journaux_par_code, periodes_journaux,
@@ -155,8 +250,9 @@ def _auditer_mouvements_comptes_resultat(
             total["nombre_lignes"] += 1
             total["total_debit" if sens == 0 else "total_credit"] += montant
         types_an[str(type_an)] += 1
-        lien = (ligne.get("EC_NoLink", "") or "").strip()
-        if lien and lien not in ("0", "0.0"): liens.append({"ec_no": numero, "ec_no_link": lien, "compte": compte})
+        lien = _auditer_lien_historique(ligne, nom_mouvements, index, erreurs)
+        if lien:
+            liens.append({"ec_no": numero, "compte": compte, **lien})
     fournis, dates_arret = {}, set()
     for index, ligne in enumerate(soldes, start=2):
         compte = _cle(ligne.get("CG_Num", ""))
@@ -196,7 +292,7 @@ def _auditer_mouvements_comptes_resultat(
     if date_arret and any(jour > _date(date_arret) for jour in dates_mouvements):
         erreurs.append(f"{nom_mouvements} : une écriture dépasse la date d'arrêt du résumé.")
     soldes_lignes = [{"compte": cle[0], "ec_ctype": cle[1], "nombre_lignes": total["nombre_lignes"], "total_debit": str(total["total_debit"]), "total_credit": str(total["total_credit"]), "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"])} for cle, total in sorted(calcules.items())]
-    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "avec_lien_historique": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
+    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an), "avec_lien_historique": len(liens), "liens_historique_verifies": len(liens), "liens_ec_nolink_resolus": len(liens), "orientation_lien_non_deduite": True, "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
 
 def auditer_dossier_mae(
     dossier,
@@ -217,7 +313,9 @@ def auditer_dossier_mae(
         "Les mouvements patrimoniaux de classe 2 et les mouvements de résultat 68/69/79 sont exportés séparément.",
         "Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées.",
         "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
-        "EC_NoLink et EC_ANType sont conservés pour contrôler les reports à nouveau.",
+        "Chaque EC_NoLink non nul est résolu vers la cible EC_No existante dans F_ECRITUREC, sans présumer le sens origine/à-nouveau.",
+        "EC_NoLink n'est pas unique ; le rapport conserve la cible et son EC_ANType sans imposer d'unicité ni d'orientation.",
+        "EC_ANType : 0=Non, 1=reprise détail, 2=reprise solde, 3=AN manuel, 4=AN résultat (domaine Sage 100 V12.25).",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
         "Les cumuls économiques et dérogatoires .IMO sont comparés au crédit net des comptes 28, sans fusionner les EC_CType.",
         "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
@@ -531,14 +629,19 @@ def auditer_dossier_mae(
             else:
                 total["total_credit"] += montant
         types_an[str(type_an)] += 1
-        lien = (ligne.get("EC_NoLink", "") or "").strip()
-        if lien and lien not in ("0", "0.0"):
-            liens.append({"ec_no": numero, "ec_no_link": lien, "compte": compte})
+        lien = _auditer_lien_historique(
+            ligne, "06_mouvements_comptes_2_28.csv", index, erreurs
+        )
+        if lien:
+            liens.append({"ec_no": numero, "compte": compte, **lien})
 
     rapport["mouvements"] = {
         "nombre": len(mouvements),
-        "par_type_an": dict(sorted(types_an.items())),
+        "par_type_an": dict(sorted(types_an.items())), "types_a_nouveau": _decrire_types_an(types_an),
         "avec_lien_historique": len(liens),
+        "liens_historique_verifies": len(liens),
+        "liens_ec_nolink_resolus": len(liens),
+        "orientation_lien_non_deduite": True,
         "exemples_liens": liens[:25],
         "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None,
         "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None,
@@ -876,29 +979,7 @@ def auditer_dossier_mae(
     return rapport
 
 
-ROLES_MAPPING_SAGE = (
-    "IMMOBILISATION",
-    "AMORTISSEMENT",
-    "DEPRECIATION",
-    "DOTATION",
-    "REPRISE",
-)
-
-
-def _role_source_compte(code: str) -> str | None:
-    """Suggère un rôle par racine Sage, sans déduire le compte ERP cible."""
-    code = _cle(code)
-    if code.startswith("28"):
-        return "AMORTISSEMENT"
-    if code.startswith("29"):
-        return "DEPRECIATION"
-    if code.startswith(("68", "69")):
-        return "DOTATION"
-    if code.startswith("79"):
-        return "REPRISE"
-    if code.startswith("2"):
-        return "IMMOBILISATION"
-    return None
+ROLES_MAPPING_SAGE = tuple(sorted(ROLES_COMPTABLES))
 
 
 def _compte_sage_detail(information: dict) -> bool:
@@ -968,20 +1049,6 @@ def _code_sage_valide(code: str) -> bool:
     )
 
 
-def _cible_compatible_role(compte: str, role: str) -> bool:
-    if role == "IMMOBILISATION":
-        return compte.startswith("2") and not compte.startswith(("28", "29"))
-    if role == "AMORTISSEMENT":
-        return compte.startswith("28")
-    if role == "DEPRECIATION":
-        return compte.startswith("29")
-    if role == "DOTATION":
-        return compte.startswith("6")
-    if role == "REPRISE":
-        return compte.startswith("7")
-    return False
-
-
 def _compte_erp_actif(information: dict) -> bool:
     valeur = information.get("actif")
     return valeur is True or valeur == 1 or str(valeur).strip().lower() in {"1", "true", "yes"}
@@ -1047,16 +1114,43 @@ def valider_mapping_comptes(
             elif not _compte_sage_detail(information_source):
                 erreurs_ligne.append(f"Mapping ligne {index} : le compte Sage {source} est de type Total, non imputable.")
 
-            role_attendu = _role_source_compte(source)
+            roles_attendus = roles_compatibles_source(source)
             if role not in ROLES_MAPPING_SAGE:
                 erreurs_ligne.append(
                     f"Mapping ligne {index} : indiquez un rôle explicite parmi "
                     + ", ".join(ROLES_MAPPING_SAGE) + "."
                 )
-            elif role != role_attendu:
+            elif roles_attendus and role not in roles_attendus:
+                role_principal = _role_source_compte(source)
+                ordre_roles = (
+                    ([role_principal] if role_principal in roles_attendus else [])
+                    + sorted(roles_attendus - {role_principal})
+                )
+                attendus = " ou ".join(ordre_roles)
                 erreurs_ligne.append(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
-                    f"rôle source attendu {role_attendu}."
+                    f"rôle source attendu {attendus}."
+                )
+            role_source_precis = _role_source_compte(source)
+            if role == "DOTATION" and role_source_precis == "DOTATION_AMORTISSEMENT":
+                avertissements.append(
+                    f"Alias historique DOTATION utilisé pour {source}; "
+                    "préférer DOTATION_AMORTISSEMENT."
+                )
+            if role == "DOTATION_PROVISION" and role_source_precis in {
+                "DOTATION_PROVISION_EXPLOITATION",
+                "DOTATION_PROVISION_FINANCIERE",
+            }:
+                avertissements.append(
+                    f"Alias historique DOTATION_PROVISION utilisé pour {source}; "
+                    f"préférer {role_source_precis}."
+                )
+            if role in {"REPRISE_DEPRECIATION", "REPRISE_PROVISION_DEPRECIATION"} and role_source_precis in {
+                "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
+                "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+            }:
+                avertissements.append(
+                    f"Alias historique {role} utilisé pour {source}; préférer {role_source_precis}."
                 )
 
         if validation != "VALIDE":
@@ -1075,7 +1169,7 @@ def valider_mapping_comptes(
             else:
                 if not _compte_erp_actif(information_cible):
                     erreurs_ligne.append(f"Mapping ligne {index} : compte ERP cible inactif {cible}.")
-                if role in ROLES_MAPPING_SAGE and not _cible_compatible_role(cible, role):
+                if role in ROLES_MAPPING_SAGE and not _cible_compatible_source(source, cible, role):
                     erreurs_ligne.append(
                         f"Mapping ligne {index} : cible {cible} incompatible avec le rôle {role}."
                     )

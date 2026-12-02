@@ -152,7 +152,7 @@ class RepriseSageImmobilisationsTests(TestCase):
 
     def _ecrire_mapping(self):
         rapport_imo = auditer_dossier(self.dossier)
-        roles = {"244": "IMMOBILISATION", "2844": "AMORTISSEMENT", "6813": "DOTATION"}
+        roles = {"244": "IMMOBILISATION", "2844": "AMORTISSEMENT", "6813": "DOTATION_AMORTISSEMENT"}
         cibles = {
             "244": self.compte_immo.numero,
             "2844": self.compte_amort.numero,

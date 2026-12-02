@@ -16,6 +16,7 @@ from apps.comptabilite.models import Compte
 
 from apps.garage.reprise_sage_mae import (
     FICHIERS_MAE_REQUIS,
+    _decrire_types_an,
     auditer_dossier_mae,
     generer_modele_mapping_comptes,
     valider_mapping_comptes,
@@ -98,12 +99,46 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
     def tearDown(self):
         self.temporaire.cleanup()
 
-    def _ecrire_tous(self, separateur=";"):
+    def _ecrire_tous(self, separateur=";", schema_legacy=False):
         for nom, colonnes in FICHIERS_MAE_REQUIS.items():
+            colonnes_export = list(colonnes)
+            if nom in {
+                "06_mouvements_comptes_2_28.csv",
+                "10_mouvements_comptes_68_69_79.csv",
+            }:
+                par_numero = {
+                    str(source.get("EC_No", "") or "").strip(): source
+                    for source in self.tables[nom]
+                    if str(source.get("EC_No", "") or "").strip()
+                }
+                if schema_legacy:
+                    colonnes_export.append("EC_NoLinkOrigine")
+                else:
+                    colonnes_export.extend(("EC_NoLinkCible", "EC_ANTypeCible"))
+                for ligne in self.tables[nom]:
+                    lien = str(ligne.get("EC_NoLink", "") or "").strip()
+                    cible = par_numero.get(lien)
+                    if schema_legacy:
+                        ligne.setdefault(
+                            "EC_NoLinkOrigine",
+                            str(cible.get("EC_No", "")) if cible else "",
+                        )
+                    else:
+                        ligne.setdefault(
+                            "EC_NoLinkCible",
+                            str(cible.get("EC_No", "")) if cible else "",
+                        )
+                        ligne.setdefault(
+                            "EC_ANTypeCible",
+                            str(cible.get("EC_ANType", "")) if cible else "",
+                        )
             with (self.dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
-                ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
+                ecrivain = csv.DictWriter(flux, fieldnames=colonnes_export, delimiter=separateur)
                 ecrivain.writeheader()
-                ecrivain.writerows(self.tables[nom])
+                ecrivain.writerows({
+                    colonne: ligne.get(colonne, "")
+                    for colonne in colonnes_export
+                } for ligne in self.tables[nom])
 
     def _mapping_rempli(self, avec_resultat=False):
         lignes = [
@@ -125,19 +160,19 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 {
                     "compte_source_sage": "6811000",
                     "compte_erp_cible": "6811000",
-                    "role_comptable_a_valider": "DOTATION",
+                    "role_comptable_a_valider": "DOTATION_AMORTISSEMENT",
                     "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "6914000",
                     "compte_erp_cible": "6914000",
-                    "role_comptable_a_valider": "DOTATION",
+                    "role_comptable_a_valider": "DOTATION_PROVISION_EXPLOITATION",
                     "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "7914000",
                     "compte_erp_cible": "7914000",
-                    "role_comptable_a_valider": "REPRISE",
+                    "role_comptable_a_valider": "REPRISE_DEPRECIATION",
                     "validation": "VALIDE",
                 },
             ])
@@ -220,9 +255,115 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         rapport = auditer_dossier_mae(self.dossier)
 
         self.assertEqual(rapport["mouvements"]["avec_lien_historique"], 2)
+        self.assertEqual(rapport["mouvements"]["liens_historique_verifies"], 2)
         self.assertEqual(rapport["mouvements"]["par_type_an"], {"0": 2, "1": 2})
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no"], "3")
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link"], "1")
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link_cible"], "1")
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_an_type_cible"], 0)
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["orientation_lien"], "non_deduite")
+        self.assertEqual(rapport["mouvements"]["types_a_nouveau"], [
+            {"code": 0, "libelle": "Non", "nombre": 2},
+            {"code": 1, "libelle": "Écriture reprise détail", "nombre": 2},
+        ])
 
+    def test_ec_nolink_resout_les_deux_orientations_sans_en_deduire_le_sens(self):
+        mouvements = self.tables["06_mouvements_comptes_2_28.csv"]
+        # La documentation Sage V12.25 décrit aussi le lien de l'écriture
+        # source vers l'écriture d'à-nouveau générée.
+        mouvements[0]["EC_NoLink"] = "3"
+        mouvements[0]["EC_NoLinkCible"] = "3"
+        mouvements[0]["EC_ANTypeCible"] = "1"
+        mouvements[2]["EC_NoLink"] = "0"
+        mouvements[2]["EC_NoLinkCible"] = ""
+        mouvements[2]["EC_ANTypeCible"] = ""
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        lien = next(
+            exemple for exemple in rapport["mouvements"]["exemples_liens"]
+            if exemple["ec_no"] == "1"
+        )
+        self.assertEqual(lien["ec_no_link_cible"], "3")
+        self.assertEqual(lien["ec_an_type_cible"], 1)
+        self.assertEqual(lien["ec_an_type_cible_libelle"], "Écriture reprise détail")
+        self.assertEqual(lien["orientation_lien"], "non_deduite")
+
+    def test_ancien_csv_ec_nolink_origine_reste_compatible(self):
+        self._ecrire_tous(schema_legacy=True)
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertEqual(
+            rapport["mouvements"]["exemples_liens"][0]["ec_no_link_cible"],
+            "1",
+        )
+
+    def test_ec_antype_cible_hors_domaine_est_refuse(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_ANTypeCible"] = "5"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "EC_ANTypeCible hors domaine 0 à 4" in erreur
+            for erreur in rapport["erreurs"]
+        ))
+
+    def test_libelles_ec_antype_couvrent_le_domaine_documente_sage(self):
+        self.assertEqual(
+            _decrire_types_an({"0": 1, "1": 2, "2": 3, "3": 4, "4": 5}),
+            [
+                {"code": 0, "libelle": "Non", "nombre": 1},
+                {"code": 1, "libelle": "Écriture reprise détail", "nombre": 2},
+                {"code": 2, "libelle": "Écriture reprise solde", "nombre": 3},
+                {"code": 3, "libelle": "Écriture d'AN manuel", "nombre": 4},
+                {"code": 4, "libelle": "Écriture d'AN résultat", "nombre": 5},
+            ],
+        )
+
+    def test_ec_nolink_orphelin_est_refuse(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLink"] = "999"
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkCible"] = ""
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_ANTypeCible"] = ""
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "ne référence aucune écriture liée existante dans F_ECRITUREC" in erreur
+            for erreur in rapport["erreurs"]
+        ))
+
+    def test_ec_nolink_cible_differente_est_refusee(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkCible"] = "4"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "EC_NoLinkCible 4 ne correspond pas à EC_NoLink 1" in erreur
+            for erreur in rapport["erreurs"]
+        ))
+
+    def test_ec_nolink_nul_ne_doit_pas_avoir_de_cible(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_NoLinkCible"] = "1"
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_ANTypeCible"] = "0"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "EC_NoLinkCible doit être vide lorsque EC_NoLink=0" in erreur
+            for erreur in rapport["erreurs"]
+        ))
 
     def test_imputations_analytiques_sont_rattachees_aux_ecritures_et_plans(self):
         rapport = auditer_dossier_mae(self.dossier)
@@ -450,9 +591,220 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         modele = generer_modele_mapping_comptes(rapport)
         roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
-        self.assertEqual(roles["6811000"], "DOTATION")
-        self.assertEqual(roles["6914000"], "DOTATION")
-        self.assertEqual(roles["7914000"], "REPRISE")
+        self.assertEqual(roles["6811000"], "DOTATION_AMORTISSEMENT")
+        self.assertEqual(roles["6914000"], "DOTATION_PROVISION_EXPLOITATION")
+        self.assertEqual(roles["7914000"], "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION")
+
+    def test_alias_historique_dotation_est_borne_au_compte_68(self):
+        self._ajouter_mouvements_resultat()
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[2]["role_comptable_a_valider"] = "DOTATION"
+        resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique DOTATION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+
+    def test_mapping_distingue_dotations_exploitation_et_financieres(self):
+        self._ajouter_mouvements_resultat()
+        code_financier = "6972000"
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": code_financier,
+            "CG_Type": "0",
+            "CG_Intitule": "Dotations aux dépréciations financières",
+            "N_Nature": "6",
+        })
+        self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+            "JO_Num": "OD", "EC_No": "8", "EC_NoLink": "0",
+            "JM_Date": "2024-01-01", "EC_Jour": "15",
+            "EC_Piece": "DOTATION-FINANCIERE", "CG_Num": code_financier,
+            "EC_Sens": "0", "EC_Montant": "75", "EC_CType": "0",
+            "EC_ANType": "0",
+        })
+        self.tables["11_soldes_comptes_68_69_79.csv"].append({
+            "CG_Num": code_financier, "EC_CType": "0", "nombre_lignes": "1",
+            "total_debit": "75", "total_credit": "0",
+            "solde_debit_moins_credit": "75", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        modele = generer_modele_mapping_comptes(rapport)
+        roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
+        self.assertEqual(roles["6914000"], "DOTATION_PROVISION_EXPLOITATION")
+        self.assertEqual(roles[code_financier], "DOTATION_PROVISION_FINANCIERE")
+
+        comptes_erp = self._comptes_erp() + [{
+            "numero": code_financier,
+            "intitule": "Dotations aux dépréciations financières",
+            "actif": True,
+        }]
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION_EXPLOITATION"
+        lignes.append({
+            "compte_source_sage": code_financier,
+            "compte_erp_cible": code_financier,
+            "role_comptable_a_valider": "DOTATION_PROVISION_FINANCIERE",
+            "validation": "VALIDE",
+        })
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION_FINANCIERE"
+        lignes[-1]["role_comptable_a_valider"] = "DOTATION_PROVISION_EXPLOITATION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu DOTATION_PROVISION_EXPLOITATION", texte)
+        self.assertIn("rôle source attendu DOTATION_PROVISION_FINANCIERE", texte)
+
+        # Les fichiers déjà validés avec le rôle générique restent lisibles,
+        # mais le rapport demande de passer aux rôles précis.
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        lignes[-1]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique DOTATION_PROVISION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+
+        # L'alias historique ne permet pas de permuter les cibles 691 et 697.
+        lignes[3]["compte_erp_cible"] = "6972000"
+        lignes[-1]["compte_erp_cible"] = "6914000"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("cible 6972000 incompatible" in erreur for erreur in resultat["erreurs"]))
+        lignes[3]["compte_erp_cible"] = "6914000"
+        lignes[-1]["compte_erp_cible"] = code_financier
+
+    def test_mapping_distingue_reprises_depreciation_exploitation_et_financieres(self):
+        self._ajouter_mouvements_resultat()
+        code_financier = "7972000"
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": code_financier, "CG_Type": "0",
+            "CG_Intitule": "Reprises de dépréciations financières",
+            "N_Nature": "7",
+        })
+        self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+            "JO_Num": "OD", "EC_No": "8", "EC_NoLink": "0",
+            "JM_Date": "2024-01-01", "EC_Jour": "15",
+            "EC_Piece": "REPRISE-FINANCIERE", "CG_Num": code_financier,
+            "EC_Sens": "1", "EC_Montant": "75", "EC_CType": "0",
+            "EC_ANType": "0",
+        })
+        self.tables["11_soldes_comptes_68_69_79.csv"].append({
+            "CG_Num": code_financier, "EC_CType": "0", "nombre_lignes": "1",
+            "total_debit": "0", "total_credit": "75",
+            "solde_debit_moins_credit": "-75", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        modele = generer_modele_mapping_comptes(rapport)
+        roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
+        self.assertEqual(roles["7914000"], "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION")
+        self.assertEqual(roles[code_financier], "REPRISE_PROVISION_DEPRECIATION_FINANCIERE")
+
+        comptes_erp = self._comptes_erp() + [{
+            "numero": code_financier,
+            "intitule": "Reprises de dépréciations financières",
+            "actif": True,
+        }]
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        lignes.append({
+            "compte_source_sage": code_financier,
+            "compte_erp_cible": code_financier,
+            "role_comptable_a_valider": "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+            "validation": "VALIDE",
+        })
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_DEPRECIATION"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_DEPRECIATION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique REPRISE_DEPRECIATION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+        lignes[4]["compte_erp_cible"] = code_financier
+        lignes[-1]["compte_erp_cible"] = "7914000"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("cible 7972000 incompatible" in erreur for erreur in resultat["erreurs"]))
+        lignes[4]["compte_erp_cible"] = "7914000"
+        lignes[-1]["compte_erp_cible"] = code_financier
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
+
+        # Les deux natures ne peuvent pas être interverties, même si la cible
+        # appartient à la même classe générale 7.
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_EXPLOITATION", texte)
+        self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_FINANCIERE", texte)
+
+    def test_mapping_mae_refuse_les_roles_generiques_69_798_799(self):
+        self._ajouter_mouvements_resultat()
+        rapport = auditer_dossier_mae(self.dossier)
+        nouveaux = {
+            "7980000": {"type": 0, "intitule": "Reprises d'amortissements"},
+            "7990000": {"type": 0, "intitule": "Reprises de subventions"},
+        }
+        rapport["comptes"]["par_code"].update(nouveaux)
+        for code, montant in (("7980000", "100"), ("7990000", "50")):
+            rapport["mouvements_comptes_resultat"]["par_compte"].append({
+                "compte": code,
+                "ec_ctype": 0,
+                "total_debit": "0",
+                "total_credit": montant,
+                "solde_debit_moins_credit": str(-Decimal(montant)),
+            })
+        comptes_erp = self._comptes_erp() + [
+            {"numero": code, "intitule": info["intitule"], "actif": True}
+            for code, info in nouveaux.items()
+        ]
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[3]["role_comptable_a_valider"] = "DOTATION"
+        lignes.extend([
+            {
+                "compte_source_sage": "7980000",
+                "compte_erp_cible": "7980000",
+                "role_comptable_a_valider": "REPRISE",
+                "validation": "VALIDE",
+            },
+            {
+                "compte_source_sage": "7990000",
+                "compte_erp_cible": "7990000",
+                "role_comptable_a_valider": "REPRISE",
+                "validation": "VALIDE",
+            },
+        ])
+
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu DOTATION_PROVISION_EXPLOITATION ou DOTATION_PROVISION", texte)
+        self.assertIn("rôle source attendu REPRISE_AMORTISSEMENT", texte)
+        self.assertIn("rôle source attendu REPRISE_SUBVENTION", texte)
+
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        lignes[-2]["role_comptable_a_valider"] = "REPRISE_AMORTISSEMENT"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_SUBVENTION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertFalse(resultat["import_erp_autorise"])
 
     def test_mapping_incomplet_et_role_incompatible_sont_refuses(self):
         rapport = auditer_dossier_mae(self.dossier)
@@ -787,12 +1139,15 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink')", sans_commentaires)
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREA', 'EA_Ligne')", sans_commentaires)
         self.assertIn("INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No", sans_commentaires)
+        self.assertEqual(sans_commentaires.count("LEFT JOIN dbo.F_ECRITUREC AS lien"), 2)
+        self.assertEqual(sans_commentaires.count("lien.EC_No AS EC_NoLinkCible"), 2)
+        self.assertEqual(sans_commentaires.count("lien.EC_ANType AS EC_ANTypeCible"), 2)
         self.assertIn("THROW 51000", sans_commentaires)
         self.assertNotRegex(
             sans_commentaires,
             r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\b",
         )
-        for champ in ("EC_NoLink", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
+        for champ in ("EC_NoLink", "EC_NoLinkCible", "EC_ANTypeCible", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
             self.assertIn(champ, sans_commentaires)
         for prefixe in ("68%", "69%", "79%"):
             self.assertIn(f"e.CG_Num LIKE '{prefixe}'", sans_commentaires)
