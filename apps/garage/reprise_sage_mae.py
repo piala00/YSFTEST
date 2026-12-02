@@ -698,12 +698,21 @@ def auditer_dossier_mae(
 
 
 def generer_modele_mapping_comptes(rapport: dict) -> list[dict]:
-    """Construit un modèle vide : aucune cible SYSCOHADA n'est déduite automatiquement."""
+    """Construit un modèle vide couvrant les comptes .IMO et les soldes Sage 2/28/29.
+
+    Aucune cible SYSCOHADA ni aucun rôle comptable n'est déduit automatiquement.
+    """
     rapprochement = rapport.get("rapprochement_immobilisations", {})
-    codes = rapprochement.get("comptes_sources") or [
-        code for code in rapport.get("comptes", {}).get("par_code", {}) if code.startswith("2")
-    ]
     comptes = rapport.get("comptes", {}).get("par_code", {})
+    codes_imo = set(rapprochement.get("comptes_sources") or [])
+    if not codes_imo:
+        codes_imo = {code for code in comptes if _cle(code).startswith("2")}
+    codes_mouvementes = {
+        _cle(ligne.get("compte", ""))
+        for ligne in rapport.get("soldes", {}).get("par_compte", [])
+        if isinstance(ligne, dict) and _cle(ligne.get("compte", "")).startswith("2")
+    }
+    codes = codes_imo | codes_mouvementes
     lignes = []
     for code in sorted({_cle(code) for code in codes if _cle(code)}):
         source = comptes.get(code, {})
