@@ -24,7 +24,7 @@ def _lire_mapping_fourni(chemin: Path) -> list[dict]:
             entetes = [str(nom or "").strip().lstrip("\ufeff") for nom in lecteur.fieldnames]
             if any(not nom for nom in entetes) or len(set(entetes)) != len(entetes):
                 raise CommandError(f"En-têtes vides ou dupliqués dans le mapping : {chemin}")
-            requis = {"compte_source_sage", "compte_erp_cible", "role_comptable_a_valider"}
+            requis = {"compte_source_sage", "compte_erp_cible", "role_comptable_a_valider", "validation"}
             manquants = sorted(requis - set(entetes))
             if manquants:
                 raise CommandError(
@@ -74,7 +74,7 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--mapping-fourni",
-            help="CSV de mapping rempli à contrôler contre les comptes ERP existants.",
+            help="CSV de mapping rempli et marqué VALIDE après revue humaine, à contrôler contre le plan ERP.",
         )
 
     def handle(self, *args, **options):
@@ -161,7 +161,7 @@ class Command(BaseCommand):
             ))
             self.stdout.write(self.style.WARNING(
                 "Soldes sources ventilés par compte cible et EC_CType. Import ERP toujours interdit jusqu'au "
-                "rapprochement avec les soldes ERP et à la validation métier."
+                "rapprochement avec les soldes ERP et à la validation métier. La colonne validation doit être VALIDE."
             ))
         else:
             self.stdout.write(self.style.WARNING(
