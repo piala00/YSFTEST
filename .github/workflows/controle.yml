@@ -1,4 +1,4 @@
-# Contrôle de chaque envoi et de chaque pull request (Claude, GPT/Codex) : rien n'est fusionné si un de ces travaux échoue.
+# Contrôle des pushes vers main/GPT/Codex et de chaque pull request : aucun contrôle requis n'est ignoré.
 #   tests-linux       toute la suite de tests (SQLite)
 #   tests-sqlserver   toute la suite sur un vrai SQL Server 2022 (conteneur jetable)
 #   windows           compilation du programme Windows (.exe) pour chaque édition, puis démarrage réel :
@@ -7,7 +7,8 @@ name: Contrôle
 
 on:
   push:
-    branches: [ccr-5592a371-fusjt2, main, "gpt/**", "codex/**"]
+    # La branche ccr-5592a371-fusjt2 est validée par pull_request : éviter un run push doublon sur le même SHA.
+    branches: [main, "gpt/**", "codex/**"]
   pull_request:
   workflow_dispatch:
     inputs:
