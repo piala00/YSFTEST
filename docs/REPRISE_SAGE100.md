@@ -247,11 +247,13 @@ Le fichier `27_cessions.csv` conserve les champs documentés de la table Sage `F
 `CE_TVAReversee`, `CE_Vnc`, `CE_AmoEco`, `CE_AmoResidu`, `CE_Regime`,
 `CE_Reprise`, `CE_AmoEcolFRS`, `CE_Cloture` et `CE_MajCpta`.
 Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
-de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. Les quantités fractionnaires
-restent décimales et séparées des montants FCFA ; les valeurs de TVA, amortissements résiduels et IFRS
-sont conservées sans être assimilées à des écritures du grand livre. Les cinq champs ajoutés à la prévisualisation
-restent facultatifs à la lecture des anciens CSV, mais le script SQL actuel les sélectionne et les contrôle
-dans le schéma Sage avant export.
+de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. `CE_Quantite` reste
+visible par événement et est cumulée uniquement à l'intérieur d'une même immobilisation. Elle n'est
+pas additionnée entre biens dans les synthèses par nature ou statut : la structure Sage fournit une
+quantité numérique, mais aucune unité commune entre immobilisations. Les valeurs de TVA,
+amortissements résiduels et IFRS restent séparées des montants du grand livre. Les cinq champs
+ajoutés à la prévisualisation restent facultatifs à la lecture des anciens CSV, mais le script SQL actuel
+les sélectionne et les contrôle dans le schéma Sage avant export.
 
 Le contrôle de la règle de TVA applique le domaine Sage documenté : 0 = aucune règle, 1 = immeuble.
 Le taux reste une valeur numérique source (il n'est pas recalculé à partir du montant de TVA).
