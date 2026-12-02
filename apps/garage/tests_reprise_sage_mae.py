@@ -125,19 +125,19 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 {
                     "compte_source_sage": "6811000",
                     "compte_erp_cible": "6811000",
-                    "role_comptable_a_valider": "DOTATION",
+                    "role_comptable_a_valider": "DOTATION_AMORTISSEMENT",
                     "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "6914000",
                     "compte_erp_cible": "6914000",
-                    "role_comptable_a_valider": "DOTATION",
+                    "role_comptable_a_valider": "DOTATION_PROVISION",
                     "validation": "VALIDE",
                 },
                 {
                     "compte_source_sage": "7914000",
                     "compte_erp_cible": "7914000",
-                    "role_comptable_a_valider": "REPRISE",
+                    "role_comptable_a_valider": "REPRISE_DEPRECIATION",
                     "validation": "VALIDE",
                 },
             ])
@@ -450,9 +450,61 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
         modele = generer_modele_mapping_comptes(rapport)
         roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
-        self.assertEqual(roles["6811000"], "DOTATION")
-        self.assertEqual(roles["6914000"], "DOTATION")
-        self.assertEqual(roles["7914000"], "REPRISE")
+        self.assertEqual(roles["6811000"], "DOTATION_AMORTISSEMENT")
+        self.assertEqual(roles["6914000"], "DOTATION_PROVISION")
+        self.assertEqual(roles["7914000"], "REPRISE_DEPRECIATION")
+
+    def test_mapping_mae_refuse_les_roles_generiques_69_798_799(self):
+        self._ajouter_mouvements_resultat()
+        rapport = auditer_dossier_mae(self.dossier)
+        nouveaux = {
+            "7980000": {"type": 0, "intitule": "Reprises d'amortissements"},
+            "7990000": {"type": 0, "intitule": "Reprises de subventions"},
+        }
+        rapport["comptes"]["par_code"].update(nouveaux)
+        for code, montant in (("7980000", "100"), ("7990000", "50")):
+            rapport["mouvements_comptes_resultat"]["par_compte"].append({
+                "compte": code,
+                "ec_ctype": 0,
+                "total_debit": "0",
+                "total_credit": montant,
+                "solde_debit_moins_credit": str(-Decimal(montant)),
+            })
+        comptes_erp = self._comptes_erp() + [
+            {"numero": code, "intitule": info["intitule"], "actif": True}
+            for code, info in nouveaux.items()
+        ]
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[3]["role_comptable_a_valider"] = "DOTATION"
+        lignes.extend([
+            {
+                "compte_source_sage": "7980000",
+                "compte_erp_cible": "7980000",
+                "role_comptable_a_valider": "REPRISE",
+                "validation": "VALIDE",
+            },
+            {
+                "compte_source_sage": "7990000",
+                "compte_erp_cible": "7990000",
+                "role_comptable_a_valider": "REPRISE",
+                "validation": "VALIDE",
+            },
+        ])
+
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu DOTATION_PROVISION", texte)
+        self.assertIn("rôle source attendu REPRISE_AMORTISSEMENT", texte)
+        self.assertIn("rôle source attendu REPRISE_SUBVENTION", texte)
+
+        lignes[3]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+        lignes[-2]["role_comptable_a_valider"] = "REPRISE_AMORTISSEMENT"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_SUBVENTION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertFalse(resultat["import_erp_autorise"])
 
     def test_mapping_incomplet_et_role_incompatible_sont_refuses(self):
         rapport = auditer_dossier_mae(self.dossier)
