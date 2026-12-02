@@ -11,7 +11,9 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .reprise_sage_csv import ErreurExportCSV, _decimaliser, _lire_csv
+from .reprise_sage_csv import (
+    ErreurExportCSV, _decimaliser, _lire_csv, empreinte_export_csv,
+)
 
 
 FICHIERS_MAE_REQUIS = {
@@ -100,6 +102,7 @@ def auditer_dossier_mae(
         "source": "Sage 100 Comptabilité (.MAE)",
         "mode": "PREVISUALISATION_LECTURE_SEULE",
         "dossier": str(racine),
+        "empreinte_export": empreinte_export_csv(racine, tuple(FICHIERS_MAE_REQUIS)),
         "fichiers": {},
         "comptes": {"nombre": 0, "par_code": {}},
         "journaux": {"nombre": 0, "codes": []},
@@ -121,6 +124,7 @@ def auditer_dossier_mae(
         "soldes": {"nombre": 0, "par_compte": [], "date_arret": None},
         "rapprochement_immobilisations": {
             "effectue": False,
+            "empreinte_imo": None,
             "comptes_sources": [],
             "comptes_absents_mae": [],
             "sections_sources": [],
@@ -590,10 +594,15 @@ def auditer_dossier_mae(
         "date_arret": date_arret or None,
     }
 
+    empreinte_imo_liee = None
     if rapport_immobilisations is not None:
         if not isinstance(rapport_immobilisations, dict) or not rapport_immobilisations.get("controle_source_ok"):
             erreurs.append("Le rapport .IMO fourni n'est pas une source contrôlée.")
         else:
+            empreinte_imo_liee = str(rapport_immobilisations.get("empreinte_export", "") or "").strip().lower()
+            if len(empreinte_imo_liee) != 64 or any(c not in "0123456789abcdef" for c in empreinte_imo_liee):
+                erreurs.append("Le rapport .IMO ne contient pas une empreinte SHA-256 valide ; régénérez le rapport.")
+                empreinte_imo_liee = None
             comptes_sources = sorted({_cle(code) for code in rapport_immobilisations.get("comptes_sources", []) if _cle(code)})
             absents = [code for code in comptes_sources if code not in comptes_par_code]
             if absents:
@@ -668,6 +677,7 @@ def auditer_dossier_mae(
                 })
             rapport["rapprochement_immobilisations"] = {
                 "effectue": True,
+                "empreinte_imo": empreinte_imo_liee,
                 "comptes_sources": comptes_sources,
                 "comptes_absents_mae": absents,
                 "comptes_non_imputables": comptes_non_imputables,
