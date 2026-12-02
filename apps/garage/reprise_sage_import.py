@@ -102,6 +102,11 @@ def _empreinte(donnees):
     return hashlib.sha256(contenu.encode("utf-8")).hexdigest()
 
 
+def _empreinte_sha256_valide(valeur):
+    texte = str(valeur or "").strip().lower()
+    return len(texte) == 64 and all(caractere in "0123456789abcdef" for caractere in texte)
+
+
 def _empreinte_erp_champs(champs):
     donnees = {}
     for nom, valeur in champs.items():
@@ -215,6 +220,8 @@ def importer_immobilisations_sage(
         "avertissements": avertissements,
         "source_imo_controle_ok": False,
         "source_mae_controle_ok": False,
+        "empreinte_source_imo": None,
+        "empreinte_source_mae": None,
         "mapping_valide": False,
         "import_fiches_erp_autorise": False,
         "import_comptable_autorise": False,
@@ -237,17 +244,38 @@ def importer_immobilisations_sage(
     if not rapport_imo_frais.get("controle_source_ok"):
         erreurs.extend(rapport_imo_frais.get("erreurs", []))
         return resultat
+    empreinte_imo = str(rapport_imo_frais.get("empreinte_export", "") or "").strip().lower()
+    empreinte_imo_fournie = str(rapport_imo.get("empreinte_export", "") or "").strip().lower()
     if (
-        rapport_imo.get("immobilisations") != rapport_imo_frais.get("immobilisations")
+        not _empreinte_sha256_valide(empreinte_imo)
+        or not _empreinte_sha256_valide(empreinte_imo_fournie)
+        or empreinte_imo_fournie != empreinte_imo
+        or rapport_imo.get("immobilisations") != rapport_imo_frais.get("immobilisations")
         or set(rapport_imo.get("comptes_sources", [])) != set(rapport_imo_frais.get("comptes_sources", []))
     ):
-        erreurs.append("Le rapport .IMO fourni ne correspond plus aux CSV présents ; régénérez le rapport.")
+        erreurs.append(
+            "Le rapport .IMO fourni ne correspond plus exactement aux CSV présents "
+            "(empreinte SHA-256 différente ou absente) ; régénérez le rapport."
+        )
         return resultat
 
     rapprochement_mae = rapport_mae.get("rapprochement_immobilisations", {})
     if not rapprochement_mae.get("effectue"):
         erreurs.append("Le rapport .MAE doit contenir le rapprochement du rapport .IMO.")
         return resultat
+    empreinte_mae = str(rapport_mae.get("empreinte_export", "") or "").strip().lower()
+    empreinte_imo_mae = str(rapprochement_mae.get("empreinte_imo", "") or "").strip().lower()
+    if not _empreinte_sha256_valide(empreinte_mae):
+        erreurs.append("Le rapport .MAE ne contient pas une empreinte SHA-256 valide ; régénérez le rapport.")
+        return resultat
+    if empreinte_imo_mae != empreinte_imo:
+        erreurs.append(
+            "Le rapport .MAE a été rapproché d'un autre export .IMO ou d'une version antérieure ; "
+            "régénérez le rapprochement .MAE."
+        )
+        return resultat
+    resultat["empreinte_source_imo"] = empreinte_imo
+    resultat["empreinte_source_mae"] = empreinte_mae
     sources_imo = set(rapport_imo_frais.get("comptes_sources", []))
     sources_mae = set(rapprochement_mae.get("comptes_sources", []))
     if sources_imo != sources_mae:
