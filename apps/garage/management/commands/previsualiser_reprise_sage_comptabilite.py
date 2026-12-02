@@ -4,14 +4,56 @@ import json
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError
 
-from apps.garage.reprise_sage_mae import auditer_dossier_mae, generer_modele_mapping_comptes
+from apps.comptabilite.models import Compte
+from apps.garage.reprise_sage_mae import (
+    auditer_dossier_mae,
+    generer_modele_mapping_comptes,
+    valider_mapping_comptes,
+)
+
+
+def _lire_mapping_fourni(chemin: Path) -> list[dict]:
+    """Lit le CSV rempli sans accepter de colonnes manquantes ou dupliquées."""
+    try:
+        with chemin.open("r", encoding="utf-8-sig", newline="") as flux:
+            lecteur = csv.DictReader(flux, delimiter=";")
+            if not lecteur.fieldnames:
+                raise CommandError(f"Mapping vide ou sans en-tête : {chemin}")
+            entetes = [str(nom or "").strip().lstrip("\ufeff") for nom in lecteur.fieldnames]
+            if any(not nom for nom in entetes) or len(set(entetes)) != len(entetes):
+                raise CommandError(f"En-têtes vides ou dupliqués dans le mapping : {chemin}")
+            requis = {"compte_source_sage", "compte_erp_cible", "role_comptable_a_valider"}
+            manquants = sorted(requis - set(entetes))
+            if manquants:
+                raise CommandError(
+                    "Colonnes obligatoires absentes du mapping : " + ", ".join(manquants) + "."
+                )
+            lecteur.fieldnames = entetes
+            lignes = []
+            for numero, ligne in enumerate(lecteur, start=2):
+                extras = ligne.pop(None, None)
+                if extras and any(str(valeur or "").strip() for valeur in extras):
+                    raise CommandError(f"Mapping ligne {numero} : colonnes supplémentaires.")
+                normalisee = {
+                    cle: str(valeur or "").strip()
+                    for cle, valeur in ligne.items()
+                    if cle is not None
+                }
+                if any(normalisee.values()):
+                    lignes.append(normalisee)
+            return lignes
+    except CommandError:
+        raise
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise CommandError(f"Mapping illisible : {chemin} : {exc}") from exc
 
 
 class Command(BaseCommand):
     help = (
-        "Contrôle les exports CSV Sage 100 Comptabilité (.MAE), rapproche les "
-        "références .IMO et produit un modèle de mapping vide. Lecture seule."
+        "Contrôle les exports CSV Sage 100 Comptabilité (.MAE), rapproche les références .IMO "
+        "et vérifie un mapping explicitement rempli contre le plan ERP. Lecture seule."
     )
 
     def add_arguments(self, parser):
@@ -28,7 +70,11 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--mapping",
-            help="Chemin facultatif du modèle CSV de correspondance des comptes (cibles laissées vides).",
+            help="Chemin facultatif du modèle CSV de correspondance (cibles laissées vides).",
+        )
+        parser.add_argument(
+            "--mapping-fourni",
+            help="CSV de mapping rempli à contrôler contre les comptes ERP existants.",
         )
 
     def handle(self, *args, **options):
@@ -51,9 +97,40 @@ class Command(BaseCommand):
             separateur=separateur,
             rapport_immobilisations=rapport_imo,
         )
-        contenu = json.dumps(rapport, ensure_ascii=False, indent=2) + "\n"
-        self.stdout.write(contenu)
 
+        mapping_fourni = Path(options["mapping_fourni"]).expanduser() if options.get("mapping_fourni") else None
+        mapping_modele = Path(options["mapping"]).expanduser() if options.get("mapping") else None
+        if mapping_fourni and mapping_modele and mapping_fourni.resolve() == mapping_modele.resolve():
+            raise CommandError("Le CSV rempli et le modèle de sortie doivent être deux fichiers distincts.")
+
+        resultat_mapping = None
+        if mapping_fourni:
+            lignes_mapping = _lire_mapping_fourni(mapping_fourni)
+            try:
+                comptes_erp = list(Compte.objects.values("numero", "intitule", "actif"))
+            except DatabaseError as exc:
+                raise CommandError(
+                    "Impossible de lire le plan comptable ERP ; vérifiez la base Django migrée et sa connexion."
+                ) from exc
+            resultat_mapping = valider_mapping_comptes(rapport, lignes_mapping, comptes_erp)
+            rapport["mapping_comptes"] = resultat_mapping
+
+        if mapping_modele:
+            lignes = generer_modele_mapping_comptes(rapport)
+            champs = (
+                "compte_source_sage", "intitule_source", "type_source", "nature_source",
+                "role_source_suggere", "compte_erp_cible", "role_comptable_a_valider", "validation",
+            )
+            try:
+                mapping_modele.parent.mkdir(parents=True, exist_ok=True)
+                with mapping_modele.open("w", encoding="utf-8-sig", newline="") as flux:
+                    ecrivain = csv.DictWriter(flux, fieldnames=champs, delimiter=";")
+                    ecrivain.writeheader()
+                    ecrivain.writerows(lignes)
+            except OSError as exc:
+                raise CommandError(f"Impossible d'écrire le modèle de mapping {mapping_modele} : {exc}") from exc
+
+        contenu = json.dumps(rapport, ensure_ascii=False, indent=2) + "\n"
         if options.get("rapport"):
             destination = Path(options["rapport"]).expanduser()
             try:
@@ -62,28 +139,32 @@ class Command(BaseCommand):
             except OSError as exc:
                 raise CommandError(f"Impossible d'écrire le rapport {destination} : {exc}") from exc
             self.stdout.write(self.style.SUCCESS(f"Rapport enregistré : {destination}"))
+        self.stdout.write(contenu)
 
-        if options.get("mapping"):
-            destination = Path(options["mapping"]).expanduser()
-            lignes = generer_modele_mapping_comptes(rapport)
-            champs = (
-                "compte_source_sage", "intitule_source", "type_source", "nature_source",
-                "compte_erp_cible", "role_comptable_a_valider", "validation",
+        if mapping_modele:
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Modèle de mapping enregistré : {mapping_modele} ({len(lignes)} comptes)"
+                )
             )
-            try:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with destination.open("w", encoding="utf-8-sig", newline="") as flux:
-                    ecrivain = csv.DictWriter(flux, fieldnames=champs, delimiter=";")
-                    ecrivain.writeheader()
-                    ecrivain.writerows(lignes)
-            except OSError as exc:
-                raise CommandError(f"Impossible d'écrire le modèle de mapping {destination} : {exc}") from exc
-            self.stdout.write(self.style.SUCCESS(f"Modèle de mapping enregistré : {destination} ({len(lignes)} comptes)"))
-
         if not rapport["controle_source_ok"]:
             raise CommandError("Export .MAE invalide : corrigez les erreurs listées dans le rapport.")
 
-        self.stdout.write(self.style.WARNING(
-            "Sources contrôlées. Import ERP toujours interdit : mapping SYSCOHADA, rapprochement des classes "
-            "2/28/29 et 68/69/79, contreparties complètes et validation métier requis."
-        ))
+        if resultat_mapping is not None:
+            if not resultat_mapping["mapping_valide"]:
+                raise CommandError(
+                    "Mapping Sage/ERP invalide : corrigez les erreurs listées dans mapping_comptes du rapport."
+                )
+            self.stdout.write(self.style.SUCCESS(
+                "Mapping contrôlé contre le plan comptable ERP : "
+                f"{resultat_mapping['nombre_comptes_mappes']}/{resultat_mapping['nombre_comptes_source']} comptes valides."
+            ))
+            self.stdout.write(self.style.WARNING(
+                "Soldes sources ventilés par compte cible et EC_CType. Import ERP toujours interdit jusqu'au "
+                "rapprochement avec les soldes ERP et à la validation métier."
+            ))
+        else:
+            self.stdout.write(self.style.WARNING(
+                "Sources contrôlées. Import ERP toujours interdit : mapping SYSCOHADA, rapprochement des classes "
+                "2/28/29 et 68/69/79, contreparties complètes et validation métier requis."
+            ))
