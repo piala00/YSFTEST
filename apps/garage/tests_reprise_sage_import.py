@@ -170,7 +170,7 @@ class RepriseSageImmobilisationsTests(TestCase):
                     "compte_source_sage": code,
                     "compte_erp_cible": cibles[code],
                     "role_comptable_a_valider": roles[code],
-                    "validation": "APPROUVE",
+                    "validation": "VALIDE",
                 })
 
     def _importer(self, appliquer=False):

@@ -27,6 +27,7 @@ ROLES_COMPTABLES = {
     "REPRISE_PROVISION_DEPRECIATION",
     "REPRISE_AMORTISSEMENT",
     "REPRISE_SUBVENTION",
+    "REPRISE",
     "AUTRE",
 }
 
@@ -35,9 +36,10 @@ ROLES_COMPTABLES = {
 PREFIXES_COMPTABLES = {
     "AMORTISSEMENT": ("28",),
     "DEPRECIATION": ("29",),
-    "DOTATION": ("68",),
+    "DOTATION": ("68", "69"),
     "DOTATION_AMORTISSEMENT": ("68",),
     "DOTATION_PROVISION": ("69",),
+    "REPRISE": ("79",),
     "REPRISE_DEPRECIATION": ("791", "797"),
     "REPRISE_PROVISION_DEPRECIATION": ("791", "797"),
     "REPRISE_AMORTISSEMENT": ("798",),
@@ -210,8 +212,11 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
                 erreurs.append(f"Mapping ligne {index} : le rôle {role} ne correspond pas à la classe du compte Sage {source}.")
             if not _prefixe_compatible(cible, role):
                 erreurs.append(f"Mapping ligne {index} : le compte ERP {cible} n'appartient pas à la classe attendue pour {role}.")
-        if validation != "APPROUVE":
-            erreurs.append(f"Mapping ligne {index} : approbation explicite APPROUVE requise pour {source}.")
+        if validation not in {"VALIDE", "APPROUVE"}:
+            erreurs.append(
+                f"Mapping ligne {index} : validation explicite VALIDE requise pour {source} "
+                "(APPROUVE reste accepté pour les anciens fichiers)."
+            )
 
         cibles_utilisees.add(cible)
         resultat["correspondances"].append({
