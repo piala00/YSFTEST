@@ -73,7 +73,7 @@ def empreinte_export_csv(dossier, noms_fichiers) -> str:
     empreinte = hashlib.sha256()
     for nom in sorted(set(noms_fichiers)):
         empreinte.update(nom.encode("utf-8"))
-        empreinte.update(b"\\0")
+        empreinte.update(b"\0")
         chemin = racine / nom
         if not chemin.is_file():
             empreinte.update(b"<ABSENT>")
@@ -81,7 +81,7 @@ def empreinte_export_csv(dossier, noms_fichiers) -> str:
             with chemin.open("rb") as flux:
                 for bloc in iter(lambda: flux.read(1024 * 1024), b""):
                     empreinte.update(bloc)
-        empreinte.update(b"\\0")
+        empreinte.update(b"\0")
     return empreinte.hexdigest()
 
 
