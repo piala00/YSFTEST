@@ -1024,7 +1024,12 @@ def valider_mapping_comptes(
                     + ", ".join(ROLES_MAPPING_SAGE) + "."
                 )
             elif roles_attendus and role not in roles_attendus:
-                attendus = " ou ".join(sorted(roles_attendus))
+                role_principal = _role_source_compte(source)
+                ordre_roles = (
+                    ([role_principal] if role_principal in roles_attendus else [])
+                    + sorted(roles_attendus - {role_principal})
+                )
+                attendus = " ou ".join(ordre_roles)
                 erreurs_ligne.append(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {attendus}."

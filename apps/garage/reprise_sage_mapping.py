@@ -33,8 +33,7 @@ ROLES_COMPTABLES = {
     "AUTRE",
 }
 
-# Les rôles génériques restent disponibles pour les comptes 79 non subdivisés.
-# Les racines 68/69/791/797/798/799 exigent désormais une nature comptable précise.
+# Les rôles 791/797 sont proposés séparément ; les alias historiques restent acceptés.
 PREFIXES_COMPTABLES = {
     "AMORTISSEMENT": ("28",),
     "DEPRECIATION": ("29",),
@@ -90,7 +89,7 @@ def role_source_compte(code: str) -> str | None:
 
 
 def roles_compatibles_source(code: str) -> set[str]:
-    """Conserve l'alias historique non ambigu des reprises 791/797."""
+    """Conserve les alias historiques des reprises 791/797."""
     role = role_source_compte(code)
     if role in {
         "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
@@ -252,7 +251,12 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
         else:
             roles_attendus = roles_compatibles_source(source)
             if roles_attendus and role not in roles_attendus:
-                attendus = " ou ".join(sorted(roles_attendus))
+                role_principal = role_source_compte(source)
+                ordre_roles = (
+                    ([role_principal] if role_principal in roles_attendus else [])
+                    + sorted(roles_attendus - {role_principal})
+                )
+                attendus = " ou ".join(ordre_roles)
                 erreurs.append(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {attendus}."
