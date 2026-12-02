@@ -294,6 +294,38 @@ class MappingComptesSageTests(unittest.TestCase):
         self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
         self.assertEqual(resultat["comptes_sources_attendus"], 10)
 
+    def test_roles_791_et_797_sont_distincts_et_non_interchangeables(self):
+        rapport_mae = json.loads(json.dumps(self.rapport_mae))
+        code_financier = "7972000"
+        rapport_mae["comptes"]["par_code"][code_financier] = {
+            "type": 0, "intitule": "Reprises de dépréciations financières",
+        }
+        rapport_mae["rapprochement_immobilisations"]["comptes_sources"].append(code_financier)
+        comptes_erp = self.comptes_erp + [{
+            "numero": code_financier, "intitule": "Reprises financières", "actif": True,
+        }]
+        lignes = [ligne.copy() for ligne in self.lignes]
+        lignes[5]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        lignes.append(self._ligne(
+            code_financier, code_financier,
+            "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+        ))
+
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        lignes[5]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_EXPLOITATION", texte)
+        self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_FINANCIERE", texte)
+
     def test_dotation_provision_ne_peut_pas_utiliser_un_compte_68(self):
         lignes = [ligne.copy() for ligne in self.lignes]
         lignes[4]["role_comptable_a_valider"] = "DOTATION_PROVISION"

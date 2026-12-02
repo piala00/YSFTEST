@@ -192,18 +192,22 @@ aux classes attendues. Il ne déduit jamais un compte cible.
 | `DEPRECIATION` | 29 | Dépréciations cumulées |
 | `DOTATION_AMORTISSEMENT` (alias historique `DOTATION`) | 68 | Dotations aux amortissements |
 | `DOTATION_PROVISION` | 69 | Dotations aux provisions et dépréciations |
-| `REPRISE_PROVISION_DEPRECIATION` (alias historique `REPRISE_DEPRECIATION`) | 791 ou 797 | Reprises de provisions/dépréciations |
+| `REPRISE_PROVISION_DEPRECIATION_EXPLOITATION` | 791 | Reprises de provisions et dépréciations d'exploitation |
+| `REPRISE_PROVISION_DEPRECIATION_FINANCIERE` | 797 | Reprises de provisions et dépréciations financières |
+| `REPRISE_PROVISION_DEPRECIATION` (alias historiques `REPRISE_DEPRECIATION`) | 791 ou 797 | Compatibilité des anciens mappings uniquement |
 | `REPRISE_AMORTISSEMENT` | 798 | Reprises d'amortissements |
 | `REPRISE_SUBVENTION` | 799 | Reprises de subventions d'investissement |
 | `AUTRE` | sans préfixe imposé | Exception explicitement approuvée et justifiée |
 
 Les comptes 68, 69 et 79 ne sont pas interchangeables : le compte 68 concerne les dotations aux amortissements ;
-le 69 les dotations aux provisions et dépréciations ; le 79 les reprises, avec distinction des subdivisions 791/797,
-798 et 799. Le validateur refuse notamment qu'un compte 798 ou 799 soit présenté comme une reprise 791/797.
+le 69 les dotations aux provisions et dépréciations ; au sein du compte 79, le 791 concerne les reprises
+d'exploitation et le 797 les reprises financières. Les comptes 798 et 799 restent distincts pour les reprises
+d'amortissements et de subventions d'investissement. Le validateur refuse notamment qu'un compte 798 ou 799 soit présenté comme une reprise 791/797.
 
-Les alias `DOTATION` et `REPRISE_DEPRECIATION` restent acceptés pour les modèles existants, mais les nouveaux
-modèles doivent utiliser les rôles plus précis. La validation du mapping ne déclenche toujours aucune écriture :
+Les alias `DOTATION`, `REPRISE_DEPRECIATION` et `REPRISE_PROVISION_DEPRECIATION` restent acceptés pour les
+modèles existants, mais les nouveaux modèles doivent utiliser les rôles distincts 791/797. La validation du mapping ne déclenche toujours aucune écriture :
 la date d'ouverture, les soldes complets, les contreparties et l'équilibre global doivent être rapprochés séparément.
 
-Références de contrôle : Guide d'application du SYSCOHADA révisé (dotations aux amortissements et provisions) ;
-Journal officiel de l'OHADA, contenu et fonctionnement du compte 79 (subdivisions 791, 797, 798 et 799).
+Référence de contrôle : Guide d'application du SYSCOHADA révisé, notamment les reprises 7913/7914 (exploitation),
+7972 (financières), 798 (amortissements) et 799 (subventions), p. 82 :
+https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pdf#page=82.

@@ -452,7 +452,62 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
         self.assertEqual(roles["6811000"], "DOTATION_AMORTISSEMENT")
         self.assertEqual(roles["6914000"], "DOTATION_PROVISION")
-        self.assertEqual(roles["7914000"], "REPRISE_DEPRECIATION")
+        self.assertEqual(roles["7914000"], "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION")
+
+    def test_mapping_distingue_reprises_depreciation_exploitation_et_financieres(self):
+        self._ajouter_mouvements_resultat()
+        code_financier = "7972000"
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": code_financier, "CG_Type": "0",
+            "CG_Intitule": "Reprises de dépréciations financières",
+            "N_Nature": "7",
+        })
+        self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+            "JO_Num": "OD", "EC_No": "8", "EC_NoLink": "0",
+            "JM_Date": "2024-01-01", "EC_Jour": "15",
+            "EC_Piece": "REPRISE-FINANCIERE", "CG_Num": code_financier,
+            "EC_Sens": "1", "EC_Montant": "75", "EC_CType": "0",
+            "EC_ANType": "0",
+        })
+        self.tables["11_soldes_comptes_68_69_79.csv"].append({
+            "CG_Num": code_financier, "EC_CType": "0", "nombre_lignes": "1",
+            "total_debit": "0", "total_credit": "75",
+            "solde_debit_moins_credit": "-75", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        modele = generer_modele_mapping_comptes(rapport)
+        roles = {ligne["compte_source_sage"]: ligne["role_source_suggere"] for ligne in modele}
+        self.assertEqual(roles["7914000"], "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION")
+        self.assertEqual(roles[code_financier], "REPRISE_PROVISION_DEPRECIATION_FINANCIERE")
+
+        comptes_erp = self._comptes_erp() + [{
+            "numero": code_financier,
+            "intitule": "Reprises de dépréciations financières",
+            "actif": True,
+        }]
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        lignes.append({
+            "compte_source_sage": code_financier,
+            "compte_erp_cible": code_financier,
+            "role_comptable_a_valider": "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+            "validation": "VALIDE",
+        })
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        # Les deux natures ne peuvent pas être interverties, même si la cible
+        # appartient à la même classe générale 7.
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_EXPLOITATION", texte)
+        self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_FINANCIERE", texte)
 
     def test_mapping_mae_refuse_les_roles_generiques_69_798_799(self):
         self._ajouter_mouvements_resultat()

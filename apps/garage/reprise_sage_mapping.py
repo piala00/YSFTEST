@@ -25,6 +25,8 @@ ROLES_COMPTABLES = {
     "DOTATION_PROVISION",
     "REPRISE_DEPRECIATION",
     "REPRISE_PROVISION_DEPRECIATION",
+    "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
+    "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
     "REPRISE_AMORTISSEMENT",
     "REPRISE_SUBVENTION",
     "REPRISE",
@@ -42,6 +44,8 @@ PREFIXES_COMPTABLES = {
     "REPRISE": ("79",),
     "REPRISE_DEPRECIATION": ("791", "797"),
     "REPRISE_PROVISION_DEPRECIATION": ("791", "797"),
+    "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION": ("791",),
+    "REPRISE_PROVISION_DEPRECIATION_FINANCIERE": ("797",),
     "REPRISE_AMORTISSEMENT": ("798",),
     "REPRISE_SUBVENTION": ("799",),
 }
@@ -70,8 +74,10 @@ def role_source_compte(code: str) -> str | None:
         return "DOTATION_AMORTISSEMENT"
     if code.startswith("69"):
         return "DOTATION_PROVISION"
-    if code.startswith(("791", "797")):
-        return "REPRISE_DEPRECIATION"
+    if code.startswith("791"):
+        return "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+    if code.startswith("797"):
+        return "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
     if code.startswith("798"):
         return "REPRISE_AMORTISSEMENT"
     if code.startswith("799"):
@@ -86,8 +92,12 @@ def role_source_compte(code: str) -> str | None:
 def roles_compatibles_source(code: str) -> set[str]:
     """Conserve l'alias historique non ambigu des reprises 791/797."""
     role = role_source_compte(code)
-    if role == "REPRISE_DEPRECIATION":
-        return {role, "REPRISE_PROVISION_DEPRECIATION"}
+    if role in {
+        "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
+        "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+    }:
+        # Compatibilité explicite des anciens mappings 791/797.
+        return {role, "REPRISE_DEPRECIATION", "REPRISE_PROVISION_DEPRECIATION"}
     return {role} if role else set()
 
 
