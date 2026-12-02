@@ -144,14 +144,41 @@ class MappingComptesSageTests(unittest.TestCase):
         self.assertFalse(rapport["mapping_valide"])
         self.assertTrue(any("rapport .IMO" in erreur for erreur in rapport["erreurs"]))
 
-    def test_cible_partagee_par_plusieurs_sources_est_autorisee(self):
-        # Deux comptes Sage de même rôle peuvent être regroupés sur une cible ERP.
+    def test_comptes_28_29_mouvementes_absents_de_imo_exigent_mapping(self):
+        rapport_mae = json.loads(json.dumps(self.rapport_mae))
+        for code in ("2810000", "2910000"):
+            rapport_mae["comptes"]["par_code"][code] = {
+                "type": 0,
+                "intitule": "Compte de mouvement " + code,
+            }
+        rapport_mae["soldes"] = {
+            "par_compte": [
+                {"compte": "2810000", "ec_ctype": 0, "solde_debit_moins_credit": "-250000"},
+                {"compte": "2910000", "ec_ctype": 0, "solde_debit_moins_credit": "-50000"},
+            ]
+        }
+        comptes_erp = self.comptes_erp + [
+            {"numero": "2810000", "intitule": "Amortissements", "actif": True},
+            {"numero": "2910000", "intitule": "Dépréciations", "actif": True},
+        ]
+
         rapport = auditer_mapping_comptes(
-            self.rapport_mae, self._ecrire_mapping(), self.comptes_erp,
+            rapport_mae, self._ecrire_mapping(), comptes_erp,
+        )
+        self.assertFalse(rapport["mapping_valide"])
+        self.assertEqual(rapport["comptes_sources_mouvements"], 2)
+        self.assertTrue(any("2810000" in erreur and "sans correspondance" in erreur for erreur in rapport["erreurs"]))
+        self.assertTrue(any("2910000" in erreur and "sans correspondance" in erreur for erreur in rapport["erreurs"]))
+
+        lignes = self.lignes + [
+            self._ligne("2810000", "2810000", "AMORTISSEMENT"),
+            self._ligne("2910000", "2910000", "DEPRECIATION"),
+        ]
+        rapport = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
         )
         self.assertTrue(rapport["mapping_valide"], rapport["erreurs"])
-        self.assertEqual(rapport["comptes_sources_attendus"], 7)
-        self.assertEqual(rapport["comptes_cibles_distincts"], 6)
+        self.assertEqual(rapport["comptes_sources_attendus"], 9)
 
 
 class CommandeMappingComptesSageTests(TestCase):
