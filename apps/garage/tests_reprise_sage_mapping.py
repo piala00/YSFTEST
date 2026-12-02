@@ -207,6 +207,43 @@ class MappingComptesSageTests(unittest.TestCase):
         self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
         self.assertEqual(resultat["comptes_sources_attendus"], 10)
 
+    def test_mapping_exige_les_comptes_68_69_79_reellement_mouvementes(self):
+        rapport_mae = json.loads(json.dumps(self.rapport_mae))
+        nouveaux = {
+            "6914000": {"type": 0, "intitule": "Dotations aux dépréciations"},
+            "7980000": {"type": 0, "intitule": "Reprises d'amortissements"},
+            "7990000": {"type": 0, "intitule": "Reprises de subventions"},
+        }
+        rapport_mae["comptes"]["par_code"].update(nouveaux)
+        rapport_mae["mouvements_comptes_resultat"] = {
+            "par_compte": [
+                {"compte": code, "ec_ctype": 0, "solde_debit_moins_credit": "100"}
+                for code in ("6811000", "6914000", "7914000", "7980000", "7990000")
+            ]
+        }
+        comptes_erp = self.comptes_erp + [
+            {"numero": code, "intitule": info["intitule"], "actif": True}
+            for code, info in nouveaux.items()
+        ]
+
+        rapport = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(), comptes_erp,
+        )
+        self.assertFalse(rapport["mapping_valide"])
+        self.assertEqual(rapport["comptes_sources_mouvements_resultat"], 5)
+        for code in ("6914000", "7980000", "7990000"):
+            self.assertTrue(any(code in erreur and "sans correspondance" in erreur for erreur in rapport["erreurs"]))
+
+        lignes = self.lignes + [
+            self._ligne("6914000", "6914000", "DOTATION_PROVISION"),
+            self._ligne("7980000", "7980000", "REPRISE_AMORTISSEMENT"),
+            self._ligne("7990000", "7990000", "REPRISE_SUBVENTION"),
+        ]
+        rapport = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertTrue(rapport["mapping_valide"], rapport["erreurs"])
+        self.assertEqual(rapport["comptes_sources_attendus"], 10)
     def test_dotation_provision_ne_peut_pas_utiliser_un_compte_68(self):
         lignes = [ligne.copy() for ligne in self.lignes]
         lignes[4]["role_comptable_a_valider"] = "DOTATION_PROVISION"

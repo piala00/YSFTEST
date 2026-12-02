@@ -84,6 +84,6 @@ class Command(BaseCommand):
             raise CommandError("Export .MAE invalide : corrigez les erreurs listées dans le rapport.")
 
         self.stdout.write(self.style.WARNING(
-            "Sources contrôlées. Import ERP toujours interdit : mapping SYSCOHADA, rapprochement des classes 2/28 "
-            "et validation métier requis."
+            "Sources contrôlées. Import ERP toujours interdit : mapping SYSCOHADA, rapprochement des classes "
+            "2/28/29 et 68/69/79, contreparties complètes et validation métier requis."
         ))

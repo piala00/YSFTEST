@@ -15,6 +15,9 @@ EXPORTER CHAQUE GRILLE DE RÉSULTATS DANS UN CSV DISTINCT :
 07_soldes_comptes_2_28.csv
 08_mouvements_journaux.csv
 09_mouvements_analytiques.csv
+10_mouvements_comptes_68_69_79.csv
+11_soldes_comptes_68_69_79.csv
+12_mouvements_analytiques_68_69_79.csv
 
 Avant les exports, contrôler le premier résultat (INFORMATION_SCHEMA.COLUMNS).
 Ce script utilise les champs présents dans la documentation Sage 100 V8.00 (2021)
@@ -23,10 +26,13 @@ exports si une colonne requise manque dans l'installation V9/V11/V12 réelle.
 
 La date d'arrêt est facultative : NULL = toutes les écritures disponibles ;
 remplacer NULL par une date ISO, par exemple '2026-12-31', pour borner les exports.
-Les comptes et mouvements de classe 2 restent détaillés. EC_CType (normal/central)
-n'est jamais fusionné. EC_NoLink et EC_ANType sont conservés pour les reports à nouveau.
+Les comptes et mouvements de classe 2 restent détaillés. Les classes 68/69/79
+sont exportées séparément pour rapprocher dotations et reprises. EC_CType
+(normal/central) n'est jamais fusionné. EC_NoLink et EC_ANType sont conservés.
 
-Les soldes 2/28 sont des soldes de grand livre, pas une valeur brute d'immobilisation.
+Les soldes 2/28/29 et 68/69/79 sont des soldes de grand livre, pas une valeur brute
+d'immobilisation. Le seul périmètre 68/69/79 ne permet pas de vérifier l'équilibre
+complet des écritures, car les contreparties ne sont pas exportées ici.
 Les écarts .IMO/.MAE sont à expliquer avec acquisitions, sorties, amortissements,
 dépréciations, virements de poste et écritures de régularisation. Aucune écriture
 de reprise n'est générée par ce script.
@@ -191,4 +197,41 @@ WHERE e.CG_Num LIKE '2%'
       @DateArret IS NULL
       OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret
   )
+ORDER BY e.CG_Num, e.JM_Date, e.EC_No, a.N_Analytique, a.EA_Ligne;
+
+-- 10. Mouvements des comptes de dotations et reprises (classes 68, 69 et 79).
+-- Le périmètre est distinct des comptes patrimoniaux ; EC_No reste globalement unique.
+SELECT
+    e.JO_Num, e.EC_No, e.EC_NoLink, e.JM_Date, e.EC_Jour,
+    DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) AS date_comptable,
+    e.EC_Date, e.EC_Piece, e.EC_RefPiece, e.CG_Num, e.CT_Num, e.EC_Intitule,
+    e.EC_Sens, e.EC_Montant, ISNULL(e.EC_CType, 0) AS EC_CType,
+    ISNULL(e.EC_ANType, 0) AS EC_ANType, e.EC_Cloture
+FROM dbo.F_ECRITUREC AS e
+WHERE (e.CG_Num LIKE '68%' OR e.CG_Num LIKE '69%' OR e.CG_Num LIKE '79%')
+  AND (@DateArret IS NULL OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret)
+ORDER BY e.CG_Num, e.JM_Date, e.EC_Jour, e.JO_Num, e.EC_No;
+
+-- 11. Totaux par compte et type de centralisation pour les classes 68/69/79.
+SELECT
+    e.CG_Num, ISNULL(e.EC_CType, 0) AS EC_CType, COUNT_BIG(*) AS nombre_lignes,
+    SUM(CASE WHEN e.EC_Sens = 0 THEN e.EC_Montant ELSE 0 END) AS total_debit,
+    SUM(CASE WHEN e.EC_Sens = 1 THEN e.EC_Montant ELSE 0 END) AS total_credit,
+    SUM(CASE WHEN e.EC_Sens = 0 THEN e.EC_Montant WHEN e.EC_Sens = 1 THEN -e.EC_Montant ELSE 0 END) AS solde_debit_moins_credit,
+    @DateArret AS date_arret
+FROM dbo.F_ECRITUREC AS e
+WHERE (e.CG_Num LIKE '68%' OR e.CG_Num LIKE '69%' OR e.CG_Num LIKE '79%')
+  AND (@DateArret IS NULL OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret)
+GROUP BY e.CG_Num, ISNULL(e.EC_CType, 0)
+ORDER BY e.CG_Num, ISNULL(e.EC_CType, 0);
+
+-- 12. Imputations analytiques des mouvements de dotations et reprises.
+SELECT
+    e.EC_No, e.CG_Num, e.JO_Num, e.JM_Date, e.EC_Sens, e.EC_Montant,
+    ISNULL(e.EC_CType, 0) AS EC_CType, ISNULL(e.EC_ANType, 0) AS EC_ANType,
+    a.N_Analytique, a.EA_Ligne, a.CA_Num, a.EA_Montant, a.EA_Quantite
+FROM dbo.F_ECRITUREA AS a
+INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No
+WHERE (e.CG_Num LIKE '68%' OR e.CG_Num LIKE '69%' OR e.CG_Num LIKE '79%')
+  AND (@DateArret IS NULL OR DATEADD(DAY, e.EC_Jour - 1, CONVERT(date, e.JM_Date)) <= @DateArret)
 ORDER BY e.CG_Num, e.JM_Date, e.EC_No, a.N_Analytique, a.EA_Ligne;

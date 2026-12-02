@@ -1,7 +1,7 @@
 """Pré-contrôle en lecture seule des exports Sage 100 Comptabilité (.MAE).
 
 Le module ne se connecte jamais à SQL Server et ne modifie aucune base. Il
-vérifie les référentiels, les mouvements 2/28 et les totaux exportés avant
+vérifie les référentiels, les mouvements 2/28/29 et 68/69/79 avant
 toute correspondance ou reprise du parc immobilisé.
 """
 from __future__ import annotations
@@ -33,6 +33,19 @@ FICHIERS_MAE_REQUIS = {
     ),
     "08_mouvements_journaux.csv": ("JO_Num", "JM_Date", "JM_Cloture", "JM_Impression"),
     "09_mouvements_analytiques.csv": (
+        "EC_No", "CG_Num", "JO_Num", "JM_Date", "EC_Sens", "EC_Montant",
+        "EC_CType", "EC_ANType", "N_Analytique", "EA_Ligne", "CA_Num",
+        "EA_Montant", "EA_Quantite",
+    ),
+    "10_mouvements_comptes_68_69_79.csv": (
+        "JO_Num", "EC_No", "EC_NoLink", "JM_Date", "EC_Jour", "EC_Piece",
+        "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
+    ),
+    "11_soldes_comptes_68_69_79.csv": (
+        "CG_Num", "EC_CType", "nombre_lignes", "total_debit", "total_credit",
+        "solde_debit_moins_credit", "date_arret",
+    ),
+    "12_mouvements_analytiques_68_69_79.csv": (
         "EC_No", "CG_Num", "JO_Num", "JM_Date", "EC_Sens", "EC_Montant",
         "EC_CType", "EC_ANType", "N_Analytique", "EA_Ligne", "CA_Num",
         "EA_Montant", "EA_Quantite",
@@ -75,6 +88,115 @@ def _montants_equivalents(a: Decimal, b: Decimal) -> bool:
     # d'un centime évite les faux écarts binaires sans masquer un écart comptable.
     return abs(a - b) <= Decimal("0.01")
 
+
+def _auditer_mouvements_comptes_resultat(
+    tables, comptes_par_code, journaux_par_code, periodes_journaux,
+    mouvements_par_no, numeros_ecriture, erreurs,
+):
+    """Contrôle les mouvements Sage de dotations et reprises 68/69/79.
+
+    Ce sous-ensemble ne permet pas de conclure à l'équilibre d'une écriture
+    complète : les contreparties ne sont pas toutes exportées.
+    """
+    nom_mouvements = "10_mouvements_comptes_68_69_79.csv"
+    nom_soldes = "11_soldes_comptes_68_69_79.csv"
+    mouvements = tables.get(nom_mouvements, [])
+    soldes = tables.get(nom_soldes, [])
+    calcules = defaultdict(lambda: {"nombre_lignes": 0, "total_debit": Decimal("0"), "total_credit": Decimal("0")})
+    dates_mouvements, liens, types_an = [], [], Counter()
+    for index, ligne in enumerate(mouvements, start=2):
+        compte, journal = _cle(ligne.get("CG_Num", "")), _cle(ligne.get("JO_Num", ""))
+        numero = (ligne.get("EC_No", "") or "").strip()
+        if not compte.startswith(("68", "69", "79")):
+            erreurs.append(f"{nom_mouvements} ligne {index} : compte hors périmètre 68/69/79 ({compte!r}).")
+        compte_info = comptes_par_code.get(compte)
+        if compte_info is None:
+            erreurs.append(f"{nom_mouvements} ligne {index} : compte inconnu {compte!r}.")
+        elif _entier(compte_info.get("CG_Type", ""), "CG_Type", [], index) != 0:
+            erreurs.append(f"{nom_mouvements} ligne {index} : le compte {compte} est de type Total, non imputable.")
+        if journal not in journaux_par_code:
+            erreurs.append(f"{nom_mouvements} ligne {index} : journal inconnu {journal!r}.")
+        if not numero:
+            erreurs.append(f"{nom_mouvements} ligne {index} : EC_No vide.")
+        elif numero in numeros_ecriture:
+            erreurs.append(f"{nom_mouvements} ligne {index} : EC_No dupliqué entre les exports comptables {numero}.")
+        else:
+            numeros_ecriture.add(numero)
+        periode = _date(ligne.get("JM_Date", ""))
+        jour = _entier(ligne.get("EC_Jour", ""), "EC_Jour", erreurs, index)
+        if periode is None:
+            erreurs.append(f"{nom_mouvements} ligne {index} : JM_Date invalide.")
+        elif periode.day != 1:
+            erreurs.append(f"{nom_mouvements} ligne {index} : JM_Date doit désigner le premier jour du mois.")
+        elif (journal, periode.isoformat()) not in periodes_journaux:
+            erreurs.append(f"{nom_mouvements} ligne {index} : couple journal/période absent de F_JMOUV ({journal}/{periode.isoformat()}).")
+        if periode is not None and jour is not None:
+            import calendar
+            if not 1 <= jour <= calendar.monthrange(periode.year, periode.month)[1]:
+                erreurs.append(f"{nom_mouvements} ligne {index} : EC_Jour hors du mois.")
+            else:
+                dates_mouvements.append(date(periode.year, periode.month, jour))
+        sens = _entier(ligne.get("EC_Sens", ""), "EC_Sens", erreurs, index)
+        ctype = _entier(ligne.get("EC_CType", ""), "EC_CType", erreurs, index)
+        type_an = _entier(ligne.get("EC_ANType", ""), "EC_ANType", erreurs, index, defaut=0)
+        if sens not in (0, 1): erreurs.append(f"{nom_mouvements} ligne {index} : EC_Sens doit valoir 0 (débit) ou 1 (crédit).")
+        if ctype not in (0, 1): erreurs.append(f"{nom_mouvements} ligne {index} : EC_CType doit valoir 0 ou 1.")
+        if type_an not in (0, 1, 2, 3, 4): erreurs.append(f"{nom_mouvements} ligne {index} : EC_ANType hors domaine 0 à 4.")
+        try:
+            montant = _decimaliser(ligne.get("EC_Montant", ""))
+        except ValueError as exc:
+            erreurs.append(f"{nom_mouvements} ligne {index} : {exc}.")
+            continue
+        if montant < 0: erreurs.append(f"{nom_mouvements} ligne {index} : EC_Montant négatif.")
+        if numero and numero not in mouvements_par_no:
+            mouvements_par_no[numero] = {"compte": compte, "journal": journal, "periode": periode, "sens": sens, "montant": montant, "ctype": ctype, "type_an": type_an}
+        if sens in (0, 1) and ctype in (0, 1) and compte:
+            total = calcules[(compte, ctype)]
+            total["nombre_lignes"] += 1
+            total["total_debit" if sens == 0 else "total_credit"] += montant
+        types_an[str(type_an)] += 1
+        lien = (ligne.get("EC_NoLink", "") or "").strip()
+        if lien and lien not in ("0", "0.0"): liens.append({"ec_no": numero, "ec_no_link": lien, "compte": compte})
+    fournis, dates_arret = {}, set()
+    for index, ligne in enumerate(soldes, start=2):
+        compte = _cle(ligne.get("CG_Num", ""))
+        ctype = _entier(ligne.get("EC_CType", ""), "EC_CType", erreurs, index)
+        cle = (compte, ctype)
+        if not compte.startswith(("68", "69", "79")): erreurs.append(f"{nom_soldes} ligne {index} : compte hors périmètre 68/69/79 ({compte!r}).")
+        if ctype not in (0, 1): erreurs.append(f"{nom_soldes} ligne {index} : EC_CType doit valoir 0 ou 1.")
+        if cle in fournis:
+            erreurs.append(f"{nom_soldes} ligne {index} : solde dupliqué {compte}/{ctype}.")
+            continue
+        try:
+            nombre = _entier(ligne.get("nombre_lignes", ""), "nombre_lignes", erreurs, index)
+            debit, credit = _decimaliser(ligne.get("total_debit", "")), _decimaliser(ligne.get("total_credit", ""))
+            net = _decimaliser(ligne.get("solde_debit_moins_credit", ""))
+        except ValueError as exc:
+            erreurs.append(f"{nom_soldes} ligne {index} : {exc}.")
+            continue
+        date_texte = (ligne.get("date_arret", "") or "").strip()
+        date_arret = _date(date_texte)
+        if date_texte and date_arret is None: erreurs.append(f"{nom_soldes} ligne {index} : date_arret invalide.")
+        if nombre is None or nombre < 0: erreurs.append(f"{nom_soldes} ligne {index} : nombre_lignes doit être positif ou nul.")
+        dates_arret.add(date_arret.isoformat() if date_arret else "")
+        fournis[cle] = {"nombre_lignes": nombre, "total_debit": debit, "total_credit": credit, "solde_debit_moins_credit": net}
+        if compte not in comptes_par_code: erreurs.append(f"{nom_soldes} ligne {index} : compte inconnu {compte!r}.")
+        elif _entier(comptes_par_code[compte].get("CG_Type", ""), "CG_Type", [], index) != 0:
+            erreurs.append(f"{nom_soldes} ligne {index} : le compte {compte} est de type Total, non imputable.")
+    if len(dates_arret) > 1: erreurs.append(f"{nom_soldes} : les dates d'arrêt ne sont pas identiques.")
+    date_arret = next(iter(dates_arret), "") or None
+    cles_calcules, cles_fournies = set(calcules), set(fournis)
+    for cle in sorted(cles_calcules - cles_fournies): erreurs.append(f"{nom_soldes} : solde absent pour {cle[0]}/EC_CType={cle[1]}.")
+    for cle in sorted(cles_fournies - cles_calcules): erreurs.append(f"{nom_soldes} : solde sans mouvements pour {cle[0]}/EC_CType={cle[1]}.")
+    for cle in sorted(cles_calcules & cles_fournies):
+        calcule, fourni = calcules[cle], fournis[cle]
+        net = calcule["total_debit"] - calcule["total_credit"]
+        if (calcule["nombre_lignes"] != fourni["nombre_lignes"] or not _montants_equivalents(calcule["total_debit"], fourni["total_debit"]) or not _montants_equivalents(calcule["total_credit"], fourni["total_credit"]) or not _montants_equivalents(net, fourni["solde_debit_moins_credit"])):
+            erreurs.append(f"{nom_soldes} : total incohérent pour {cle[0]}/EC_CType={cle[1]}.")
+    if date_arret and any(jour > _date(date_arret) for jour in dates_mouvements):
+        erreurs.append(f"{nom_mouvements} : une écriture dépasse la date d'arrêt du résumé.")
+    soldes_lignes = [{"compte": cle[0], "ec_ctype": cle[1], "nombre_lignes": total["nombre_lignes"], "total_debit": str(total["total_debit"]), "total_credit": str(total["total_credit"]), "solde_debit_moins_credit": str(total["total_debit"] - total["total_credit"])} for cle, total in sorted(calcules.items())]
+    return {"nombre": len(mouvements), "par_type_an": dict(sorted(types_an.items())), "avec_lien_historique": len(liens), "exemples_liens": liens[:25], "date_min": min(dates_mouvements).isoformat() if dates_mouvements else None, "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None, "date_arret": date_arret, "nombre_soldes": len(calcules), "par_compte": soldes_lignes, "equilibre_global_verifiable": False, "motif_equilibre_global_non_verifiable": "Les contreparties des écritures ne sont pas toutes exportées."}
 
 def auditer_dossier_mae(
     dossier,
@@ -170,7 +292,11 @@ def auditer_dossier_mae(
     sections = tables.get("04_sections_analytiques.csv", [])
     repartitions = tables.get("05_repartitions_analytiques.csv", [])
     mouvements = tables.get("06_mouvements_comptes_2_28.csv", [])
-    mouvements_analytiques = tables.get("09_mouvements_analytiques.csv", [])
+    mouvements_analytiques = [
+        (nom, index, ligne)
+        for nom in ("09_mouvements_analytiques.csv", "12_mouvements_analytiques_68_69_79.csv")
+        for index, ligne in enumerate(tables.get(nom, []), start=2)
+    ]
     soldes = tables.get("07_soldes_comptes_2_28.csv", [])
 
     comptes_par_code = {}
@@ -415,6 +541,10 @@ def auditer_dossier_mae(
         "date_max": max(dates_mouvements).isoformat() if dates_mouvements else None,
     }
 
+    rapport["mouvements_comptes_resultat"] = _auditer_mouvements_comptes_resultat(
+        tables, comptes_par_code, journaux_par_code, periodes_journaux,
+        mouvements_par_no, numeros_ecriture, erreurs,
+    )
 
     # F_ECRITUREA : conserver les imputations réellement saisies, par écriture
     # et par plan. Une écriture sans analytique n'est pas automatiquement
@@ -427,14 +557,15 @@ def auditer_dossier_mae(
         "montant": Decimal("0"),
         "quantite": Decimal("0"),
     })
-    for index, ligne in enumerate(mouvements_analytiques, start=2):
+    for nom_fichier_analytique, index, ligne in mouvements_analytiques:
         ec_no = (ligne.get("EC_No", "") or "").strip()
         mouvement = mouvements_par_no.get(ec_no)
         if not ec_no:
-            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EC_No vide.")
+            erreurs.append(f"{nom_fichier_analytique} ligne {index} : EC_No vide.")
         elif mouvement is None:
+            perimetre = "classe 2" if nom_fichier_analytique == "09_mouvements_analytiques.csv" else "classes 68/69/79"
             erreurs.append(
-                f"09_mouvements_analytiques.csv ligne {index} : EC_No absent des mouvements de classe 2 ({ec_no})."
+                f"{nom_fichier_analytique} ligne {index} : EC_No absent des mouvements du périmètre {perimetre} ({ec_no})."
             )
 
         compte = _cle(ligne.get("CG_Num", ""))
@@ -442,45 +573,45 @@ def auditer_dossier_mae(
         periode = _date(ligne.get("JM_Date", ""))
         if mouvement is not None:
             if compte != mouvement["compte"]:
-                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : CG_Num ne correspond pas à EC_No {ec_no}.")
+                erreurs.append(f"{nom_fichier_analytique} ligne {index} : CG_Num ne correspond pas à EC_No {ec_no}.")
             if journal != mouvement["journal"]:
-                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : JO_Num ne correspond pas à EC_No {ec_no}.")
+                erreurs.append(f"{nom_fichier_analytique} ligne {index} : JO_Num ne correspond pas à EC_No {ec_no}.")
             if periode != mouvement["periode"]:
-                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : JM_Date ne correspond pas à EC_No {ec_no}.")
+                erreurs.append(f"{nom_fichier_analytique} ligne {index} : JM_Date ne correspond pas à EC_No {ec_no}.")
             sens_ligne = _entier(ligne.get("EC_Sens", ""), "EC_Sens analytique", erreurs, index)
             ctype_ligne = _entier(ligne.get("EC_CType", ""), "EC_CType analytique", erreurs, index)
             type_an_ligne = _entier(ligne.get("EC_ANType", ""), "EC_ANType analytique", erreurs, index)
             if sens_ligne != mouvement["sens"] or ctype_ligne != mouvement["ctype"] or type_an_ligne != mouvement["type_an"]:
-                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : métadonnées comptables incohérentes pour EC_No {ec_no}.")
+                erreurs.append(f"{nom_fichier_analytique} ligne {index} : métadonnées comptables incohérentes pour EC_No {ec_no}.")
             try:
                 montant_comptable = _decimaliser(ligne.get("EC_Montant", ""))
             except ValueError as exc:
-                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EC_Montant invalide : {exc}.")
+                erreurs.append(f"{nom_fichier_analytique} ligne {index} : EC_Montant invalide : {exc}.")
             else:
                 if not _montants_equivalents(montant_comptable, mouvement["montant"]):
-                    erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EC_Montant ne correspond pas à EC_No {ec_no}.")
+                    erreurs.append(f"{nom_fichier_analytique} ligne {index} : EC_Montant ne correspond pas à EC_No {ec_no}.")
 
         plan = _entier(ligne.get("N_Analytique", ""), "N_Analytique", erreurs, index)
         numero_ligne = _entier(ligne.get("EA_Ligne", ""), "EA_Ligne", erreurs, index)
         section = _cle(ligne.get("CA_Num", ""))
         if plan is None or not 1 <= plan <= 10:
-            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : N_Analytique doit être compris entre 1 et 10.")
+            erreurs.append(f"{nom_fichier_analytique} ligne {index} : N_Analytique doit être compris entre 1 et 10.")
         if numero_ligne is None or numero_ligne <= 0:
-            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : EA_Ligne doit être strictement positif.")
+            erreurs.append(f"{nom_fichier_analytique} ligne {index} : EA_Ligne doit être strictement positif.")
         if not section or len(section) > 13:
-            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : CA_Num vide ou supérieur à 13 caractères.")
+            erreurs.append(f"{nom_fichier_analytique} ligne {index} : CA_Num vide ou supérieur à 13 caractères.")
         section_info = sections_par_cle.get((plan, section))
         if plan is not None and section and section_info is None:
-            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : section inconnue {plan}/{section}.")
+            erreurs.append(f"{nom_fichier_analytique} ligne {index} : section inconnue {plan}/{section}.")
         elif section_info is not None:
             type_section = _entier(section_info.get("CA_Type", ""), "CA_Type", [], index)
             if type_section != 0:
-                erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : section {plan}/{section} non imputable (CA_Type différent de 0).")
+                erreurs.append(f"{nom_fichier_analytique} ligne {index} : section {plan}/{section} non imputable (CA_Type différent de 0).")
 
         cle_ligne = (ec_no, plan, numero_ligne)
         if cle_ligne in lignes_analytiques_vues:
             erreurs.append(
-                f"09_mouvements_analytiques.csv ligne {index} : clé EC_No/N_Analytique/EA_Ligne dupliquée {cle_ligne}."
+                f"{nom_fichier_analytique} ligne {index} : clé EC_No/N_Analytique/EA_Ligne dupliquée {cle_ligne}."
             )
         lignes_analytiques_vues.add(cle_ligne)
 
@@ -488,7 +619,7 @@ def auditer_dossier_mae(
             montant_analytique = _decimaliser(ligne.get("EA_Montant", ""))
             quantite_analytique = _decimaliser(ligne.get("EA_Quantite", ""))
         except ValueError as exc:
-            erreurs.append(f"09_mouvements_analytiques.csv ligne {index} : montant ou quantité invalide : {exc}.")
+            erreurs.append(f"{nom_fichier_analytique} ligne {index} : montant ou quantité invalide : {exc}.")
             continue
         if mouvement is not None and plan is not None and 1 <= plan <= 10:
             ecritures_avec_analytique.add(ec_no)
@@ -593,6 +724,9 @@ def auditer_dossier_mae(
         "par_compte": soldes_lignes,
         "date_arret": date_arret or None,
     }
+    date_arret_resultat = rapport["mouvements_comptes_resultat"]["date_arret"]
+    if date_arret and date_arret_resultat and date_arret != date_arret_resultat:
+        erreurs.append("Les exports 07 et 11 ne partagent pas la même date d'arrêt comptable.")
 
     empreinte_imo_liee = None
     if rapport_immobilisations is not None:
@@ -690,7 +824,7 @@ def auditer_dossier_mae(
 
     rapport["controle_source_ok"] = not erreurs
     rapport["statut"] = (
-        "SOURCE_MAE_CONTROLEE_RAPPROCHEMENT_2_28_A_VALIDER"
+        "SOURCE_MAE_CONTROLEE_RAPPROCHEMENT_2_28_29_68_69_79_A_VALIDER"
         if not erreurs else "SOURCE_MAE_A_CORRIGER"
     )
     rapport["import_erp_autorise"] = False
@@ -698,7 +832,7 @@ def auditer_dossier_mae(
 
 
 def generer_modele_mapping_comptes(rapport: dict) -> list[dict]:
-    """Construit un modèle vide couvrant les comptes .IMO et les soldes Sage 2/28/29.
+    """Construit un modèle vide couvrant les comptes .IMO et les soldes Sage 2/28/29/68/69/79.
 
     Aucune cible SYSCOHADA ni aucun rôle comptable n'est déduit automatiquement.
     """
@@ -712,7 +846,12 @@ def generer_modele_mapping_comptes(rapport: dict) -> list[dict]:
         for ligne in rapport.get("soldes", {}).get("par_compte", [])
         if isinstance(ligne, dict) and _cle(ligne.get("compte", "")).startswith("2")
     }
-    codes = codes_imo | codes_mouvementes
+    codes_mouvements_resultat = {
+        _cle(ligne.get("compte", ""))
+        for ligne in rapport.get("mouvements_comptes_resultat", {}).get("par_compte", [])
+        if isinstance(ligne, dict) and _cle(ligne.get("compte", "")).startswith(("68", "69", "79"))
+    }
+    codes = codes_imo | codes_mouvementes | codes_mouvements_resultat
     lignes = []
     for code in sorted({_cle(code) for code in codes if _cle(code)}):
         source = comptes.get(code, {})

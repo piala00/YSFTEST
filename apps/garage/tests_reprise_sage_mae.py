@@ -345,6 +345,96 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in lignes))
         self.assertTrue(all(ligne["role_comptable_a_valider"] == "" for ligne in lignes))
 
+    def test_mouvements_68_69_79_et_soldes_sont_controles_et_inclus_dans_mapping(self):
+        comptes = [
+            ("6811000", "Dotations aux amortissements", 0, "1250", "1250", "0", "1250"),
+            ("6914000", "Dotations aux dépréciations", 0, "300", "300", "0", "300"),
+            ("7914000", "Reprises de dépréciations", 1, "200", "0", "200", "-200"),
+            ("7980000", "Reprises d'amortissements", 1, "100", "0", "100", "-100"),
+            ("7990000", "Reprises de subventions", 1, "50", "0", "50", "-50"),
+        ]
+        for index, (code, intitule, sens, montant, debit, credit, net) in enumerate(comptes):
+            self.tables["02_comptes_generaux.csv"].append({
+                "CG_Num": code, "CG_Type": "0", "CG_Intitule": intitule, "N_Nature": "6",
+            })
+            self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+                "JO_Num": "OD", "EC_No": str(5 + index), "EC_NoLink": "0",
+                "JM_Date": "2024-01-01", "EC_Jour": "15", "EC_Piece": "DOT-REPRISE",
+                "CG_Num": code, "EC_Sens": str(sens), "EC_Montant": montant,
+                "EC_CType": "0", "EC_ANType": "0",
+            })
+            self.tables["11_soldes_comptes_68_69_79.csv"].append({
+                "CG_Num": code, "EC_CType": "0", "nombre_lignes": "1",
+                "total_debit": debit, "total_credit": credit,
+                "solde_debit_moins_credit": net, "date_arret": "2025-12-31",
+            })
+        self.tables["12_mouvements_analytiques_68_69_79.csv"].append({
+            "EC_No": "5", "CG_Num": "6811000", "JO_Num": "OD", "JM_Date": "2024-01-01",
+            "EC_Sens": "0", "EC_Montant": "1250", "EC_CType": "0", "EC_ANType": "0",
+            "N_Analytique": "1", "EA_Ligne": "1", "CA_Num": "VEHICULE",
+            "EA_Montant": "1250", "EA_Quantite": "1",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        self.assertFalse(rapport["import_erp_autorise"])
+        mouvements = rapport["mouvements_comptes_resultat"]
+        self.assertEqual(mouvements["nombre"], 5)
+        self.assertEqual(mouvements["nombre_soldes"], 5)
+        self.assertEqual(mouvements["date_arret"], "2025-12-31")
+        soldes = {ligne["compte"]: ligne for ligne in mouvements["par_compte"]}
+        self.assertEqual(soldes["7914000"]["solde_debit_moins_credit"], "-200")
+        self.assertFalse(mouvements["equilibre_global_verifiable"])
+        self.assertEqual(rapport["mouvements_analytiques"]["nombre"], 3)
+
+        modele = generer_modele_mapping_comptes(rapport)
+        codes = {ligne["compte_source_sage"] for ligne in modele}
+        self.assertTrue({code for code, *_ in comptes}.issubset(codes))
+        self.assertTrue(all(ligne["compte_erp_cible"] == "" for ligne in modele))
+
+    def test_ec_no_resultat_duplique_avec_classe_2_est_refuse(self):
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": "6811000", "CG_Type": "0", "CG_Intitule": "Dotations", "N_Nature": "6",
+        })
+        self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+            "JO_Num": "OD", "EC_No": "1", "EC_NoLink": "0", "JM_Date": "2024-01-01",
+            "EC_Jour": "15", "EC_Piece": "DUP", "CG_Num": "6811000",
+            "EC_Sens": "0", "EC_Montant": "10", "EC_CType": "0", "EC_ANType": "0",
+        })
+        self.tables["11_soldes_comptes_68_69_79.csv"].append({
+            "CG_Num": "6811000", "EC_CType": "0", "nombre_lignes": "1",
+            "total_debit": "10", "total_credit": "0",
+            "solde_debit_moins_credit": "10", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("EC_No dupliqué entre les exports comptables" in erreur for erreur in rapport["erreurs"]))
+
+    def test_total_export_68_69_79_incoherent_est_refuse(self):
+        self.tables["02_comptes_generaux.csv"].append({
+            "CG_Num": "6811000", "CG_Type": "0", "CG_Intitule": "Dotations", "N_Nature": "6",
+        })
+        self.tables["10_mouvements_comptes_68_69_79.csv"].append({
+            "JO_Num": "OD", "EC_No": "5", "EC_NoLink": "0", "JM_Date": "2024-01-01",
+            "EC_Jour": "15", "EC_Piece": "DOT", "CG_Num": "6811000",
+            "EC_Sens": "0", "EC_Montant": "100", "EC_CType": "0", "EC_ANType": "0",
+        })
+        self.tables["11_soldes_comptes_68_69_79.csv"].append({
+            "CG_Num": "6811000", "EC_CType": "0", "nombre_lignes": "1",
+            "total_debit": "99", "total_credit": "0",
+            "solde_debit_moins_credit": "99", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("11_soldes_comptes_68_69_79.csv : total incohérent" in erreur for erreur in rapport["erreurs"]))
     def test_code_compte_duplique_est_refuse(self):
         self.tables["02_comptes_generaux.csv"].append(self.tables["02_comptes_generaux.csv"][0].copy())
         self._ecrire_tous()
@@ -437,7 +527,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         script = Path(__file__).with_name("export_sage100_comptabilite_lecture_seule.sql").read_text(encoding="utf-8")
         sans_commentaires = re.sub(r"/\*.*?\*/|--.*?$", "", script, flags=re.S | re.M)
 
-        self.assertEqual(len(re.findall(r"\bSELECT\b", sans_commentaires, flags=re.I)), 9)
+        self.assertEqual(len(re.findall(r"\bSELECT\b", sans_commentaires, flags=re.I)), 12)
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink')", sans_commentaires)
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREA', 'EA_Ligne')", sans_commentaires)
         self.assertIn("INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No", sans_commentaires)
@@ -448,3 +538,6 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         )
         for champ in ("EC_NoLink", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
             self.assertIn(champ, sans_commentaires)
+        for prefixe in ("68%", "69%", "79%"):
+            self.assertIn(f"e.CG_Num LIKE '{prefixe}'", sans_commentaires)
+        self.assertIn("12_mouvements_analytiques_68_69_79.csv", script)

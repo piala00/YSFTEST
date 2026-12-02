@@ -60,9 +60,9 @@ def _prefixe_compatible(numero, role):
 def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
     """Contrôle un mapping rempli manuellement contre .MAE et le plan ERP actif.
 
-    Chaque compte source issu du rapport .IMO et chaque compte de classe 2
-    mouvementé dans le .MAE (dont 28 et 29) doit apparaître exactement une
-    fois. Les comptes cibles peuvent être partagés par plusieurs sources, mais
+    Chaque compte source issu du rapport .IMO, chaque compte de classe 2
+    mouvementé et chaque compte 68/69/79 exporté dans le .MAE doit apparaître
+    exactement une fois. Les comptes cibles peuvent être partagés par plusieurs sources, mais
     doivent exister et être actifs. Les rôles imposent les classes SYSCOHADA
     attendues ; AUTRE reste possible uniquement avec une approbation explicite.
     """
@@ -110,12 +110,25 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
         if isinstance(ligne, dict)
         and str(ligne.get("compte", "") or "").strip().startswith("2")
     }
-    sources = sorted(sources_imo | sources_mouvements)
+    soldes_resultat = (
+        rapport_mae.get("mouvements_comptes_resultat", {}).get("par_compte", [])
+        if isinstance(rapport_mae, dict) else []
+    )
+    sources_mouvements_resultat = {
+        str(ligne.get("compte", "") or "").strip()
+        for ligne in soldes_resultat
+        if isinstance(ligne, dict)
+        and str(ligne.get("compte", "") or "").strip().startswith(("68", "69", "79"))
+    }
+    sources = sorted(sources_imo | sources_mouvements | sources_mouvements_resultat)
     resultat["comptes_sources_immobilisations"] = len(sources_imo)
     resultat["comptes_sources_mouvements"] = len(sources_mouvements)
+    resultat["comptes_sources_mouvements_resultat"] = len(sources_mouvements_resultat)
     resultat["comptes_sources_attendus"] = len(sources)
     if not sources:
-        erreurs.append("Aucun compte source .IMO ni compte de classe 2 mouvementé dans le rapport .MAE.")
+        erreurs.append(
+            "Aucun compte source .IMO ni compte mouvementé de classe 2/28/29 ou 68/69/79 dans le rapport .MAE."
+        )
 
     comptes_mae = {}
     if isinstance(rapport_mae, dict):
