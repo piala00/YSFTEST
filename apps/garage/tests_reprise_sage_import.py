@@ -250,7 +250,11 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertIsNone(fiche.ecriture_acquisition_id)
         self.assertEqual(resultat["ecritures_comptables_creees"], 0)
         self.assertEqual(resultat["empreinte_source_imo"], auditer_dossier(self.dossier)["empreinte_export"])
-        self.assertEqual(resultat["empreinte_source_mae"], "b" * 64)
+        empreinte_mae_attendue = empreinte_export_csv(
+            self.dossier_mae, tuple(FICHIERS_MAE_REQUIS),
+        )
+        self.assertEqual(len(empreinte_mae_attendue), 64)
+        self.assertEqual(resultat["empreinte_source_mae"], empreinte_mae_attendue)
 
     def test_rattachement_sage_est_resolu_apres_creation_du_lot_et_idempotent(self):
         parent = self._bien(
