@@ -4,11 +4,11 @@
 
 - Dépôt : piala00/YSFTEST
 - Branche testée : ccr-5592a371-fusjt2
-- HEAD : 39f4a846634d178c7946d966a53f72796d79c4c2
+- HEAD testé : 39f4a846634d178c7946d966a53f72796d79c4c2
 - Workflow : Contrôle #1612
 - Run : https://github.com/piala00/YSFTEST/actions/runs/46949577280
 - Conclusion : 9 jobs sur 9 en succès.
-- La limite GNU reste `timeout --verbose --signal=TERM --kill-after=30s 16m`; aucun allongement du délai.
+- La limite GNU reste `timeout --verbose --signal=TERM --kill-after=30s 16m` ; aucun allongement du délai.
 
 ## Résultats SQL Server 2022
 
@@ -20,11 +20,12 @@ Les deux jobs SQL Server ont terminé avec succès :
 | Durée de la suite | 585,389 s | 591,681 s |
 | Création de la base de test | 27,601 s | 29,093 s |
 | Destruction de la base | 3,723 s | 3,198 s |
-| Connexions ouvertes | 110 | 2 |
-| Temps cumulé d'ouverture | 0,294 s | 0,013 s |
-| Requêtes exécutées | 273 999 | 37 442 |
+| Connexions alias default | 110 | 2 |
+| Connexions tous alias (dont __no_db__) | 112 | 4 |
+| Temps d'ouverture alias default | 0,294 s | 0,013 s |
+| Requêtes alias default | 273 999 | 37 442 |
 | Temps cumulé des requêtes | 193,242 s | 36,314 s |
-| Blocs atomic | 30 124 | 4 579 |
+| Blocs atomic alias default | 30 124 | 4 579 |
 
 Les durées atomic cumulées sont inclusives : les blocs imbriqués se recouvrent. Elles ne représentent donc pas un temps mural à additionner.
 
@@ -49,7 +50,7 @@ Shard 1 :
 
 ## Analyse de cause
 
-1. Les connexions ne sont pas le goulot principal : le temps cumulé d'ouverture est inférieur à 0,3 seconde sur chaque shard.
+1. Les connexions ne sont pas le goulot principal : le temps cumulé d'ouverture est inférieur à 0,3 seconde par shard pour l'alias applicatif default.
 2. La création/migration de la base de test coûte environ 28 à 29 secondes ; la destruction environ 3 à 4 secondes. Ce coût est mesuré séparément.
 3. Le shard 0 exécute 273 999 requêtes pour 193,242 secondes cumulées dans le curseur SQL. Les scénarios multi-dossiers et reporting concentrent les durées.
 4. Le shard 1 concentre notamment 34 603 requêtes et 23,447 secondes SQL dans la simulation longue ; le temps total du test (50,693 s) montre qu'une part significative reste hors attente directe du curseur SQL.
