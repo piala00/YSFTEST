@@ -1494,6 +1494,10 @@ def comptabiliser_decomptabilisation(sortie, utilisateur=None):
     fiche = Immobilisation.objects.select_for_update().select_related(
         "compte_immobilisation", "compte_amortissement", "vehicule",
     ).get(pk=sortie.immobilisation_id)
+    if fiche.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 avant de décomptabiliser cette immobilisation."
+        )
     affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
         immobilisation_nouvelle_id=sortie.immobilisation_id,
     ).first()
@@ -1571,6 +1575,10 @@ def comptabiliser_sortie(
     fiche = Immobilisation.objects.select_for_update().select_related(
         "compte_immobilisation", "compte_amortissement", "vehicule",
     ).get(pk=pk)
+    if fiche.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 et les dotations Sage avant toute sortie du patrimoine."
+        )
     if SortieImmobilisation.objects.filter(immobilisation=fiche).exists():
         raise ValidationError("Cette immobilisation a déjà été sortie du patrimoine.")
     affectation_remploi = AffectationPlusValueReinvestissement.objects.select_for_update().filter(
@@ -1785,6 +1793,10 @@ def comptabiliser_echange_immobilisation(
     ancienne = Immobilisation.objects.select_for_update().select_related(
         "compte_immobilisation", "compte_amortissement", "vehicule",
     ).get(pk=getattr(immobilisation_ancienne, "pk", immobilisation_ancienne))
+    if ancienne.reprise_sage_a_rapprocher:
+        raise ValidationError(
+            "Rapprochez les soldes d'ouverture 2/28/29 avant tout échange de cette immobilisation."
+        )
     if SortieImmobilisation.objects.filter(immobilisation=ancienne).exists():
         raise ValidationError("L'ancien bien a déjà une cession ou une sortie enregistrée.")
     if date_sortie < date_facture:
@@ -2097,6 +2109,10 @@ class AffectationPlusValueReinvestissement(models.Model):
         if self.engagement_id and self.immobilisation_nouvelle_id:
             engagement = self.engagement
             nouvelle = self.immobilisation_nouvelle
+            if nouvelle.reprise_sage_a_rapprocher:
+                erreurs["immobilisation_nouvelle"] = (
+                    "Rapprochez les soldes d'ouverture 2/28/29 avant d'affecter une plus-value à ce bien."
+                )
             if ReprisePlusValueNonRemploi.objects.filter(engagement_id=engagement.pk).exists():
                 erreurs["engagement"] = "L'engagement a déjà été repris pour absence de réemploi."
             if nouvelle.pk == engagement.sortie.immobilisation_id:

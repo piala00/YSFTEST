@@ -11,7 +11,7 @@ from apps.comptabilite.models import Compte, Ecriture, Journal
 from apps.garage.models_magasin import (
     DotationAmortissement, Immobilisation, calculer_dotation,
     comptabiliser_dotation, comptabiliser_ajustement_depreciation,
-    comptabiliser_sortie,
+    comptabiliser_sortie, enregistrer_cession,
 )
 from apps.garage.models_reprise_sage import RepriseSageImmobilisation
 from apps.garage.reprise_sage_csv import FICHIERS_REQUIS, auditer_dossier
@@ -300,4 +300,8 @@ class RepriseSageImmobilisationsTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "Rapprochez les soldes"):
             comptabiliser_sortie(
                 fiche.pk, "CESSION", fiche.date_acquisition, None, None,
+            )
+        with self.assertRaisesMessage(ValidationError, "Rapprochez les soldes"):
+            enregistrer_cession(
+                fiche.pk, fiche.date_acquisition, fiche.date_acquisition, None, None,
             )
