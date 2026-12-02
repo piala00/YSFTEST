@@ -177,3 +177,33 @@ La migration 0019 reconstitue d'abord les liens déjà présents dans les instan
 Ce rattachement hiérarchique est distinct de la nomenclature « composé/composant » de Sage (option « Considérer l'immobilisation comme un composé »). L'import ne déclenche pas de cession groupée et ne fusionne pas les fiches.
 
 Référence Sage : [Gérer les immobilisations composées et de type composé/composant — solution 211010150070348](https://fr-kb.sage.com/portal/app/portlets/results/viewsolution.jsp?solutionid=211010150070348).
+
+
+## Rôles du mapping comptable des immobilisations
+
+Le mapping distingue les comptes de bilan des comptes de dotation et de reprise. Le rôle est choisi et approuvé par
+l'expert-comptable ; le validateur vérifie ensuite que le compte source Sage et le compte cible ERP appartiennent
+aux classes attendues. Il ne déduit jamais un compte cible.
+
+| Rôle du mapping | Préfixe SYSCOHADA admis | Portée |
+|---|---|---|
+| `IMMOBILISATION` | classe 2 hors 28/29 | Valeur brute des biens |
+| `AMORTISSEMENT` | 28 | Amortissements cumulés |
+| `DEPRECIATION` | 29 | Dépréciations cumulées |
+| `DOTATION_AMORTISSEMENT` (alias historique `DOTATION`) | 68 | Dotations aux amortissements |
+| `DOTATION_PROVISION` | 69 | Dotations aux provisions et dépréciations |
+| `REPRISE_PROVISION_DEPRECIATION` (alias historique `REPRISE_DEPRECIATION`) | 791 ou 797 | Reprises de provisions/dépréciations |
+| `REPRISE_AMORTISSEMENT` | 798 | Reprises d'amortissements |
+| `REPRISE_SUBVENTION` | 799 | Reprises de subventions d'investissement |
+| `AUTRE` | sans préfixe imposé | Exception explicitement approuvée et justifiée |
+
+Les comptes 68, 69 et 79 ne sont pas interchangeables : le compte 68 concerne les dotations aux amortissements ;
+le 69 les dotations aux provisions et dépréciations ; le 79 les reprises, avec distinction des subdivisions 791/797,
+798 et 799. Le validateur refuse notamment qu'un compte 798 ou 799 soit présenté comme une reprise 791/797.
+
+Les alias `DOTATION` et `REPRISE_DEPRECIATION` restent acceptés pour les modèles existants, mais les nouveaux
+modèles doivent utiliser les rôles plus précis. La validation du mapping ne déclenche toujours aucune écriture :
+la date d'ouverture, les soldes complets, les contreparties et l'équilibre global doivent être rapprochés séparément.
+
+Références de contrôle : Guide d'application du SYSCOHADA révisé (dotations aux amortissements et provisions) ;
+Journal officiel de l'OHADA, contenu et fonctionnement du compte 79 (subdivisions 791, 797, 798 et 799).
