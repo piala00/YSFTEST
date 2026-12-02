@@ -127,9 +127,11 @@ class RepriseSageImmobilisationsTests(TestCase):
         }
         rapport_mae = {
             "controle_source_ok": True,
+            "empreinte_export": "b" * 64,
             "comptes": {"par_code": comptes},
             "rapprochement_immobilisations": {
                 "effectue": True,
+                "empreinte_imo": rapport_imo["empreinte_export"],
                 "comptes_sources": rapport_imo["comptes_sources"],
             },
         }
@@ -173,6 +175,34 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertEqual(RepriseSageImmobilisation.objects.count(), 0)
         self.assertFalse(resultat["import_comptable_autorise"])
 
+    def test_rapport_imo_perime_est_refuse_meme_si_nombre_et_comptes_sont_inchanges(self):
+        rapport_imo, rapport_mae = self._rapports()
+        self.tables["18_immobilisations.csv"][0]["IM_Intitule"] = "Autocar modifié"
+        self._ecrire_tables()
+
+        resultat = importer_immobilisations_sage(
+            self.dossier, rapport_imo, rapport_mae, self.mapping,
+            "GTC-IMO-TEST", appliquer=True,
+        )
+
+        self.assertFalse(resultat["import_fiches_erp_autorise"])
+        self.assertTrue(any("empreinte SHA-256 différente" in e for e in resultat["erreurs"]))
+        self.assertEqual(Immobilisation.objects.count(), 0)
+        self.assertEqual(RepriseSageImmobilisation.objects.count(), 0)
+
+    def test_rapport_mae_rapproche_d_un_autre_export_imo_est_refuse(self):
+        rapport_imo, rapport_mae = self._rapports()
+        rapport_mae["rapprochement_immobilisations"]["empreinte_imo"] = "c" * 64
+
+        resultat = importer_immobilisations_sage(
+            self.dossier, rapport_imo, rapport_mae, self.mapping,
+            "GTC-IMO-TEST", appliquer=True,
+        )
+
+        self.assertFalse(resultat["import_fiches_erp_autorise"])
+        self.assertTrue(any("autre export .IMO" in e for e in resultat["erreurs"]))
+        self.assertEqual(Immobilisation.objects.count(), 0)
+
     def test_import_cree_fiche_lien_et_historique_sans_ecriture(self):
         ecritures_avant = Ecriture.objects.count()
         resultat = self._importer(appliquer=True)
@@ -196,6 +226,8 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertEqual(DotationAmortissement.objects.count(), 0)
         self.assertIsNone(fiche.ecriture_acquisition_id)
         self.assertEqual(resultat["ecritures_comptables_creees"], 0)
+        self.assertEqual(resultat["empreinte_source_imo"], auditer_dossier(self.dossier)["empreinte_export"])
+        self.assertEqual(resultat["empreinte_source_mae"], "b" * 64)
 
     def test_rattachement_sage_est_resolu_apres_creation_du_lot_et_idempotent(self):
         parent = self._bien(
