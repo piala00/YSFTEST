@@ -987,6 +987,7 @@ def valider_mapping_comptes(
         source = _cle(ligne.get("compte_source_sage", ""))
         cible = _cle(ligne.get("compte_erp_cible", ""))
         role = _cle(ligne.get("role_comptable_a_valider", ""))
+        validation = _cle(ligne.get("validation", ""))
         erreurs_ligne = []
 
         if not source:
@@ -1021,6 +1022,11 @@ def valider_mapping_comptes(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {role_attendu}."
                 )
+
+        if validation != "VALIDE":
+            erreurs_ligne.append(
+                f"Mapping ligne {index} : validation doit être VALIDE après revue humaine."
+            )
 
         if not cible:
             erreurs_ligne.append(f"Mapping ligne {index} : compte_erp_cible vide.")
