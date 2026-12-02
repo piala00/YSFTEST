@@ -249,6 +249,45 @@ class RepriseSageImmobilisationsTests(TestCase):
             lien_parent.immobilisation_id,
         )
 
+    def test_chaine_de_rattachement_existante_incomplete_est_refusee(self):
+        parent = self._bien(
+            IM_Code="BUS-PRINCIPAL", IM_Intitule="Autocar principal",
+        )
+        self.tables["18_immobilisations.csv"] = [parent]
+        for nom in (
+            "21_numeros_serie.csv", "22_plans_amortissement.csv",
+            "26_dotations.csv", "28_historiques.csv",
+        ):
+            self.tables[nom] = []
+        self._ecrire_tables()
+
+        premier = self._importer(appliquer=True)
+        self.assertEqual(premier["statut"], "IMPORT_FICHES_REUSSI", premier["erreurs"])
+
+        lien_parent = RepriseSageImmobilisation.objects.get(source_code="BUS-PRINCIPAL")
+        lien_parent.donnees_source["immobilisation"]["IM_CodeRattache"] = "ROOT-ABSENT"
+        lien_parent.save(update_fields=["donnees_source", "modifie_le"])
+
+        enfant = self._bien(
+            IM_Code="MOTEUR-001",
+            IM_Intitule="Moteur",
+            IM_CodeRattache="BUS-PRINCIPAL",
+        )
+        self.tables["18_immobilisations.csv"] = [enfant]
+        self._ecrire_tables()
+
+        resultat = self._importer(appliquer=True)
+
+        self.assertFalse(resultat["import_fiches_erp_autorise"])
+        self.assertTrue(
+            any("chaîne de rattachement incomplète" in erreur for erreur in resultat["erreurs"]),
+            resultat["erreurs"],
+        )
+        self.assertEqual(Immobilisation.objects.count(), 1)
+        self.assertFalse(
+            RepriseSageImmobilisation.objects.filter(source_code="MOTEUR-001").exists()
+        )
+
     def test_rattachements_sage_cycliques_ou_trop_profonds_sont_refuses_avant_ecriture(self):
         a = self._bien(IM_Code="IMM-A", IM_Intitule="Bien A", IM_CodeRattache="IMM-B")
         b = self._bien(IM_Code="IMM-B", IM_Intitule="Bien B", IM_CodeRattache="IMM-A")

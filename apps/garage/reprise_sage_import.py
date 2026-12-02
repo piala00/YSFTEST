@@ -362,14 +362,20 @@ def importer_immobilisations_sage(
                 )
                 break
             visites.add(courant)
-            courant = parents_par_code[courant]
+            parent_code = parents_par_code[courant]
+            if parent_code not in parents_par_code:
+                erreurs_rattachement.add(
+                    f"{code} : chaîne de rattachement incomplète ; l'immobilisation "
+                    f"principale Sage {parent_code} est absente du lot et de l'historique "
+                    "de reprise de ce dossier."
+                )
+                break
+            courant = parent_code
             profondeur += 1
             if profondeur > 10:
                 erreurs_rattachement.add(
                     f"{code} : le rattachement Sage dépasse la limite de 10 niveaux."
                 )
-                break
-            if courant not in parents_par_code:
                 break
     if erreurs_rattachement:
         erreurs.extend(sorted(erreurs_rattachement))
