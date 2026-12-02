@@ -241,13 +241,17 @@ Référence : [Sage 100 V12.25 — Structure des bases, champ EC_ANType, pages 1
 
 ## Cessions Sage — montants, natures et statut comptable
 
-Le fichier `27_cessions.csv` conserve maintenant les champs documentés de la table Sage `F_CESSION` :
-`CE_Quantite` (quantité cédée, numérique réel double), `CE_NatCess`, `CE_ValCess`, `CE_Vnc`, `CE_AmoEco`, `CE_ValueCT`, `CE_ValueLT`, `CE_TVA`,
-`CE_TVAReversee`, `CE_Regime`, `CE_Reprise`, `CE_Cloture` et `CE_MajCpta`.
+Le fichier `27_cessions.csv` conserve les champs documentés de la table Sage `F_CESSION` :
+`CE_Quantite` (quantité cédée), `CE_NatCess`, `CE_ValCess`, `CE_Regle` (règle de TVA),
+`CE_Taux`, `CE_TVA`, `CE_Commentaire`, `CE_No`, `CE_ValueCT`, `CE_ValueLT`,
+`CE_TVAReversee`, `CE_Vnc`, `CE_AmoEco`, `CE_AmoResidu`, `CE_Regime`,
+`CE_Reprise`, `CE_AmoEcolFRS`, `CE_Cloture` et `CE_MajCpta`.
 Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
-de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. La quantité cédée est
-conservée par événement et cumulée séparément par immobilisation, nature et statut comptable ; elle
-n'est jamais ajoutée aux montants en FCFA. Les quantités fractionnaires restent décimales.
+de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. Les quantités fractionnaires
+restent décimales et séparées des montants FCFA ; les valeurs de TVA, amortissements résiduels et IFRS
+sont conservées sans être assimilées à des écritures du grand livre. Les cinq champs ajoutés à la prévisualisation
+restent facultatifs à la lecture des anciens CSV, mais le script SQL actuel les sélectionne et les contrôle
+dans le schéma Sage avant export.
 Le manuel de structure Sage documente le domaine numérique 0 à 9 de `CE_NatCess`, mais pas le libellé de chaque code ; le rapport conserve donc le code brut sans lui attribuer une signification non vérifiée.
 
 **Limite volontaire :** `CE_No` est le compteur de la table `F_CESSION`, pas `EC_No` de

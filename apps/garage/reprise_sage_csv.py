@@ -675,6 +675,8 @@ def _analyser_cessions(tables, erreurs):
         ("montant_cession_fcfa", "CE_ValCess"),
         ("vnc_fcfa", "CE_Vnc"),
         ("amortissements_economiques_fcfa", "CE_AmoEco"),
+        ("amortissements_residuels_fcfa", "CE_AmoResidu"),
+        ("amortissements_economiques_ifrs_fcfa", "CE_AmoEcolFRS"),
         ("plus_value_court_terme_fcfa", "CE_ValueCT"),
         ("plus_value_long_terme_fcfa", "CE_ValueLT"),
         ("tva_fcfa", "CE_TVA"),
@@ -699,6 +701,12 @@ def _analyser_cessions(tables, erreurs):
                 numeros_vus[numero_cession] = immobilisation
         date_cession = _date_sage(ligne.get("CE_Date"), "CE_Date", erreurs, numero, obligatoire=True)
         quantite = _decimal_sage_ligne(ligne, "CE_Quantite", nom, numero, erreurs)
+        regle_tva_brute = str(ligne.get("CE_Regle") or "").strip()
+        regle_tva = _entier_sage(
+            regle_tva_brute, "CE_Regle", erreurs, numero, {0, 1}, obligatoire=False
+        )
+        taux_tva = _decimal_sage_ligne(ligne, "CE_Taux", nom, numero, erreurs)
+        commentaire = str(ligne.get("CE_Commentaire") or "").strip()
         nature_brute = str(ligne.get("CE_NatCess") or "").strip()
         nature = _entier_sage(
             nature_brute, "CE_NatCess", erreurs, numero, set(range(10)), obligatoire=False
@@ -720,6 +728,8 @@ def _analyser_cessions(tables, erreurs):
         if (
             not immobilisation or numero_cession is None or date_cession is None or quantite is None
             or cloture is None or maj_cpta is None
+            or (regle_tva_brute and regle_tva is None)
+            or taux_tva is None
             or (nature_brute and nature is None)
             or (regime_brut and regime is None)
             or (reprise_brute and reprise is None)
@@ -746,6 +756,9 @@ def _analyser_cessions(tables, erreurs):
             "date": date_cession.isoformat(),
             "quantite_cedee": str(quantite),
             "nature_cession_code": nature,
+            "regle_tva_code": regle_tva,
+            "taux_tva": str(taux_tva),
+            "commentaire": commentaire,
             **{sortie: str(valeur) for sortie, valeur in montants.items()},
             "regime_plus_values": bool(regime) if regime is not None else None,
             "reprise_amortissement_exceptionnel": bool(reprise) if reprise is not None else None,
@@ -762,12 +775,16 @@ def _analyser_cessions(tables, erreurs):
         cle_nature = str(nature) if nature is not None else "NON_RENSEIGNEE"
         nature_stats = agregats_nature.setdefault(
             cle_nature,
-            {"nombre": 0, "quantite_cedee": Decimal("0"), "montant_cession_fcfa": Decimal("0"), "vnc_fcfa": Decimal("0")},
+            {
+                "nombre": 0,
+                "quantite_cedee": Decimal("0"),
+                **{sortie: Decimal("0") for sortie, _ in champs_montants},
+            },
         )
         nature_stats["nombre"] += 1
         nature_stats["quantite_cedee"] += quantite
-        nature_stats["montant_cession_fcfa"] += montants["montant_cession_fcfa"]
-        nature_stats["vnc_fcfa"] += montants["vnc_fcfa"]
+        for sortie, valeur in montants.items():
+            nature_stats[sortie] += valeur
 
     resultat = sorted(groupes.values(), key=lambda g: g["immobilisation"])
     for groupe in resultat:

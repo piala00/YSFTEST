@@ -22,9 +22,15 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.temporaire.cleanup()
 
     def _ecrire_tous(self, separateur=";"):
+        champs_cession_optionnels = (
+            "CE_Regle", "CE_Taux", "CE_Commentaire", "CE_AmoResidu", "CE_AmoEcolFRS",
+        )
         for nom, colonnes in FICHIERS_REQUIS.items():
+            fieldnames = list(colonnes)
+            if nom == "27_cessions.csv":
+                fieldnames.extend(champs_cession_optionnels)
             with (self.dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
-                ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
+                ecrivain = csv.DictWriter(flux, fieldnames=fieldnames, delimiter=separateur)
                 ecrivain.writeheader()
                 ecrivain.writerows(self.tables[nom])
 
@@ -289,7 +295,11 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         )
         self._ligne(
             "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_Quantite="2.5", CE_No="17",
-            CE_NatCess="2", CE_ValCess="8000000", CE_Vnc="7000000", CE_AmoEco="5500000", CE_ValueCT="500000", CE_ValueLT="0", CE_TVA="1440000", CE_TVAReversee="0", CE_Regime="1", CE_Reprise="0", CE_Cloture="1", CE_MajCpta="1",
+            CE_NatCess="2", CE_ValCess="8000000", CE_Regle="1", CE_Taux="18.0",
+            CE_Commentaire="Cession autocar", CE_Vnc="7000000", CE_AmoEco="5500000",
+            CE_AmoResidu="125000", CE_AmoEcolFRS="5400000",
+            CE_ValueCT="500000", CE_ValueLT="0", CE_TVA="1440000", CE_TVAReversee="0",
+            CE_Regime="1", CE_Reprise="0", CE_Cloture="1", CE_MajCpta="1",
         )
 
         rapport = auditer_dossier(self.dossier)
@@ -303,7 +313,12 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertEqual(evenement["quantite_cedee"], "2.5")
         self.assertEqual(evenement["vnc_fcfa"], "7000000")
         self.assertEqual(evenement["nature_cession_code"], 2)
+        self.assertEqual(evenement["regle_tva_code"], 1)
+        self.assertEqual(evenement["taux_tva"], "18.0")
+        self.assertEqual(evenement["commentaire"], "Cession autocar")
         self.assertEqual(evenement["montant_cession_fcfa"], "8000000")
+        self.assertEqual(evenement["amortissements_residuels_fcfa"], "125000")
+        self.assertEqual(evenement["amortissements_economiques_ifrs_fcfa"], "5400000")
         self.assertEqual(evenement["plus_value_court_terme_fcfa"], "500000")
         self.assertEqual(evenement["regime_plus_values"], True)
         synthese = rapport["cessions"]["synthese"]
@@ -311,6 +326,9 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertEqual(synthese["nombre"], 1)
         self.assertEqual(synthese["par_mise_en_comptabilite"][0]["montant_cession_fcfa"], "8000000")
         self.assertEqual(synthese["par_mise_en_comptabilite"][0]["quantite_cedee"], "2.5")
+        self.assertEqual(synthese["par_mise_en_comptabilite"][0]["amortissements_residuels_fcfa"], "125000")
+        nature = synthese["par_nature"][0]
+        self.assertEqual(nature["amortissements_economiques_ifrs_fcfa"], "5400000")
 
     def test_synthese_cessions_separe_montants_natures_et_statut_comptable(self):
         for code in ("BUS-001", "BUS-002"):
@@ -380,6 +398,54 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         rapport = auditer_dossier(self.dossier)
         self.assertFalse(rapport["controle_source_ok"])
         self.assertTrue(any("CE_NatCess" in erreur and "hors domaine" in erreur for erreur in rapport["erreurs"]))
+
+    def test_regle_tva_hors_domaine_est_refusee(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_Quantite="1",
+            CE_No="17", CE_NatCess="2", CE_ValCess="100", CE_Regle="2",
+            CE_Taux="18", CE_Commentaire="Règle invalide", CE_Vnc="50", CE_AmoEco="25",
+            CE_AmoResidu="0", CE_AmoEcolFRS="25", CE_ValueCT="25", CE_ValueLT="0",
+            CE_TVA="18", CE_TVAReversee="0", CE_Regime="0", CE_Reprise="0",
+            CE_Cloture="1", CE_MajCpta="1",
+        )
+        rapport = auditer_dossier(self.dossier)
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("CE_Regle" in erreur and "hors domaine" in erreur for erreur in rapport["erreurs"]))
+        self.assertEqual(rapport["cessions"]["synthese"]["nombre"], 0)
+
+    def test_ancien_csv_cession_sans_champs_etendus_reste_compatible(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_Quantite="1",
+            CE_No="17", CE_NatCess="2", CE_ValCess="100", CE_Vnc="50", CE_AmoEco="25",
+            CE_ValueCT="25", CE_ValueLT="0", CE_TVA="18", CE_TVAReversee="0",
+            CE_Regime="0", CE_Reprise="0", CE_Cloture="1", CE_MajCpta="1",
+        )
+        chemin = self.dossier / "27_cessions.csv"
+        with chemin.open("r", encoding="utf-8-sig", newline="") as flux:
+            lecteur = csv.DictReader(flux, delimiter=";")
+            lignes = list(lecteur)
+        colonnes_anciennes = list(FICHIERS_REQUIS["27_cessions.csv"])
+        with chemin.open("w", encoding="utf-8-sig", newline="") as flux:
+            ecrivain = csv.DictWriter(flux, fieldnames=colonnes_anciennes, delimiter=";")
+            ecrivain.writeheader()
+            ecrivain.writerows({k: v for k, v in ligne.items() if k in colonnes_anciennes} for ligne in lignes)
+
+        rapport = auditer_dossier(self.dossier)
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        evenement = rapport["cessions"]["par_bien"][0]["evenements"][0]
+        self.assertIsNone(evenement["regle_tva_code"])
+        self.assertEqual(evenement["taux_tva"], "0")
+        self.assertEqual(evenement["commentaire"], "")
+        self.assertEqual(evenement["amortissements_residuels_fcfa"], "0")
+        self.assertEqual(evenement["amortissements_economiques_ifrs_fcfa"], "0")
 
     def test_fichier_requis_absent_est_signale(self):
         (self.dossier / "27_cessions.csv").unlink()
