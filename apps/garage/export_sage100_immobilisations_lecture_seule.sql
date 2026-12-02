@@ -75,7 +75,11 @@ ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
 -- Les colonnes de dotation et d'historique sont contrôlées avant leur lecture.
 -- DO_MajCpta et IH_MajCpta sont des états de comptabilisation, pas des clés EC_No.
-IF COL_LENGTH('dbo.F_DOTATION', 'IM_Code') IS NULL
+IF COL_LENGTH('dbo.F_IMMOBILISATION', 'IM_Compte01') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOBILISATION', 'IM_Compte03') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOBILISATION', 'IM_CumulMajCptaEco') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOBILISATION', 'IM_CumulMajCptaDerog') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'IM_Code') IS NULL
    OR COL_LENGTH('dbo.F_DOTATION', 'DO_TypeAmo') IS NULL
    OR COL_LENGTH('dbo.F_DOTATION', 'DO_DebutExo') IS NULL
    OR COL_LENGTH('dbo.F_DOTATION', 'DO_FinExo') IS NULL
