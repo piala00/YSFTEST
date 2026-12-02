@@ -72,11 +72,16 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.tables["26_dotations.csv"] = [{
             "IM_Code": "BUS-001", "DO_TypeAmo": "0", "DO_DebutExo": "2024-01-01",
             "DO_FinExo": "2024-12-31", "DO_Etat": "1", "DO_EtatOrig": "1",
-            "DO_Dotation": "2500000",
+            "DO_MajCpta": "1", "DO_ValDeb": "12500000", "DO_Dotation": "2500000",
+            "CE_No": "0", "DO_DateDeb": "2024-01-01", "DO_DateFin": "2024-12-31",
         }]
         self.tables["28_historiques.csv"] = [{
             "IM_Code": "BUS-001", "IH_Date": "2024-01-01", "IH_Type": "0",
-            "IH_ValPrec": "0", "IH_ValNouv": "12500000", "IH_MajCpta": "1",
+            "IH_DateDeb": "2024-01-01", "IH_No": "1",
+            "IH_ValPrec": "0", "IH_ValNouv": "12500000",
+            "IH_VNC01": "12500000", "IH_VNC02": "12500000",
+            "IH_ImmoAnc": "244", "IH_AmoAnc": "2844",
+            "IH_MajCpta": "1", "IH_IFRS": "0",
         }]
         self._ecrire_tables()
         self.mapping = self.dossier / "mapping.csv"

@@ -72,6 +72,43 @@ WHERE TABLE_SCHEMA = 'dbo'
   )
 ORDER BY TABLE_NAME, ORDINAL_POSITION;
 
+
+-- Les colonnes de dotation et d'historique sont contrôlées avant leur lecture.
+-- DO_MajCpta et IH_MajCpta sont des états de comptabilisation, pas des clés EC_No.
+IF COL_LENGTH('dbo.F_DOTATION', 'IM_Code') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_TypeAmo') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_DebutExo') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_FinExo') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_Etat') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_EtatOrig') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_MajCpta') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_ValDeb') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_Dotation') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'CE_No') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_DateDeb') IS NULL
+   OR COL_LENGTH('dbo.F_DOTATION', 'DO_DateFin') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IM_Code') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_Date') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_DateDeb') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_No') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_Type') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_ValPrec') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_ValNouv') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_VNC01') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_VNC02') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_ImmoAnc') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_AmoAnc') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_MajCpta') IS NULL
+   OR COL_LENGTH('dbo.F_IMMOHISTO', 'IH_IFRS') IS NULL
+   OR COL_LENGTH('dbo.F_CESSION', 'CE_No') IS NULL
+   OR COL_LENGTH('dbo.F_CESSION', 'CE_Cloture') IS NULL
+   OR COL_LENGTH('dbo.F_CESSION', 'CE_MajCpta') IS NULL
+   OR COL_LENGTH('dbo.F_CESSION', 'CE_Vnc') IS NULL
+   OR COL_LENGTH('dbo.F_CESSION', 'CE_AmoEco') IS NULL
+BEGIN
+    THROW 51001, 'Schéma Sage Immobilisations incompatible avec le contrat dotations/historiques/cessions ; consulter le premier résultat INFORMATION_SCHEMA.COLUMNS.', 1;
+END;
+
 -- 02. Dossier, devise de tenue de compte et dernière période archivée.
 SELECT N_DeviseCompte, D_ArchivePeriode
 FROM dbo.P_DOSSIERIMMO;

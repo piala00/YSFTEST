@@ -9,7 +9,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -39,10 +40,16 @@ FICHIERS_REQUIS = {
         "IM_Code", "IL_indice", "N_Analytique", "CA_Num", "IL_TRepart", "IL_VRepart",
     ),
     "26_dotations.csv": (
-        "IM_Code", "DO_TypeAmo", "DO_DebutExo", "DO_FinExo", "DO_Etat", "DO_EtatOrig", "DO_Dotation",
+        "IM_Code", "DO_TypeAmo", "DO_DebutExo", "DO_FinExo", "DO_Etat", "DO_EtatOrig",
+        "DO_MajCpta", "DO_ValDeb", "DO_Dotation", "CE_No", "DO_DateDeb", "DO_DateFin",
     ),
-    "27_cessions.csv": ("IM_Code", "CE_Date", "CE_Vnc", "CE_MajCpta"),
-    "28_historiques.csv": ("IM_Code", "IH_Date", "IH_Type", "IH_ValPrec", "IH_ValNouv", "IH_MajCpta"),
+    "27_cessions.csv": (
+        "IM_Code", "CE_Date", "CE_No", "CE_Vnc", "CE_AmoEco", "CE_Cloture", "CE_MajCpta",
+    ),
+    "28_historiques.csv": (
+        "IM_Code", "IH_Date", "IH_DateDeb", "IH_No", "IH_Type", "IH_ValPrec", "IH_ValNouv",
+        "IH_VNC01", "IH_VNC02", "IH_ImmoAnc", "IH_AmoAnc", "IH_MajCpta", "IH_IFRS",
+    ),
     "29_virements_poste.csv": ("IM_Code", "VP_Date", "VP_ImmoAnc", "VP_ImmoNouv", "VP_AmoAnc", "VP_AmoNouv"),
 }
 
@@ -264,6 +271,360 @@ def _ajouter_orphelins(erreurs: list[str], nom: str, lignes: list[dict[str, str]
     return {"nombre": len(orphelins), "exemples": orphelins[:10]}
 
 
+
+PLANS_AMORTISSEMENT_SAGE = {
+    0: "ECONOMIQUE",
+    1: "FISCAL",
+    2: "NATIF",
+    3: "IFRS_ECONOMIQUE",
+    4: "IFRS_NATIF",
+}
+ETATS_DOTATION_SAGE = {
+    1: "REVISION_PLAN",
+    2: "CESSION",
+    3: "REBUT",
+    4: "MANUEL",
+    5: "ANTERIEUR",
+    6: "CALCULE",
+    7: "CLOTURE",
+    8: "CUMUL",
+    9: "INVENTAIRE",
+    10: "REPRISE_DEROGATOIRE",
+    11: "REEVALUATION",
+    20: "SIMULATION",
+}
+TYPES_HISTORIQUE_SAGE = {
+    0: "TOUS",
+    1: "REPRISE_AMORTISSEMENTS_DEROGATOIRES",
+    2: "FRACTIONNEMENT",
+    3: "REVISION_PLAN",
+    4: "VIREMENT_POSTE",
+    5: "INVENTAIRE",
+    6: "REEVALUATION",
+    7: "LIMITATION_AMORTISSEMENTS_DEROGATOIRES",
+    8: "FUSION",
+}
+
+
+def _entier_sage(valeur, libelle, erreurs, ligne, valeurs_autorisees=None, obligatoire=True):
+    texte = str(valeur or "").strip()
+    if not texte:
+        if obligatoire:
+            erreurs.append(f"{libelle} ligne {ligne} : valeur obligatoire absente.")
+        return None
+    try:
+        nombre = Decimal(texte)
+        if not nombre.is_finite() or nombre != nombre.to_integral_value():
+            raise ValueError
+        entier = int(nombre)
+    except (InvalidOperation, ValueError):
+        erreurs.append(f"{libelle} ligne {ligne} : entier invalide ({texte!r}).")
+        return None
+    if valeurs_autorisees is not None and entier not in valeurs_autorisees:
+        domaine = ", ".join(str(v) for v in sorted(valeurs_autorisees))
+        erreurs.append(f"{libelle} ligne {ligne} : valeur {entier} hors domaine ({domaine}).")
+        return None
+    return entier
+
+
+def _date_sage(valeur, libelle, erreurs, ligne, obligatoire=False):
+    texte = str(valeur or "").strip()
+    if not texte:
+        if obligatoire:
+            erreurs.append(f"{libelle} ligne {ligne} : date obligatoire absente.")
+        return None
+    for format_date in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y%m%d"):
+        try:
+            return datetime.strptime(texte[:10], format_date).date()
+        except ValueError:
+            continue
+    erreurs.append(f"{libelle} ligne {ligne} : date invalide ({texte!r}).")
+    return None
+
+
+def _decimal_sage_ligne(ligne, champ, fichier, numero, erreurs):
+    try:
+        return _decimaliser(ligne.get(champ, ""))
+    except ValueError as exc:
+        erreurs.append(f"{fichier} ligne {numero} : {champ} : {exc}.")
+        return None
+
+
+def _analyser_dotations(tables, erreurs):
+    nom = "26_dotations.csv"
+    lignes = tables.get(nom, [])
+    groupes = {}
+    synthese = {}
+    lignes_par_plan = Counter()
+    comptabilisation = Counter()
+    total_non_comparable = Decimal("0")
+    simulations = 0
+    plans_valides = set(PLANS_AMORTISSEMENT_SAGE)
+
+    for numero, ligne in enumerate(lignes, start=2):
+        immobilisation = (ligne.get("IM_Code") or "").strip()
+        plan = _entier_sage(ligne.get("DO_TypeAmo"), "DO_TypeAmo", erreurs, numero, plans_valides)
+        etat = _entier_sage(
+            ligne.get("DO_Etat"), "DO_Etat", erreurs, numero,
+            set(ETATS_DOTATION_SAGE),
+        )
+        etat_orig = _entier_sage(
+            ligne.get("DO_EtatOrig"), "DO_EtatOrig", erreurs, numero,
+            set(ETATS_DOTATION_SAGE), obligatoire=False,
+        )
+        maj_cpta = _entier_sage(
+            ligne.get("DO_MajCpta"), "DO_MajCpta", erreurs, numero, {0, 1},
+        )
+        debut = _date_sage(ligne.get("DO_DebutExo"), "DO_DebutExo", erreurs, numero, obligatoire=True)
+        fin = _date_sage(ligne.get("DO_FinExo"), "DO_FinExo", erreurs, numero, obligatoire=True)
+        date_debut = _date_sage(ligne.get("DO_DateDeb"), "DO_DateDeb", erreurs, numero)
+        date_fin = _date_sage(ligne.get("DO_DateFin"), "DO_DateFin", erreurs, numero)
+        valeur_debut = _decimal_sage_ligne(ligne, "DO_ValDeb", nom, numero, erreurs)
+        dotation = _decimal_sage_ligne(ligne, "DO_Dotation", nom, numero, erreurs)
+        cession_no = _entier_sage(
+            ligne.get("CE_No"), "CE_No (cession rattachée)", erreurs, numero, obligatoire=False,
+        )
+
+        if debut and fin and fin < debut:
+            erreurs.append(f"{nom} ligne {numero} : DO_FinExo précède DO_DebutExo.")
+        if date_debut and date_fin and date_fin < date_debut:
+            erreurs.append(f"{nom} ligne {numero} : DO_DateFin précède DO_DateDeb.")
+        if etat == 20 or etat_orig == 20:
+            simulations += 1
+        if plan is not None:
+            lignes_par_plan[str(plan)] += 1
+        if maj_cpta is not None:
+            comptabilisation[maj_cpta] += 1
+        if dotation is not None:
+            total_non_comparable += dotation
+
+        if (
+            not immobilisation or plan is None or etat is None or maj_cpta is None
+            or debut is None or fin is None or valeur_debut is None or dotation is None
+            or (ligne.get("CE_No", "").strip() and cession_no is None)
+        ):
+            continue
+
+        cle = (
+            immobilisation, plan, debut.isoformat(), fin.isoformat(),
+            etat, etat_orig, maj_cpta,
+        )
+        groupe = groupes.setdefault(cle, {
+            "immobilisation": immobilisation,
+            "plan": plan,
+            "libelle_plan": PLANS_AMORTISSEMENT_SAGE[plan],
+            "date_debut_exercice": debut.isoformat(),
+            "date_fin_exercice": fin.isoformat(),
+            "etat": etat,
+            "libelle_etat": ETATS_DOTATION_SAGE[etat],
+            "etat_orig": etat_orig,
+            "libelle_etat_orig": ETATS_DOTATION_SAGE.get(etat_orig) if etat_orig is not None else None,
+            "mise_en_comptabilite": bool(maj_cpta),
+            "nombre_lignes": 0,
+            "dotation": Decimal("0"),
+            "valeurs_debut": set(),
+            "cessions": set(),
+        })
+        groupe["nombre_lignes"] += 1
+        groupe["dotation"] += dotation
+        groupe["valeurs_debut"].add(str(valeur_debut))
+        if cession_no not in (None, 0):
+            groupe["cessions"].add(cession_no)
+
+        cle_synthese = (plan, etat, etat_orig, maj_cpta)
+        resume = synthese.setdefault(cle_synthese, {
+            "plan": plan,
+            "libelle_plan": PLANS_AMORTISSEMENT_SAGE[plan],
+            "etat": etat,
+            "libelle_etat": ETATS_DOTATION_SAGE[etat],
+            "etat_orig": etat_orig,
+            "libelle_etat_orig": ETATS_DOTATION_SAGE.get(etat_orig) if etat_orig is not None else None,
+            "mise_en_comptabilite": bool(maj_cpta),
+            "nombre_lignes": 0,
+            "dotation": Decimal("0"),
+        })
+        resume["nombre_lignes"] += 1
+        resume["dotation"] += dotation
+
+    par_bien_plan = []
+    for groupe in groupes.values():
+        par_bien_plan.append({
+            **{k: v for k, v in groupe.items() if k not in {"dotation", "valeurs_debut", "cessions"}},
+            "dotation_fcfa": str(groupe["dotation"]),
+            "valeurs_debut_exercice_fcfa": sorted(groupe["valeurs_debut"], key=Decimal),
+            "numeros_cessions_rattachees": sorted(groupe["cessions"]),
+        })
+    par_bien_plan.sort(key=lambda g: (
+        g["immobilisation"], g["plan"], g["date_debut_exercice"], g["date_fin_exercice"],
+        g["etat"], g["etat_orig"] if g["etat_orig"] is not None else -1,
+        int(g["mise_en_comptabilite"]),
+    ))
+
+    synthese_lignes = []
+    for resume in synthese.values():
+        synthese_lignes.append({
+            **{k: v for k, v in resume.items() if k != "dotation"},
+            "dotation_fcfa": str(resume["dotation"]),
+        })
+    synthese_lignes.sort(key=lambda g: (
+        g["plan"], g["etat"], g["etat_orig"] if g["etat_orig"] is not None else -1,
+        int(g["mise_en_comptabilite"]),
+    ))
+
+    if simulations:
+        erreurs.append(f"{nom} : {simulations} dotation(s) simulée(s) (état 20) ; export à refaire.")
+
+    return {
+        "lignes": len(lignes),
+        "lignes_par_plan": dict(sorted(lignes_par_plan.items())),
+        "simulations_detectees": simulations,
+        "lignes_maj_cpta_oui": comptabilisation[1],
+        "lignes_maj_cpta_non": comptabilisation[0],
+        "par_bien_plan_exercice_et_etat": par_bien_plan,
+        "synthese_par_plan_et_etat": synthese_lignes,
+        "montant_total_tous_plans_non_comparable": str(total_non_comparable),
+        "interpretation": (
+            "Les lignes restent séparées par immobilisation, plan, exercice, état et état de comptabilisation. "
+            "Ne pas additionner les états ou les plans entre eux pour produire un cumul comptable."
+        ),
+    }
+
+
+def _analyser_historiques(tables, erreurs):
+    nom = "28_historiques.csv"
+    lignes = tables.get(nom, [])
+    groupes = {}
+    for numero, ligne in enumerate(lignes, start=2):
+        immobilisation = (ligne.get("IM_Code") or "").strip()
+        date_traitement = _date_sage(ligne.get("IH_Date"), "IH_Date", erreurs, numero, obligatoire=True)
+        date_debut = _date_sage(ligne.get("IH_DateDeb"), "IH_DateDeb", erreurs, numero)
+        numero_historique = _entier_sage(ligne.get("IH_No"), "IH_No", erreurs, numero)
+        type_historique = _entier_sage(
+            ligne.get("IH_Type"), "IH_Type", erreurs, numero, set(TYPES_HISTORIQUE_SAGE),
+        )
+        ifrs = _entier_sage(ligne.get("IH_IFRS"), "IH_IFRS", erreurs, numero, {0, 1})
+        maj_cpta = _entier_sage(ligne.get("IH_MajCpta"), "IH_MajCpta", erreurs, numero, {0, 1})
+        valeurs = {}
+        for champ in ("IH_ValPrec", "IH_ValNouv", "IH_VNC01", "IH_VNC02"):
+            valeurs[champ] = _decimal_sage_ligne(ligne, champ, nom, numero, erreurs)
+        if (
+            not immobilisation or date_traitement is None or numero_historique is None
+            or type_historique is None or ifrs is None or maj_cpta is None
+            or any(valeur is None for valeur in valeurs.values())
+        ):
+            continue
+
+        cle = (immobilisation, type_historique, ifrs)
+        groupe = groupes.setdefault(cle, {
+            "immobilisation": immobilisation,
+            "type": type_historique,
+            "libelle_type": TYPES_HISTORIQUE_SAGE[type_historique],
+            "norme": "IFRS" if ifrs else "NATIONALE",
+            "nombre_evenements": 0,
+            "nombre_comptabilises": 0,
+            "nombre_non_comptabilises": 0,
+            "_dernier_ordre": None,
+            "dernier_evenement": None,
+        })
+        groupe["nombre_evenements"] += 1
+        groupe["nombre_comptabilises"] += int(maj_cpta == 1)
+        groupe["nombre_non_comptabilises"] += int(maj_cpta == 0)
+        ordre = (date_debut or date_traitement, numero_historique)
+        if groupe["_dernier_ordre"] is None or ordre > groupe["_dernier_ordre"]:
+            groupe["_dernier_ordre"] = ordre
+            groupe["dernier_evenement"] = {
+                "numero": numero_historique,
+                "date_traitement": date_traitement.isoformat(),
+                "date_debut": date_debut.isoformat() if date_debut else None,
+                "valeur_precedente_fcfa": str(valeurs["IH_ValPrec"]),
+                "valeur_nouvelle_fcfa": str(valeurs["IH_ValNouv"]),
+                "vnc_economique_fcfa": str(valeurs["IH_VNC01"]),
+                "vnc_fiscale_fcfa": str(valeurs["IH_VNC02"]),
+                "compte_immobilisation_ancien": (ligne.get("IH_ImmoAnc") or "").strip(),
+                "compte_amortissement_ancien": (ligne.get("IH_AmoAnc") or "").strip(),
+                "mise_en_comptabilite": bool(maj_cpta),
+            }
+
+    resultat = []
+    for groupe in groupes.values():
+        groupe.pop("_dernier_ordre", None)
+        resultat.append(groupe)
+    resultat.sort(key=lambda g: (g["immobilisation"], g["type"], g["norme"]))
+    return {"lignes": len(lignes), "par_bien_type_et_norme": resultat}
+
+
+def _analyser_cessions(tables, erreurs):
+    nom = "27_cessions.csv"
+    lignes = tables.get(nom, [])
+    groupes = {}
+    for numero, ligne in enumerate(lignes, start=2):
+        immobilisation = (ligne.get("IM_Code") or "").strip()
+        numero_cession = _entier_sage(ligne.get("CE_No"), "CE_No", erreurs, numero)
+        date_cession = _date_sage(ligne.get("CE_Date"), "CE_Date", erreurs, numero, obligatoire=True)
+        cloture = _entier_sage(ligne.get("CE_Cloture"), "CE_Cloture", erreurs, numero, {0, 1})
+        maj_cpta = _entier_sage(ligne.get("CE_MajCpta"), "CE_MajCpta", erreurs, numero, {0, 1})
+        vnc = _decimal_sage_ligne(ligne, "CE_Vnc", nom, numero, erreurs)
+        amortissements = _decimal_sage_ligne(ligne, "CE_AmoEco", nom, numero, erreurs)
+        if (
+            not immobilisation or numero_cession is None or date_cession is None
+            or cloture is None or maj_cpta is None or vnc is None or amortissements is None
+        ):
+            continue
+        groupe = groupes.setdefault(immobilisation, {
+            "immobilisation": immobilisation,
+            "nombre_cessions": 0,
+            "nombre_comptabilisees": 0,
+            "nombre_non_comptabilisees": 0,
+            "nombre_cloturees": 0,
+            "evenements": [],
+        })
+        groupe["nombre_cessions"] += 1
+        groupe["nombre_comptabilisees"] += int(maj_cpta == 1)
+        groupe["nombre_non_comptabilisees"] += int(maj_cpta == 0)
+        groupe["nombre_cloturees"] += int(cloture == 1)
+        groupe["evenements"].append({
+            "numero": numero_cession,
+            "date": date_cession.isoformat(),
+            "vnc_fcfa": str(vnc),
+            "amortissements_economiques_fcfa": str(amortissements),
+            "cloturee": bool(cloture),
+            "mise_en_comptabilite": bool(maj_cpta),
+        })
+    resultat = sorted(groupes.values(), key=lambda g: g["immobilisation"])
+    for groupe in resultat:
+        groupe["evenements"].sort(key=lambda e: (e["date"], e["numero"]))
+    return {"lignes": len(lignes), "par_bien": resultat}
+
+
+def _analyser_virements_poste(tables, erreurs):
+    nom = "29_virements_poste.csv"
+    lignes = tables.get(nom, [])
+    groupes = {}
+    for numero, ligne in enumerate(lignes, start=2):
+        immobilisation = (ligne.get("IM_Code") or "").strip()
+        date_virement = _date_sage(ligne.get("VP_Date"), "VP_Date", erreurs, numero, obligatoire=True)
+        if not immobilisation or date_virement is None:
+            continue
+        groupe = groupes.setdefault(immobilisation, {
+            "immobilisation": immobilisation,
+            "nombre_virements": 0,
+            "evenements": [],
+        })
+        groupe["nombre_virements"] += 1
+        groupe["evenements"].append({
+            "date": date_virement.isoformat(),
+            "compte_immobilisation_ancien": (ligne.get("VP_ImmoAnc") or "").strip(),
+            "compte_immobilisation_nouveau": (ligne.get("VP_ImmoNouv") or "").strip(),
+            "compte_amortissement_ancien": (ligne.get("VP_AmoAnc") or "").strip(),
+            "compte_amortissement_nouveau": (ligne.get("VP_AmoNouv") or "").strip(),
+        })
+    resultat = sorted(groupes.values(), key=lambda g: g["immobilisation"])
+    for groupe in resultat:
+        groupe["evenements"].sort(key=lambda e: e["date"])
+    return {"lignes": len(lignes), "par_bien": resultat}
+
+
+
 def auditer_dossier(dossier, separateur: str = "auto") -> dict:
     """Retourne un rapport source sans créer ni modifier de données ERP/Sage.
 
@@ -279,6 +640,8 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "Le cumul DO_Dotation additionne plusieurs plans ; il ne constitue pas un total comptable comparable au grand livre.",
         "IM_CptImmo est le compte porté par la fiche immobilisation ; FA_AEImmo est le compte par défaut de la famille, modifiable au niveau du bien. Si IM_CptImmo est vide, FA_AEImmo est présenté comme candidat à confirmer, jamais affecté automatiquement.",
         "Le solde des comptes 2/28 doit être contrôlé séparément avec le grand livre .MAE.",
+        "Les dotations sont ventilées par bien, plan, exercice, état et drapeau DO_MajCpta ; les états et plans ne doivent pas être additionnés entre eux.",
+        "DO_MajCpta indique l'état de mise en comptabilité mais ne fournit pas une clé EC_No ; CE_No est un numéro de cession, pas un identifiant d'écriture comptable.",
     ]
     rapport = {
         "source": "Sage 100 Immobilisations (.IMO)",
@@ -290,7 +653,15 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "fichiers": {},
         "immobilisations": 0,
         "plans": {"lignes": 0, "types_distincts": [], "lignes_par_type": {}},
-        "dotations": {"lignes": 0, "lignes_par_plan": {}},
+        "dotations": {
+            "lignes": 0, "lignes_par_plan": {}, "simulations_detectees": 0,
+            "lignes_maj_cpta_oui": 0, "lignes_maj_cpta_non": 0,
+            "par_bien_plan_exercice_et_etat": [], "synthese_par_plan_et_etat": [],
+            "montant_total_tous_plans_non_comparable": "0",
+        },
+        "historiques": {"lignes": 0, "par_bien_type_et_norme": []},
+        "cessions": {"lignes": 0, "par_bien": []},
+        "virements_poste": {"lignes": 0, "par_bien": []},
         "mouvements": {"cessions": 0, "historiques": 0, "virements_poste": 0},
         "relations_orphelines": {},
         "comptes_sources": [],
@@ -414,23 +785,10 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         avertissements.append(f"{len(types_plan)} types de plans détectés ; vérifier le schéma source Sage avant mapping.")
 
     dotations = tables.get("26_dotations.csv", [])
-    dotations_simulees = []
-    par_plan = Counter()
-    for index, ligne in enumerate(dotations, start=2):
-        etat = ligne.get("DO_Etat", "").strip().removesuffix(".0")
-        etat_orig = ligne.get("DO_EtatOrig", "").strip().removesuffix(".0")
-        if etat == "20" or etat_orig == "20":
-            dotations_simulees.append(index)
-        type_plan = ligne.get("DO_TypeAmo", "").strip()
-        if type_plan:
-            par_plan[type_plan] += 1
-    if dotations_simulees:
-        erreurs.append(f"26_dotations.csv : {len(dotations_simulees)} dotation(s) simulée(s) (état 20) ; export à refaire.")
-    rapport["dotations"] = {
-        "lignes": len(dotations),
-        "lignes_par_plan": dict(sorted(par_plan.items())),
-        "simulations_detectees": len(dotations_simulees),
-    }
+    rapport["dotations"] = _analyser_dotations(tables, erreurs)
+    rapport["historiques"] = _analyser_historiques(tables, erreurs)
+    rapport["cessions"] = _analyser_cessions(tables, erreurs)
+    rapport["virements_poste"] = _analyser_virements_poste(tables, erreurs)
 
     rapport["mouvements"] = {
         "cessions": len(tables.get("27_cessions.csv", [])),
@@ -490,15 +848,9 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
             f"{avec_defaut} compte(s) FA_AEImmo de famille proposé(s) à confirmer manuellement, "
             f"{sans_defaut} sans compte de famille. Aucune affectation automatique."
         )
-    total_dotations = Decimal("0")
-    for index, ligne in enumerate(dotations, start=2):
-        try:
-            total_dotations += _decimaliser(ligne.get("DO_Dotation", ""))
-        except ValueError as exc:
-            erreurs.append(f"26_dotations.csv ligne {index} : {exc}.")
     rapport["totaux_source_fcfa"] = {
         "valeur_origine_brute": str(total_origine),
-        "dotations_tous_plans_brutes_non_comparables": str(total_dotations),
+        "dotations_tous_plans_brutes_non_comparables": rapport["dotations"]["montant_total_tous_plans_non_comparable"],
     }
 
     rapport["controle_source_ok"] = not erreurs

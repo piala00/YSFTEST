@@ -50,8 +50,10 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
             N_Analytique="2", CA_Num="VEHICULE", IL_TRepart="0", IL_VRepart="100",
         )
         self._ligne(
-            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="ECONOMIQUE", DO_DebutExo="2024-01-01",
-            DO_FinExo="2024-12-31", DO_Etat="1", DO_EtatOrig="1", DO_Dotation="2500000",
+            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="0", DO_DebutExo="2024-01-01",
+            DO_FinExo="2024-12-31", DO_Etat="1", DO_EtatOrig="1", DO_MajCpta="1",
+            DO_ValDeb="12500000", DO_Dotation="2500000", CE_No="0",
+            DO_DateDeb="2024-01-01", DO_DateFin="2024-12-31",
         )
 
         rapport = auditer_dossier(self.dossier)
@@ -175,8 +177,10 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
     def test_dotation_simulee_etat_20_est_refusee(self):
         self._ligne("18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar", FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245")
         self._ligne(
-            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="ECONOMIQUE", DO_DebutExo="2024-01-01",
-            DO_FinExo="2024-12-31", DO_Etat="20", DO_EtatOrig="1", DO_Dotation="2500000",
+            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="0", DO_DebutExo="2024-01-01",
+            DO_FinExo="2024-12-31", DO_Etat="20", DO_EtatOrig="1", DO_MajCpta="0",
+            DO_ValDeb="100", DO_Dotation="2500000", CE_No="0",
+            DO_DateDeb="2024-01-01", DO_DateFin="2024-12-31",
         )
 
         rapport = auditer_dossier(self.dossier)
@@ -184,6 +188,113 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertFalse(rapport["controle_source_ok"])
         self.assertEqual(rapport["dotations"]["simulations_detectees"], 1)
         self.assertTrue(any("dotation(s) simulée(s)" in erreur for erreur in rapport["erreurs"]))
+
+
+
+    def test_dotations_sont_ventilees_par_bien_plan_exercice_et_etat(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
+        )
+        commun = {
+            "IM_Code": "BUS-001", "DO_TypeAmo": "0",
+            "DO_DebutExo": "2024-01-01", "DO_FinExo": "2024-12-31",
+            "DO_EtatOrig": "7", "DO_ValDeb": "12500000", "CE_No": "0",
+            "DO_DateDeb": "2024-01-01", "DO_DateFin": "2024-12-31",
+        }
+        self._ligne("26_dotations.csv", **{
+            **commun, "DO_Etat": "7", "DO_MajCpta": "1", "DO_Dotation": "2500000",
+        })
+        self._ligne("26_dotations.csv", **{
+            **commun, "DO_Etat": "6", "DO_MajCpta": "0", "DO_Dotation": "300000",
+        })
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        details = rapport["dotations"]["par_bien_plan_exercice_et_etat"]
+        self.assertEqual(len(details), 2)
+        cloture = next(item for item in details if item["etat"] == 7)
+        calcule = next(item for item in details if item["etat"] == 6)
+        self.assertEqual(cloture["immobilisation"], "BUS-001")
+        self.assertEqual(cloture["libelle_plan"], "ECONOMIQUE")
+        self.assertEqual(cloture["dotation_fcfa"], "2500000")
+        self.assertTrue(cloture["mise_en_comptabilite"])
+        self.assertEqual(calcule["dotation_fcfa"], "300000")
+        self.assertFalse(calcule["mise_en_comptabilite"])
+        self.assertEqual(rapport["dotations"]["lignes_maj_cpta_oui"], 1)
+        self.assertEqual(rapport["dotations"]["lignes_maj_cpta_non"], 1)
+        self.assertEqual(
+            rapport["totaux_source_fcfa"]["dotations_tous_plans_brutes_non_comparables"],
+            "2800000",
+        )
+
+    def test_domaines_reels_des_dotations_sont_controles(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "26_dotations.csv", IM_Code="BUS-001", DO_TypeAmo="5",
+            DO_DebutExo="2024-01-01", DO_FinExo="2024-12-31",
+            DO_Etat="12", DO_EtatOrig="1", DO_MajCpta="2", DO_ValDeb="100",
+            DO_Dotation="10", CE_No="0", DO_DateDeb="2024-01-01", DO_DateFin="2024-12-31",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        texte = "\n".join(rapport["erreurs"])
+        self.assertIn("DO_TypeAmo", texte)
+        self.assertIn("DO_Etat", texte)
+        self.assertIn("DO_MajCpta", texte)
+
+    def test_historique_conserve_vnc_et_derniere_modification_par_norme(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
+        )
+        commun = {
+            "IM_Code": "BUS-001", "IH_Type": "3", "IH_IFRS": "0",
+            "IH_ValPrec": "12500000", "IH_ValNouv": "10000000",
+            "IH_VNC01": "8000000", "IH_VNC02": "9000000",
+            "IH_ImmoAnc": "245", "IH_AmoAnc": "2845", "IH_MajCpta": "1",
+        }
+        self._ligne("28_historiques.csv", **{
+            **commun, "IH_Date": "2024-01-01", "IH_DateDeb": "2024-01-01", "IH_No": "1",
+        })
+        self._ligne("28_historiques.csv", **{
+            **commun, "IH_Date": "2025-01-01", "IH_DateDeb": "2025-01-01",
+            "IH_No": "2", "IH_ValNouv": "9000000", "IH_VNC01": "7000000",
+        })
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        historique = rapport["historiques"]["par_bien_type_et_norme"]
+        self.assertEqual(len(historique), 1)
+        self.assertEqual(historique[0]["norme"], "NATIONALE")
+        self.assertEqual(historique[0]["nombre_evenements"], 2)
+        self.assertEqual(historique[0]["dernier_evenement"]["numero"], 2)
+        self.assertEqual(historique[0]["dernier_evenement"]["vnc_economique_fcfa"], "7000000")
+
+    def test_cession_preserve_etat_de_comptabilisation_et_vnc(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
+        )
+        self._ligne(
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_No="17",
+            CE_Vnc="7000000", CE_AmoEco="5500000", CE_Cloture="1", CE_MajCpta="1",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        cession = rapport["cessions"]["par_bien"][0]
+        self.assertEqual(cession["immobilisation"], "BUS-001")
+        self.assertEqual(cession["nombre_comptabilisees"], 1)
+        self.assertEqual(cession["evenements"][0]["vnc_fcfa"], "7000000")
 
     def test_fichier_requis_absent_est_signale(self):
         (self.dossier / "27_cessions.csv").unlink()
