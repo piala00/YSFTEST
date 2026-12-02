@@ -86,7 +86,7 @@ Le pré-contrôle ne rapproche pas `CE_No` d'un `EC_No` : le premier est le comp
 
 ### Garde de schéma SQL
 
-Le SELECT de `F_CESSION` utilise 19 champs `CE_*`. Le bloc préalable vérifie maintenant chacun de ces champs par `COL_LENGTH`, y compris les colonnes déjà sélectionnées mais précédemment absentes du contrôle (`CE_Regle`, `CE_Taux`, `CE_Commentaire`, `CE_AmoResidu`, `CE_AmoEcolFRS`).
+Le SELECT de `F_CESSION` utilise 20 champs `CE_*`. Le bloc préalable vérifie maintenant chacun de ces champs par `COL_LENGTH`, y compris les colonnes déjà sélectionnées mais précédemment absentes du contrôle (`CE_Regle`, `CE_Taux`, `CE_Commentaire`, `CE_AmoResidu`, `CE_AmoEcolFRS`).
 
 Un test de contrat extrait les colonnes du SELECT et exige la présence d'une garde `COL_LENGTH` pour chacune.
 
@@ -99,3 +99,9 @@ Un test de contrat extrait les colonnes du SELECT et exige la présence d'une ga
 ## 6. Validation restante
 
 La CI #1553 valide le parent `a0f1a363`, pas les commits `a015e76` et `628103a`. La CI complète doit donc être relancée et ses logs vérifiés avant de déclarer les nouveaux tests cessions et le nouveau test de garde réussis.
+
+## 7. Non-régression trouvée par la CI #1603
+
+La CI #1603 a exécuté le nouveau test de contrat et a correctement échoué : le SELECT utilise aussi `CE_Date`, qui n'était pas encore dans la liste des gardes `COL_LENGTH`. Le test a ainsi révélé une omission réelle au lieu de laisser passer un schéma incomplet.
+
+Correctif publié dans `3ac0c538126b25e137b6e63b901a5ab54417a5fe` : ajout de `COL_LENGTH('dbo.F_CESSION', 'CE_Date')`. La suite complète doit être relancée sur le nouveau HEAD ; le résultat de #1603 reste un échec attendu du commit précédent `2ee66b4`, pas une validation du correctif.
