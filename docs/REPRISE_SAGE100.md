@@ -246,6 +246,7 @@ Le fichier `27_cessions.csv` conserve maintenant les champs documentés de la ta
 `CE_TVAReversee`, `CE_Regime`, `CE_Reprise`, `CE_Cloture` et `CE_MajCpta`.
 Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
 de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement.
+Le manuel de structure Sage documente le domaine numérique 0 à 9 de `CE_NatCess`, mais pas le libellé de chaque code ; le rapport conserve donc le code brut sans lui attribuer une signification non vérifiée.
 
 **Limite volontaire :** `CE_No` est le compteur de la table `F_CESSION`, pas `EC_No` de
 `F_ECRITUREC`. `CE_MajCpta` indique l'état de mise à jour comptable mais ne fournit pas la clé
