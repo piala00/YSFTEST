@@ -798,6 +798,72 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             self.assertIn(f"e.CG_Num LIKE '{prefixe}'", sans_commentaires)
         self.assertIn("12_mouvements_analytiques_68_69_79.csv", script)
 
+    def _rapport_imo_avec_cumul_amortissement(self, cumul="5000000"):
+        return {
+            "controle_source_ok": True,
+            "empreinte_export": "a" * 64,
+            "comptes_sources": ["2450000", "2845000"],
+            "sections_analytiques_sources": [],
+            "sections_analytiques_par_plan": [],
+            "valeur_origine_par_compte_immo": {},
+            "amortissements_cumules_par_compte": {
+                "2845000": {
+                    "immobilisations": 1,
+                    "cumul_comptabilise_fcfa": cumul,
+                    "par_nature": {
+                        "ECONOMIQUE": {
+                            "immobilisations": 1,
+                            "cumul_comptabilise_fcfa": cumul,
+                        },
+                    },
+                },
+            },
+        }
+
+    def test_cumul_amortissement_imo_est_compare_au_credit_net_mae(self):
+        rapport = auditer_dossier_mae(
+            self.dossier,
+            rapport_immobilisations=self._rapport_imo_avec_cumul_amortissement(),
+        )
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        comparatif = rapport["rapprochement_immobilisations"]["amortissements_comptabilises_vs_soldes"]
+        self.assertEqual(len(comparatif), 1)
+        self.assertEqual(comparatif[0]["compte"], "2845000")
+        self.assertEqual(comparatif[0]["cumul_comptabilise_imo_fcfa"], "5000000")
+        self.assertEqual(comparatif[0]["solde_mae_credit_net_fcfa"], "5000000")
+        self.assertEqual(comparatif[0]["ecart_indicatif_non_conclusif"], "0")
+        self.assertEqual(
+            comparatif[0]["statut"],
+            "COMPARAISON_INDICATIVE_UNIQUE_EC_CTYPE",
+        )
+
+    def test_cumuls_amortis_ne_fusionnent_pas_les_ec_ctype(self):
+        self.tables["06_mouvements_comptes_2_28.csv"].append({
+            "JO_Num": "OD", "EC_No": "5", "EC_NoLink": "0", "JM_Date": "2024-01-01",
+            "EC_Jour": "16", "EC_Piece": "AMO-CENTRAL", "CG_Num": "2845000",
+            "EC_Sens": "1", "EC_Montant": "500000", "EC_CType": "1", "EC_ANType": "0",
+        })
+        self.tables["07_soldes_comptes_2_28.csv"].append({
+            "CG_Num": "2845000", "EC_CType": "1", "nombre_lignes": "1",
+            "total_debit": "0", "total_credit": "500000",
+            "solde_debit_moins_credit": "-500000", "date_arret": "2025-12-31",
+        })
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(
+            self.dossier,
+            rapport_immobilisations=self._rapport_imo_avec_cumul_amortissement(),
+        )
+
+        self.assertTrue(rapport["controle_source_ok"], rapport["erreurs"])
+        comparatif = rapport["rapprochement_immobilisations"]["amortissements_comptabilises_vs_soldes"][0]
+        self.assertEqual(comparatif["statut"], "EC_CTYPE_MULTIPLE_A_SEPARER")
+        self.assertIsNone(comparatif["solde_mae_credit_net_fcfa"])
+        self.assertIsNone(comparatif["ecart_indicatif_non_conclusif"])
+        self.assertEqual({ligne["ec_ctype"] for ligne in comparatif["soldes_mae_par_type"]}, {0, 1})
+
+
 class ValidationMappingSageBaseERPReelleTests(TestCase):
     """Vérifie la commande contre les comptes d'une base Django réellement migrée."""
 
