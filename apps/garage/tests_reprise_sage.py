@@ -66,6 +66,8 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
         self.assertIn("DO_Etat <> 20", instruction)
         self.assertIn("DO_EtatOrig IS NULL OR DO_EtatOrig <> 20", instruction)
         self.assertIn("COL_LENGTH('dbo.F_DOTATION', 'DO_MajCpta')", self.sql)
+        self.assertIn("COL_LENGTH('dbo.F_IMMOBILISATION', 'IM_CumulMajCptaEco')", self.sql)
+        self.assertIn("COL_LENGTH('dbo.F_IMMOBILISATION', 'IM_CumulMajCptaDerog')", self.sql)
         self.assertIn("COL_LENGTH('dbo.F_IMMOHISTO', 'IH_VNC01')", self.sql)
 
     def test_familles_comptes_journaux_et_cinq_plans_sont_preserves(self):
@@ -90,6 +92,7 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
         for field in (
             "IH_VNC01", "IH_VNC02", "IH_ValNouv", "IH_MajCpta", "IH_IFRS", "IH_No", "IH_DateDeb",
             "DO_MajCpta", "DO_ValDeb", "DO_Dotation", "DO_DateDeb", "DO_DateFin",
+            "IM_CumulMajCptaEco", "IM_CumulMajCptaDerog",
             "VP_ImmoAnc", "VP_ImmoNouv", "VP_AmoAnc", "VP_AmoNouv",
             "RE_Cloture", "CE_Vnc", "CE_MajCpta", "CE_Cloture", "CE_AmoEco",
         ):
