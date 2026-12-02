@@ -4,6 +4,7 @@ import json
 import re
 import tempfile
 import unittest
+from decimal import Decimal
 from io import StringIO
 from unittest.mock import patch
 from pathlib import Path
@@ -148,13 +149,13 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
     def _ajouter_mouvements_resultat(self):
         lignes = [
-            ("6811000", "Dotations aux amortissements", 0, "1250", "1250", "0"),
-            ("6914000", "Dotations aux dépréciations", 0, "300", "300", "0"),
-            ("7914000", "Reprises de dépréciations", 1, "200", "0", "200"),
+            ("6811000", "Dotations aux amortissements", 0, "1250", "1250", "0", "6"),
+            ("6914000", "Dotations aux dépréciations", 0, "300", "300", "0", "6"),
+            ("7914000", "Reprises de dépréciations", 1, "200", "0", "200", "7"),
         ]
-        for index, (code, intitule, sens, montant, debit, credit) in enumerate(lignes, start=5):
+        for index, (code, intitule, sens, montant, debit, credit, nature) in enumerate(lignes, start=5):
             self.tables["02_comptes_generaux.csv"].append({
-                "CG_Num": code, "CG_Type": "0", "CG_Intitule": intitule, "N_Nature": "6",
+                "CG_Num": code, "CG_Type": "0", "CG_Intitule": intitule, "N_Nature": nature,
             })
             self.tables["10_mouvements_comptes_68_69_79.csv"].append({
                 "JO_Num": "OD", "EC_No": str(index), "EC_NoLink": "0",
@@ -166,7 +167,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 "CG_Num": code, "EC_CType": "0", "nombre_lignes": "1",
                 "total_debit": debit, "total_credit": credit,
                 "solde_debit_moins_credit": str(
-                    __import__("decimal").Decimal(debit) - __import__("decimal").Decimal(credit)
+                    Decimal(debit) - Decimal(credit)
                 ),
                 "date_arret": "2025-12-31",
             })
@@ -768,6 +769,7 @@ class ValidationMappingSageBaseERPReelleTests(TestCase):
     """Vérifie la commande contre les comptes d'une base Django réellement migrée."""
 
     def test_commande_interroge_le_plan_erp_reel_sans_creer_decriture(self):
+        Compte.objects.filter(numero__in=["2441000", "2841000"]).delete()
         Compte.objects.bulk_create([
             Compte(numero="2441000", intitule="Matériel de transport", actif=True),
             Compte(numero="2841000", intitule="Amortissements matériel", actif=True),
@@ -820,5 +822,5 @@ class ValidationMappingSageBaseERPReelleTests(TestCase):
         self.assertTrue(rapport["mapping_comptes"]["mapping_valide"])
         self.assertEqual(rapport["mapping_comptes"]["nombre_comptes_mappes"], 2)
         self.assertFalse(rapport["import_erp_autorise"])
-        self.assertEqual(Compte.objects.count(), 2)
+        self.assertEqual(Compte.objects.filter(numero__in=["2441000", "2841000"]).count(), 2)
 
