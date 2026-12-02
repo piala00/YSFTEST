@@ -14,6 +14,12 @@ from pathlib import Path
 from .reprise_sage_csv import (
     ErreurExportCSV, _decimaliser, _lire_csv, empreinte_export_csv,
 )
+from .reprise_sage_mapping import (
+    ROLES_COMPTABLES,
+    _prefixe_compatible as _cible_compatible_role,
+    role_source_compte as _role_source_compte,
+    roles_compatibles_source,
+)
 
 
 FICHIERS_MAE_REQUIS = {
@@ -876,29 +882,7 @@ def auditer_dossier_mae(
     return rapport
 
 
-ROLES_MAPPING_SAGE = (
-    "IMMOBILISATION",
-    "AMORTISSEMENT",
-    "DEPRECIATION",
-    "DOTATION",
-    "REPRISE",
-)
-
-
-def _role_source_compte(code: str) -> str | None:
-    """Suggère un rôle par racine Sage, sans déduire le compte ERP cible."""
-    code = _cle(code)
-    if code.startswith("28"):
-        return "AMORTISSEMENT"
-    if code.startswith("29"):
-        return "DEPRECIATION"
-    if code.startswith(("68", "69")):
-        return "DOTATION"
-    if code.startswith("79"):
-        return "REPRISE"
-    if code.startswith("2"):
-        return "IMMOBILISATION"
-    return None
+ROLES_MAPPING_SAGE = tuple(sorted(ROLES_COMPTABLES))
 
 
 def _compte_sage_detail(information: dict) -> bool:
@@ -968,20 +952,6 @@ def _code_sage_valide(code: str) -> bool:
     )
 
 
-def _cible_compatible_role(compte: str, role: str) -> bool:
-    if role == "IMMOBILISATION":
-        return compte.startswith("2") and not compte.startswith(("28", "29"))
-    if role == "AMORTISSEMENT":
-        return compte.startswith("28")
-    if role == "DEPRECIATION":
-        return compte.startswith("29")
-    if role == "DOTATION":
-        return compte.startswith("6")
-    if role == "REPRISE":
-        return compte.startswith("7")
-    return False
-
-
 def _compte_erp_actif(information: dict) -> bool:
     valeur = information.get("actif")
     return valeur is True or valeur == 1 or str(valeur).strip().lower() in {"1", "true", "yes"}
@@ -1047,16 +1017,17 @@ def valider_mapping_comptes(
             elif not _compte_sage_detail(information_source):
                 erreurs_ligne.append(f"Mapping ligne {index} : le compte Sage {source} est de type Total, non imputable.")
 
-            role_attendu = _role_source_compte(source)
+            roles_attendus = roles_compatibles_source(source)
             if role not in ROLES_MAPPING_SAGE:
                 erreurs_ligne.append(
                     f"Mapping ligne {index} : indiquez un rôle explicite parmi "
                     + ", ".join(ROLES_MAPPING_SAGE) + "."
                 )
-            elif role != role_attendu:
+            elif roles_attendus and role not in roles_attendus:
+                attendus = " ou ".join(sorted(roles_attendus))
                 erreurs_ligne.append(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
-                    f"rôle source attendu {role_attendu}."
+                    f"rôle source attendu {attendus}."
                 )
 
         if validation != "VALIDE":
