@@ -235,6 +235,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self._ecrire_tous()
         rapport_imo = {
             "controle_source_ok": True,
+            "empreinte_export": "a" * 64,
             "comptes_sources": ["2450000", "2999999"],
             "sections_analytiques_sources": ["VEHICULE", "INCONNUE"],
             "sections_analytiques_par_plan": [
@@ -253,6 +254,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertEqual(rapprochement["comptes_absents_mae"], ["2999999"])
         self.assertEqual(rapprochement["sections_absentes_mae"], ["3/INCONNUE"])
         self.assertEqual(rapprochement["sections_ambigues"], [])
+        self.assertEqual(rapprochement["empreinte_imo"], "a" * 64)
         self.assertEqual(
             rapprochement["valeurs_brutes_vs_soldes_nets"][0]["ecart_indicatif_non_conclusif"],
             "12500000",
@@ -261,6 +263,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
     def test_compte_famille_a_confirmer_est_rapproche_separement_du_grand_livre(self):
         rapport_imo = {
             "controle_source_ok": True,
+            "empreinte_export": "a" * 64,
             "comptes_sources": ["2450000"],
             "sections_analytiques_sources": [],
             "sections_analytiques_par_plan": [],
@@ -288,6 +291,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self._ecrire_tous()
         rapport_imo = {
             "controle_source_ok": True,
+            "empreinte_export": "a" * 64,
             "comptes_sources": [],
             "sections_analytiques_sources": ["VEHICULE"],
             "valeur_origine_par_compte_immo": {},
