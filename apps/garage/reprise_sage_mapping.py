@@ -21,8 +21,27 @@ ROLES_COMPTABLES = {
     "AMORTISSEMENT",
     "DEPRECIATION",
     "DOTATION",
+    "DOTATION_AMORTISSEMENT",
+    "DOTATION_PROVISION",
     "REPRISE_DEPRECIATION",
+    "REPRISE_PROVISION_DEPRECIATION",
+    "REPRISE_AMORTISSEMENT",
+    "REPRISE_SUBVENTION",
     "AUTRE",
+}
+
+# Les rôles historiques restent acceptés pour les modèles déjà renseignés.
+# Les nouveaux rôles distinguent les traitements prévus par le SYSCOHADA révisé.
+PREFIXES_COMPTABLES = {
+    "AMORTISSEMENT": ("28",),
+    "DEPRECIATION": ("29",),
+    "DOTATION": ("68",),
+    "DOTATION_AMORTISSEMENT": ("68",),
+    "DOTATION_PROVISION": ("69",),
+    "REPRISE_DEPRECIATION": ("791", "797"),
+    "REPRISE_PROVISION_DEPRECIATION": ("791", "797"),
+    "REPRISE_AMORTISSEMENT": ("798",),
+    "REPRISE_SUBVENTION": ("799",),
 }
 
 
@@ -34,14 +53,8 @@ def _normaliser(valeur):
 def _prefixe_compatible(numero, role):
     if role == "IMMOBILISATION":
         return numero.startswith("2") and not numero.startswith(("28", "29"))
-    prefixes = {
-        "AMORTISSEMENT": "28",
-        "DEPRECIATION": "29",
-        "DOTATION": "68",
-        "REPRISE_DEPRECIATION": "79",
-    }
-    prefixe = prefixes.get(role)
-    return prefixe is None or numero.startswith(prefixe)
+    prefixes = PREFIXES_COMPTABLES.get(role)
+    return prefixes is None or numero.startswith(prefixes)
 
 
 def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):

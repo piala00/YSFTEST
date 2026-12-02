@@ -181,6 +181,68 @@ class MappingComptesSageTests(unittest.TestCase):
         self.assertEqual(rapport["comptes_sources_attendus"], 9)
 
 
+    def test_mapping_couvre_dotations_69_et_reprises_798_799(self):
+        rapport_mae = json.loads(json.dumps(self.rapport_mae))
+        nouveaux = {
+            "6914000": {"type": 0, "intitule": "Dotations aux dépréciations des immobilisations"},
+            "7980000": {"type": 0, "intitule": "Reprises d'amortissements"},
+            "7990000": {"type": 0, "intitule": "Reprises de subventions d'investissement"},
+        }
+        rapport_mae["comptes"]["par_code"].update(nouveaux)
+        rapport_mae["rapprochement_immobilisations"]["comptes_sources"].extend(nouveaux)
+        comptes_erp = self.comptes_erp + [
+            {"numero": code, "intitule": info["intitule"], "actif": True}
+            for code, info in nouveaux.items()
+        ]
+        lignes = self.lignes + [
+            self._ligne("6914000", "6914000", "DOTATION_PROVISION"),
+            self._ligne("7980000", "7980000", "REPRISE_AMORTISSEMENT"),
+            self._ligne("7990000", "7990000", "REPRISE_SUBVENTION"),
+        ]
+
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertEqual(resultat["comptes_sources_attendus"], 10)
+
+    def test_dotation_provision_ne_peut_pas_utiliser_un_compte_68(self):
+        lignes = [ligne.copy() for ligne in self.lignes]
+        lignes[4]["role_comptable_a_valider"] = "DOTATION_PROVISION"
+
+        resultat = auditer_mapping_comptes(
+            self.rapport_mae, self._ecrire_mapping(lignes), self.comptes_erp,
+        )
+
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("rôle DOTATION_PROVISION" in erreur for erreur in resultat["erreurs"]))
+
+    def test_reprises_798_et_799_ne_sont_pas_confondue_avec_les_reprises_791_797(self):
+        rapport_mae = json.loads(json.dumps(self.rapport_mae))
+        nouveaux = {
+            "7980000": {"type": 0, "intitule": "Reprises d'amortissements"},
+            "7990000": {"type": 0, "intitule": "Reprises de subventions"},
+        }
+        rapport_mae["comptes"]["par_code"].update(nouveaux)
+        rapport_mae["rapprochement_immobilisations"]["comptes_sources"].extend(nouveaux)
+        comptes_erp = self.comptes_erp + [
+            {"numero": code, "intitule": info["intitule"], "actif": True}
+            for code, info in nouveaux.items()
+        ]
+        lignes = self.lignes + [
+            self._ligne("7980000", "7980000", "REPRISE_DEPRECIATION"),
+            self._ligne("7990000", "7990000", "REPRISE_DEPRECIATION"),
+        ]
+
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\n".join(resultat["erreurs"])
+        self.assertIn("rôle REPRISE_DEPRECIATION", texte)
+
 class CommandeMappingComptesSageTests(TestCase):
     def test_commande_produit_un_rapport_sans_autoriser_import(self):
         with tempfile.TemporaryDirectory() as temporaire:
