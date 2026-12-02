@@ -7,6 +7,7 @@ fichiers issus de export_sage100_immobilisations_lecture_seule.sql avant toute
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 from collections import Counter
 from decimal import Decimal, InvalidOperation
@@ -59,6 +60,29 @@ FICHIERS_LIES = (
 
 class ErreurExportCSV(ValueError):
     """Un jeu de résultats CSV est illisible ou ne respecte pas son contrat."""
+
+
+def empreinte_export_csv(dossier, noms_fichiers) -> str:
+    """Empreinte SHA-256 déterministe des fichiers d'un export, y compris les absents.
+
+    Le hachage porte sur les octets exacts (BOM, séparateur et encodage compris)
+    afin qu'un rapport .MAE ne puisse pas être réutilisé après modification d'un
+    CSV .IMO qui conserverait pourtant le même nombre de fiches et les mêmes comptes.
+    """
+    racine = Path(dossier).expanduser()
+    empreinte = hashlib.sha256()
+    for nom in sorted(set(noms_fichiers)):
+        empreinte.update(nom.encode("utf-8"))
+        empreinte.update(b"\\0")
+        chemin = racine / nom
+        if not chemin.is_file():
+            empreinte.update(b"<ABSENT>")
+        else:
+            with chemin.open("rb") as flux:
+                for bloc in iter(lambda: flux.read(1024 * 1024), b""):
+                    empreinte.update(bloc)
+        empreinte.update(b"\\0")
+    return empreinte.hexdigest()
 
 
 def _decoder(contenu: bytes) -> tuple[str, str]:
@@ -260,6 +284,9 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "source": "Sage 100 Immobilisations (.IMO)",
         "mode": "PREVISUALISATION_LECTURE_SEULE",
         "dossier": str(racine),
+        "empreinte_export": empreinte_export_csv(
+            racine, tuple(FICHIERS_REQUIS) + ("19_bloc_notes.csv",)
+        ),
         "fichiers": {},
         "immobilisations": 0,
         "plans": {"lignes": 0, "types_distincts": [], "lignes_par_type": {}},
