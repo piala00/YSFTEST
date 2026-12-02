@@ -100,6 +100,16 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
 
     def _ecrire_tous(self, separateur=";"):
         for nom, colonnes in FICHIERS_MAE_REQUIS.items():
+            if nom in {
+                "06_mouvements_comptes_2_28.csv",
+                "10_mouvements_comptes_68_69_79.csv",
+            }:
+                for ligne in self.tables[nom]:
+                    lien = str(ligne.get("EC_NoLink", "") or "").strip()
+                    ligne.setdefault(
+                        "EC_NoLinkCible",
+                        lien if lien not in ("", "0", "0.0") else "",
+                    )
             with (self.dossier / nom).open("w", encoding="utf-8-sig", newline="") as flux:
                 ecrivain = csv.DictWriter(flux, fieldnames=list(colonnes), delimiter=separateur)
                 ecrivain.writeheader()
@@ -220,9 +230,47 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         rapport = auditer_dossier_mae(self.dossier)
 
         self.assertEqual(rapport["mouvements"]["avec_lien_historique"], 2)
+        self.assertEqual(rapport["mouvements"]["liens_historique_verifies"], 2)
         self.assertEqual(rapport["mouvements"]["par_type_an"], {"0": 2, "1": 2})
         self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link"], "1")
+        self.assertEqual(rapport["mouvements"]["exemples_liens"][0]["ec_no_link_cible"], "1")
 
+
+    def test_ec_nolink_orphelin_est_refuse(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkCible"] = ""
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "ne référence aucune écriture existante dans F_ECRITUREC" in erreur
+            for erreur in rapport["erreurs"]
+        ))
+
+    def test_ec_nolink_cible_differente_est_refuse(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][2]["EC_NoLinkCible"] = "4"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "ne correspond pas à EC_NoLink" in erreur
+            for erreur in rapport["erreurs"]
+        ))
+
+    def test_ec_nolink_nul_ne_doit_pas_avoir_de_cible(self):
+        self.tables["06_mouvements_comptes_2_28.csv"][0]["EC_NoLinkCible"] = "1"
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "EC_NoLinkCible doit être vide lorsque EC_NoLink=0" in erreur
+            for erreur in rapport["erreurs"]
+        ))
 
     def test_imputations_analytiques_sont_rattachees_aux_ecritures_et_plans(self):
         rapport = auditer_dossier_mae(self.dossier)
@@ -998,12 +1046,14 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREC', 'EC_NoLink')", sans_commentaires)
         self.assertIn("COL_LENGTH('dbo.F_ECRITUREA', 'EA_Ligne')", sans_commentaires)
         self.assertIn("INNER JOIN dbo.F_ECRITUREC AS e ON e.EC_No = a.EC_No", sans_commentaires)
+        self.assertEqual(sans_commentaires.count("LEFT JOIN dbo.F_ECRITUREC AS cible"), 2)
+        self.assertIn("cible.EC_No AS EC_NoLinkCible", sans_commentaires)
         self.assertIn("THROW 51000", sans_commentaires)
         self.assertNotRegex(
             sans_commentaires,
             r"\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|EXEC|EXECUTE)\b",
         )
-        for champ in ("EC_NoLink", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
+        for champ in ("EC_NoLink", "EC_NoLinkCible", "EC_ANType", "EC_CType", "solde_debit_moins_credit"):
             self.assertIn(champ, sans_commentaires)
         for prefixe in ("68%", "69%", "79%"):
             self.assertIn(f"e.CG_Num LIKE '{prefixe}'", sans_commentaires)
