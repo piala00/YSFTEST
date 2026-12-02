@@ -454,6 +454,18 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         self.assertEqual(roles["6914000"], "DOTATION_PROVISION_EXPLOITATION")
         self.assertEqual(roles["7914000"], "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION")
 
+    def test_alias_historique_dotation_est_borne_au_compte_68(self):
+        self._ajouter_mouvements_resultat()
+        rapport = auditer_dossier_mae(self.dossier)
+        lignes = self._mapping_rempli(avec_resultat=True)
+        lignes[2]["role_comptable_a_valider"] = "DOTATION"
+        resultat = valider_mapping_comptes(rapport, lignes, self._comptes_erp())
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique DOTATION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+
     def test_mapping_distingue_dotations_exploitation_et_financieres(self):
         self._ajouter_mouvements_resultat()
         code_financier = "6972000"
@@ -519,6 +531,15 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             for avertissement in resultat["avertissements"]
         ))
 
+        # L'alias historique ne permet pas de permuter les cibles 691 et 697.
+        lignes[3]["compte_erp_cible"] = "6972000"
+        lignes[-1]["compte_erp_cible"] = "6914000"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("cible 6972000 incompatible" in erreur for erreur in resultat["erreurs"]))
+        lignes[3]["compte_erp_cible"] = "6914000"
+        lignes[-1]["compte_erp_cible"] = code_financier
+
     def test_mapping_distingue_reprises_depreciation_exploitation_et_financieres(self):
         self._ajouter_mouvements_resultat()
         code_financier = "7972000"
@@ -563,6 +584,24 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
         })
         resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
         self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_DEPRECIATION"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_DEPRECIATION"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique REPRISE_DEPRECIATION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+        lignes[4]["compte_erp_cible"] = code_financier
+        lignes[-1]["compte_erp_cible"] = "7914000"
+        resultat = valider_mapping_comptes(rapport, lignes, comptes_erp)
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("cible 7972000 incompatible" in erreur for erreur in resultat["erreurs"]))
+        lignes[4]["compte_erp_cible"] = "7914000"
+        lignes[-1]["compte_erp_cible"] = code_financier
+        lignes[4]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
 
         # Les deux natures ne peuvent pas être interverties, même si la cible
         # appartient à la même classe générale 7.

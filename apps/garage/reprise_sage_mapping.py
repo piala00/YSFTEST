@@ -35,11 +35,11 @@ ROLES_COMPTABLES = {
     "AUTRE",
 }
 
-# Les rôles 791/797 sont proposés séparément ; les alias historiques restent acceptés.
+# Les rôles 691/697 et 791/797 sont distincts ; les alias historiques restent liés à leur racine source.
 PREFIXES_COMPTABLES = {
     "AMORTISSEMENT": ("28",),
     "DEPRECIATION": ("29",),
-    "DOTATION": ("68", "69"),
+    "DOTATION": ("68",),
     "DOTATION_AMORTISSEMENT": ("68",),
     "DOTATION_PROVISION": ("69",),  # alias historique 691/697
     "DOTATION_PROVISION_EXPLOITATION": ("691",),
@@ -64,6 +64,8 @@ def _prefixe_compatible(numero, role):
         return numero.startswith("2") and not numero.startswith(("28", "29"))
     prefixes = PREFIXES_COMPTABLES.get(role)
     return prefixes is None or numero.startswith(prefixes)
+
+
 
 
 def role_source_compte(code: str) -> str | None:
@@ -99,6 +101,8 @@ def role_source_compte(code: str) -> str | None:
 def roles_compatibles_source(code: str) -> set[str]:
     """Conserve les alias historiques non ambigus ou explicitement bornés."""
     role = role_source_compte(code)
+    if role == "DOTATION_AMORTISSEMENT":
+        return {role, "DOTATION"}
     if role in {
         "DOTATION_PROVISION_EXPLOITATION",
         "DOTATION_PROVISION_FINANCIERE",
@@ -112,6 +116,32 @@ def roles_compatibles_source(code: str) -> set[str]:
         # Compatibilité explicite des anciens mappings 791/797.
         return {role, "REPRISE_DEPRECIATION", "REPRISE_PROVISION_DEPRECIATION"}
     return {role} if role else set()
+
+
+def cible_compatible_source(source: str, cible: str, role: str) -> bool:
+    """Lie la racine cible à la racine source, même avec un ancien alias."""
+    role_source = role_source_compte(source)
+    if role == "DOTATION":
+        if role_source != "DOTATION_AMORTISSEMENT":
+            return False
+        role_cible = role_source
+    elif role == "DOTATION_PROVISION":
+        if role_source not in {
+            "DOTATION_PROVISION_EXPLOITATION",
+            "DOTATION_PROVISION_FINANCIERE",
+        }:
+            return False
+        role_cible = role_source
+    elif role in {"REPRISE_DEPRECIATION", "REPRISE_PROVISION_DEPRECIATION"}:
+        if role_source not in {
+            "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
+            "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+        }:
+            return False
+        role_cible = role_source
+    else:
+        role_cible = role
+    return _prefixe_compatible(cible, role_cible)
 
 
 def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
@@ -275,18 +305,31 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {attendus}."
                 )
-            if role == "DOTATION_PROVISION" and role_source_compte(source) in {
+            role_source_precis = role_source_compte(source)
+            if role == "DOTATION" and role_source_precis == "DOTATION_AMORTISSEMENT":
+                avertissements.append(
+                    f"Alias historique DOTATION utilisé pour {source}; "
+                    "préférer DOTATION_AMORTISSEMENT."
+                )
+            if role == "DOTATION_PROVISION" and role_source_precis in {
                 "DOTATION_PROVISION_EXPLOITATION",
                 "DOTATION_PROVISION_FINANCIERE",
             }:
                 avertissements.append(
                     f"Alias historique DOTATION_PROVISION utilisé pour {source}; "
-                    f"préférer {role_source_compte(source)}."
+                    f"préférer {role_source_precis}."
+                )
+            if role in {"REPRISE_DEPRECIATION", "REPRISE_PROVISION_DEPRECIATION"} and role_source_precis in {
+                "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
+                "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+            }:
+                avertissements.append(
+                    f"Alias historique {role} utilisé pour {source}; préférer {role_source_precis}."
                 )
             if role != "AUTRE":
                 if not _prefixe_compatible(source, role):
                     erreurs.append(f"Mapping ligne {index} : le rôle {role} ne correspond pas à la classe du compte Sage {source}.")
-                if not _prefixe_compatible(cible, role):
+                if not cible_compatible_source(source, cible, role):
                     erreurs.append(f"Mapping ligne {index} : le compte ERP {cible} n'appartient pas à la classe attendue pour {role}.")
         if validation not in {"VALIDE", "APPROUVE"}:
             erreurs.append(

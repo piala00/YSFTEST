@@ -16,7 +16,7 @@ from .reprise_sage_csv import (
 )
 from .reprise_sage_mapping import (
     ROLES_COMPTABLES,
-    _prefixe_compatible as _cible_compatible_role,
+    cible_compatible_source as _cible_compatible_source,
     role_source_compte as _role_source_compte,
     roles_compatibles_source,
 )
@@ -1034,13 +1034,26 @@ def valider_mapping_comptes(
                     f"Mapping ligne {index} : rôle {role} incompatible avec {source}; "
                     f"rôle source attendu {attendus}."
                 )
-            if role == "DOTATION_PROVISION" and _role_source_compte(source) in {
+            role_source_precis = _role_source_compte(source)
+            if role == "DOTATION" and role_source_precis == "DOTATION_AMORTISSEMENT":
+                avertissements.append(
+                    f"Alias historique DOTATION utilisé pour {source}; "
+                    "préférer DOTATION_AMORTISSEMENT."
+                )
+            if role == "DOTATION_PROVISION" and role_source_precis in {
                 "DOTATION_PROVISION_EXPLOITATION",
                 "DOTATION_PROVISION_FINANCIERE",
             }:
                 avertissements.append(
                     f"Alias historique DOTATION_PROVISION utilisé pour {source}; "
-                    f"préférer {_role_source_compte(source)}."
+                    f"préférer {role_source_precis}."
+                )
+            if role in {"REPRISE_DEPRECIATION", "REPRISE_PROVISION_DEPRECIATION"} and role_source_precis in {
+                "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION",
+                "REPRISE_PROVISION_DEPRECIATION_FINANCIERE",
+            }:
+                avertissements.append(
+                    f"Alias historique {role} utilisé pour {source}; préférer {role_source_precis}."
                 )
 
         if validation != "VALIDE":
@@ -1059,7 +1072,7 @@ def valider_mapping_comptes(
             else:
                 if not _compte_erp_actif(information_cible):
                     erreurs_ligne.append(f"Mapping ligne {index} : compte ERP cible inactif {cible}.")
-                if role in ROLES_MAPPING_SAGE and not _cible_compatible_role(cible, role):
+                if role in ROLES_MAPPING_SAGE and not _cible_compatible_source(source, cible, role):
                     erreurs_ligne.append(
                         f"Mapping ligne {index} : cible {cible} incompatible avec le rôle {role}."
                     )

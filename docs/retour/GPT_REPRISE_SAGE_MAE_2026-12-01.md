@@ -137,3 +137,14 @@ L'ancien rôle `DOTATION_PROVISION` reste accepté pour les fichiers déjà vali
 Les deux validateurs (.MAE et mapping dédié) appliquent la même compatibilité. Les tests vérifient les deux suggestions, le refus d'intervertir les rôles et la lecture des anciens mappings. Aucun compte cible n'est proposé, aucune écriture n'est créée et l'import reste désactivé.
 
 Référence : Guide d'application du SYSCOHADA révisé, sections sur les dotations aux dépréciations (p. 80) et les provisions pour risques et charges (p. 84–86) : https://www.ohada.com/uploads/actualite/3504/Guide-d-application-du-SYSCOHADA.pdf#page=80.
+
+
+## Mise à jour du 2 décembre 2026 — alias bornés à la racine source
+
+La compatibilité des anciens mappings est conservée sans autoriser de permutation comptable :
+
+- `DOTATION` reste un alias du rôle 68 uniquement ;
+- `DOTATION_PROVISION` reste accepté pour 691 et 697, mais la cible doit garder exactement la même racine (691→691, 697→697) ;
+- `REPRISE_DEPRECIATION` et `REPRISE_PROVISION_DEPRECIATION` restent acceptés pour 791/797, mais la cible doit garder exactement la racine source (791→791, 797→797).
+
+Les deux validateurs (.MAE et mapping dédié) appliquent cette contrainte. Les tests couvrent l'acceptation des alias historiques, l'avertissement de modernisation et le refus des cibles croisées. Les imports et écritures restent désactivés.

@@ -327,6 +327,17 @@ class MappingComptesSageTests(unittest.TestCase):
             for avertissement in resultat["avertissements"]
         ))
 
+        # Un alias générique ne peut pas croiser les racines 691 et 697.
+        lignes[7]["compte_erp_cible"] = "6972000"
+        lignes[8]["compte_erp_cible"] = "6914000"
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("compte ERP 6972000" in erreur for erreur in resultat["erreurs"]))
+        lignes[7]["compte_erp_cible"] = "6914000"
+        lignes[8]["compte_erp_cible"] = "6972000"
+
         lignes[7]["role_comptable_a_valider"] = "DOTATION_PROVISION_FINANCIERE"
         lignes[8]["role_comptable_a_valider"] = "DOTATION_PROVISION_EXPLOITATION"
         resultat = auditer_mapping_comptes(
@@ -359,6 +370,26 @@ class MappingComptesSageTests(unittest.TestCase):
         )
         self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
 
+        lignes[5]["role_comptable_a_valider"] = "REPRISE_DEPRECIATION"
+        lignes[-1]["role_comptable_a_valider"] = "REPRISE_DEPRECIATION"
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique REPRISE_DEPRECIATION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
+        lignes[5]["compte_erp_cible"] = code_financier
+        lignes[-1]["compte_erp_cible"] = "7914000"
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+        )
+        self.assertFalse(resultat["mapping_valide"])
+        self.assertTrue(any("compte ERP 7972000" in erreur for erreur in resultat["erreurs"]))
+        lignes[5]["compte_erp_cible"] = "7914000"
+        lignes[-1]["compte_erp_cible"] = code_financier
+
         lignes[5]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_FINANCIERE"
         lignes[-1]["role_comptable_a_valider"] = "REPRISE_PROVISION_DEPRECIATION_EXPLOITATION"
         resultat = auditer_mapping_comptes(
@@ -368,6 +399,18 @@ class MappingComptesSageTests(unittest.TestCase):
         texte = "\\n".join(resultat["erreurs"])
         self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_EXPLOITATION", texte)
         self.assertIn("rôle source attendu REPRISE_PROVISION_DEPRECIATION_FINANCIERE", texte)
+
+    def test_alias_historique_dotation_est_borne_au_compte_68(self):
+        lignes = [ligne.copy() for ligne in self.lignes]
+        lignes[4]["role_comptable_a_valider"] = "DOTATION"
+        resultat = auditer_mapping_comptes(
+            self.rapport_mae, self._ecrire_mapping(lignes), self.comptes_erp,
+        )
+        self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
+        self.assertTrue(any(
+            "Alias historique DOTATION" in avertissement
+            for avertissement in resultat["avertissements"]
+        ))
 
     def test_dotation_provision_ne_peut_pas_utiliser_un_compte_68(self):
         lignes = [ligne.copy() for ligne in self.lignes]
