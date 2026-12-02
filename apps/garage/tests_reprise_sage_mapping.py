@@ -39,7 +39,7 @@ class MappingComptesSageTests(unittest.TestCase):
             self._ligne("2451000", "2450000", "IMMOBILISATION"),
             self._ligne("2845000", "2845000", "AMORTISSEMENT"),
             self._ligne("2945000", "2945000", "DEPRECIATION"),
-            self._ligne("6811000", "6811000", "DOTATION"),
+            self._ligne("6811000", "6811000", "DOTATION_AMORTISSEMENT"),
             self._ligne("7914000", "7914000", "REPRISE_DEPRECIATION"),
             self._ligne("4670000", "4670000", "AUTRE"),
         ]
@@ -254,7 +254,7 @@ class MappingComptesSageTests(unittest.TestCase):
         )
         self.assertTrue(rapport["mapping_valide"], rapport["erreurs"])
         self.assertEqual(rapport["comptes_sources_attendus"], 10)
-    def test_roles_generiques_du_modele_mae_couvrent_69_et_79(self):
+    def test_roles_generiques_sont_refuses_pour_69_798_799(self):
         rapport_mae = json.loads(json.dumps(self.rapport_mae))
         nouveaux = {
             "6914000": {"type": 0, "intitule": "Dotations aux dépréciations"},
@@ -267,16 +267,30 @@ class MappingComptesSageTests(unittest.TestCase):
             {"numero": code, "intitule": info["intitule"], "actif": True}
             for code, info in nouveaux.items()
         ]
-        lignes = self.lignes + [
+        generiques = self.lignes + [
             self._ligne("6914000", "6914000", "DOTATION"),
             self._ligne("7980000", "7980000", "REPRISE"),
             self._ligne("7990000", "7990000", "REPRISE"),
         ]
 
         resultat = auditer_mapping_comptes(
-            rapport_mae, self._ecrire_mapping(lignes), comptes_erp,
+            rapport_mae, self._ecrire_mapping(generiques), comptes_erp,
         )
 
+        self.assertFalse(resultat["mapping_valide"])
+        texte = "\\n".join(resultat["erreurs"])
+        self.assertIn("rôle source attendu DOTATION_PROVISION", texte)
+        self.assertIn("rôle source attendu REPRISE_AMORTISSEMENT", texte)
+        self.assertIn("rôle source attendu REPRISE_SUBVENTION", texte)
+
+        precis = self.lignes + [
+            self._ligne("6914000", "6914000", "DOTATION_PROVISION"),
+            self._ligne("7980000", "7980000", "REPRISE_AMORTISSEMENT"),
+            self._ligne("7990000", "7990000", "REPRISE_SUBVENTION"),
+        ]
+        resultat = auditer_mapping_comptes(
+            rapport_mae, self._ecrire_mapping(precis), comptes_erp,
+        )
         self.assertTrue(resultat["mapping_valide"], resultat["erreurs"])
         self.assertEqual(resultat["comptes_sources_attendus"], 10)
 
