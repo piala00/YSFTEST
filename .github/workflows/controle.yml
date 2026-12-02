@@ -7,8 +7,8 @@ name: Contrôle
 
 on:
   push:
-    # Les pushes directs sur la branche de livraison ccr sont aussi contrôlés ; les PR restent contrôlées par pull_request.
-    branches: [main, "gpt/**", "codex/**", "ccr-5592a371-fusjt2"]
+    # La branche ccr-5592a371-fusjt2 est validée par pull_request : éviter un run push doublon sur le même SHA.
+    branches: [main, "gpt/**", "codex/**"]
   pull_request:
   workflow_dispatch:
     inputs:
