@@ -132,3 +132,37 @@ Artefacts de recette (identité fictive, expiration 9 décembre 2026) :
 - Diagnostics installateur : https://github.com/piala00/YSFTEST/actions/runs/46903170171/artifacts/15618501745.
 
 La recette utilise des données et une identité fictive. Elle ne constitue pas une licence de production.
+
+
+## Validation complète — CI #1600, 2 décembre 2026
+
+- Commit testé : `38b96fcf80b30305a691e61cbc894b4e4e7778bd`.
+- GitHub Actions : https://github.com/piala00/YSFTEST/actions/runs/46932559240 — **9/9 jobs SUCCESS**.
+- Les tests ciblés de reprise `.IMO` ont été exécutés sur les deux shards SQL Server, y compris les cessions et les quantités fractionnaires.
+- Suite Linux/SQLite : 1 073 tests en 145,742 s.
+- P0.3 `tests.test_cloture_django_migree` : **14/14 tests réussis en 56,643 s**, après migrations Django réelles sur deux bases SQLite ; snapshot WAL : 2/2.
+- Windows Transport : compilation native, démarrage, clôture N→N+1, installation du service, mise à jour, désinstallation, conservation des données fictives et bouton « Copier le code » : SUCCESS.
+
+### SQL Server 2022 — mesures du runner
+
+| Mesure | Shard 0 | Shard 1 |
+|---|---:|---:|
+| Tests | 511 | 562 |
+| Durée de la suite | 587,888 s | 608,195 s |
+| Création de la base | 27,746 s | 29,984 s |
+| Destruction de la base | 3,739 s | 3,891 s |
+| Connexions ouvertes | 99 | 110 |
+| Temps cumulé d'ouverture | 0,272 s | 0,284 s |
+| Exécutions SQL | 276 241 | 274 002 |
+| Temps cumulé des requêtes | 197,639 s | 206,454 s |
+| Blocs transactionnels | 30 585 | 30 125 |
+| Temps transactionnel inclusif | 1 073,566 s | 1 094,635 s |
+
+Les durées transactionnelles sont inclusives et imbriquées ; elles ne s'additionnent pas au temps mural. Les connexions restent marginales. Les tests les plus coûteux sont la migration SQLite→SQL Server→retour (72,641 s), la simulation longue (49,284 s), la copie miroir (38,479 s), le scénario inter-agences à trois dossiers (58,366 s), la génération/export/import de dossier (43,799 s) et le relais Internet (32,746 s). Aucun timeout 124/137 n'a été observé ; la limite GNU reste 16 minutes.
+
+### Installateur Transport de recette — artefact exact de #1600
+
+- ZIP : 75 293 856 octets ; SHA-256 `db4e88f30ab16e8aa4e2d793e6f58d5850d9ef2eb349497da2919bf98b2b9ab5`.
+- EXE extrait : 75 834 913 octets ; SHA-256 `358b5a0604c2386ceaa73745d39dbf7efa7371f95a6f72675a13c6d1b11061ca`.
+- Artefact : https://github.com/piala00/YSFTEST/actions/runs/46932559240/artifacts/15634931095.
+- Identité de recette fictive ; ce paquet n'est pas une licence de production.
