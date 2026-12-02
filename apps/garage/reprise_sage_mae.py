@@ -30,7 +30,7 @@ FICHIERS_MAE_REQUIS = {
         "CG_Num", "N_Analytique", "CA_Num", "CG_ATRepart", "CG_AVRepart",
     ),
     "06_mouvements_comptes_2_28.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece,
+        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece",
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "07_soldes_comptes_2_28.csv": (
@@ -44,7 +44,7 @@ FICHIERS_MAE_REQUIS = {
         "EA_Montant", "EA_Quantite",
     ),
     "10_mouvements_comptes_68_69_79.csv": (
-        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece,
+        "JO_Num", "EC_No", "EC_NoLink", "EC_NoLinkCible", "JM_Date", "EC_Jour", "EC_Piece",
         "CG_Num", "EC_Sens", "EC_Montant", "EC_CType", "EC_ANType",
     ),
     "11_soldes_comptes_68_69_79.csv": (
