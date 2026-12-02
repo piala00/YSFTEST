@@ -47,7 +47,8 @@ def _prefixe_compatible(numero, role):
 def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
     """Contrôle un mapping rempli manuellement contre .MAE et le plan ERP actif.
 
-    Chaque compte source issu du rapport .IMO doit apparaître exactement une
+    Chaque compte source issu du rapport .IMO et chaque compte de classe 2
+    mouvementé dans le .MAE (dont 28 et 29) doit apparaître exactement une
     fois. Les comptes cibles peuvent être partagés par plusieurs sources, mais
     doivent exister et être actifs. Les rôles imposent les classes SYSCOHADA
     attendues ; AUTRE reste possible uniquement avec une approbation explicite.
@@ -78,14 +79,30 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
     if not rapprochement.get("effectue"):
         erreurs.append("Le rapport .MAE doit contenir le rapprochement d'un rapport .IMO contrôlé.")
 
-    sources = sorted({
+    sources_imo = {
         str(code or "").strip()
         for code in rapprochement.get("comptes_sources", [])
         if str(code or "").strip()
-    }) if isinstance(rapprochement, dict) else []
+    } if isinstance(rapprochement, dict) else set()
+    soldes_mae = (
+        rapport_mae.get("soldes", {}).get("par_compte", [])
+        if isinstance(rapport_mae, dict) else []
+    )
+    # Le mapping doit couvrir les comptes réellement mouvementés du périmètre
+    # classe 2 exporté par Sage, y compris 28 et 29, même s'ils ne sont pas
+    # cités directement dans les fiches .IMO.
+    sources_mouvements = {
+        str(ligne.get("compte", "") or "").strip()
+        for ligne in soldes_mae
+        if isinstance(ligne, dict)
+        and str(ligne.get("compte", "") or "").strip().startswith("2")
+    }
+    sources = sorted(sources_imo | sources_mouvements)
+    resultat["comptes_sources_immobilisations"] = len(sources_imo)
+    resultat["comptes_sources_mouvements"] = len(sources_mouvements)
     resultat["comptes_sources_attendus"] = len(sources)
     if not sources:
-        erreurs.append("Aucun compte source .IMO n'est disponible pour le mapping.")
+        erreurs.append("Aucun compte source .IMO ni compte de classe 2 mouvementé dans le rapport .MAE.")
 
     comptes_mae = {}
     if isinstance(rapport_mae, dict):
@@ -144,7 +161,7 @@ def auditer_mapping_comptes(rapport_mae, chemin_mapping, comptes_erp):
             continue
         sources_vues.add(source)
         if source not in sources_attendues:
-            erreurs.append(f"Mapping ligne {index} : compte source absent du rapport .IMO : {source}.")
+            erreurs.append(f"Mapping ligne {index} : compte source absent du périmètre .IMO/.MAE requis : {source}.")
         if not cible:
             erreurs.append(f"Mapping ligne {index} : compte_erp_cible obligatoire pour {source}.")
             continue
