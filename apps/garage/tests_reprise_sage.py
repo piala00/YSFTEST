@@ -94,12 +94,13 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
             "DO_MajCpta", "DO_ValDeb", "DO_Dotation", "DO_DateDeb", "DO_DateFin",
             "IM_CumulMajCptaEco", "IM_CumulMajCptaDerog",
             "VP_ImmoAnc", "VP_ImmoNouv", "VP_AmoAnc", "VP_AmoNouv",
-            "RE_Cloture", "CE_NatCess", "CE_ValCess", "CE_ValueCT", "CE_ValueLT",
+            "RE_Cloture", "CE_Quantite", "CE_NatCess", "CE_ValCess", "CE_ValueCT", "CE_ValueLT",
             "CE_TVA", "CE_TVAReversee", "CE_Regime", "CE_Reprise",
             "CE_Vnc", "CE_MajCpta", "CE_Cloture", "CE_AmoEco",
         ):
             with self.subTest(field=field):
                 self.assertIn(field, self.sql)
+        self.assertIn("COL_LENGTH('dbo.F_CESSION', 'CE_Quantite')", self.sql)
 
     def test_ventilation_analytique_conserve_le_nom_exact_du_champ(self):
         instruction = next(
