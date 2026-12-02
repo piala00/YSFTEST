@@ -288,7 +288,7 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
             FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
         )
         self._ligne(
-            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_No="17",
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_Quantite="2.5", CE_No="17",
             CE_NatCess="2", CE_ValCess="8000000", CE_Vnc="7000000", CE_AmoEco="5500000", CE_ValueCT="500000", CE_ValueLT="0", CE_TVA="1440000", CE_TVAReversee="0", CE_Regime="1", CE_Reprise="0", CE_Cloture="1", CE_MajCpta="1",
         )
 
@@ -298,7 +298,9 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         cession = rapport["cessions"]["par_bien"][0]
         self.assertEqual(cession["immobilisation"], "BUS-001")
         self.assertEqual(cession["nombre_comptabilisees"], 1)
+        self.assertEqual(cession["quantite_cedee"], "2.5")
         evenement = cession["evenements"][0]
+        self.assertEqual(evenement["quantite_cedee"], "2.5")
         self.assertEqual(evenement["vnc_fcfa"], "7000000")
         self.assertEqual(evenement["nature_cession_code"], 2)
         self.assertEqual(evenement["montant_cession_fcfa"], "8000000")
@@ -308,6 +310,7 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         self.assertTrue(synthese["non_comparable_au_solde_gl"])
         self.assertEqual(synthese["nombre"], 1)
         self.assertEqual(synthese["par_mise_en_comptabilite"][0]["montant_cession_fcfa"], "8000000")
+        self.assertEqual(synthese["par_mise_en_comptabilite"][0]["quantite_cedee"], "2.5")
 
     def test_synthese_cessions_separe_montants_natures_et_statut_comptable(self):
         for code in ("BUS-001", "BUS-002"):
@@ -316,13 +319,13 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
                 FA_CodeFamille="", LI_No="", IM_ValAcq="12500000", IM_CptImmo="245",
             )
         self._ligne(
-            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_No="17",
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30", CE_Quantite="1", CE_No="17",
             CE_NatCess="2", CE_ValCess="8000000", CE_Vnc="7000000", CE_AmoEco="5500000",
             CE_ValueCT="500000", CE_ValueLT="0", CE_TVA="1440000", CE_TVAReversee="0",
             CE_Regime="1", CE_Reprise="0", CE_Cloture="1", CE_MajCpta="1",
         )
         self._ligne(
-            "27_cessions.csv", IM_Code="BUS-002", CE_Date="2025-07-15", CE_No="18",
+            "27_cessions.csv", IM_Code="BUS-002", CE_Date="2025-07-15", CE_Quantite="0.5", CE_No="18",
             CE_NatCess="3", CE_ValCess="2000000", CE_Vnc="1500000", CE_AmoEco="500000",
             CE_ValueCT="0", CE_ValueLT="0", CE_TVA="0", CE_TVAReversee="0",
             CE_Regime="0", CE_Reprise="1", CE_Cloture="0", CE_MajCpta="0",
@@ -335,11 +338,34 @@ class PrevisualisationRepriseSageTests(unittest.TestCase):
         etats = {ligne["mise_en_comptabilite"]: ligne for ligne in synthese["par_mise_en_comptabilite"]}
         self.assertEqual(etats[True]["montant_cession_fcfa"], "8000000")
         self.assertEqual(etats[False]["montant_cession_fcfa"], "2000000")
+        self.assertEqual(etats[True]["quantite_cedee"], "1")
+        self.assertEqual(etats[False]["quantite_cedee"], "0.5")
         self.assertEqual(etats[True]["vnc_fcfa"], "7000000")
         self.assertEqual(etats[False]["amortissements_economiques_fcfa"], "500000")
         natures = {ligne["nature_cession_code"]: ligne for ligne in synthese["par_nature"]}
         self.assertEqual(natures[2]["nombre"], 1)
+        self.assertEqual(natures[2]["quantite_cedee"], "1")
         self.assertEqual(natures[3]["montant_cession_fcfa"], "2000000")
+        self.assertEqual(natures[3]["quantite_cedee"], "0.5")
+
+    def test_quantite_cession_non_numerique_est_refusee(self):
+        self._ligne(
+            "18_immobilisations.csv", IM_Code="BUS-001", IM_Intitule="Autocar",
+            FA_CodeFamille="", LI_No="", IM_ValAcq="100", IM_CptImmo="245",
+        )
+        self._ligne(
+            "27_cessions.csv", IM_Code="BUS-001", CE_Date="2025-06-30",
+            CE_Quantite="deux", CE_No="17", CE_NatCess="2",
+            CE_ValCess="100", CE_Vnc="50", CE_AmoEco="25",
+            CE_ValueCT="25", CE_ValueLT="0", CE_TVA="0", CE_TVAReversee="0",
+            CE_Regime="0", CE_Reprise="0", CE_Cloture="1", CE_MajCpta="1",
+        )
+
+        rapport = auditer_dossier(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any("CE_Quantite" in erreur for erreur in rapport["erreurs"]))
+        self.assertEqual(rapport["cessions"]["synthese"]["nombre"], 0)
 
     def test_nature_cession_hors_domaine_est_refusee(self):
         self._ligne(
