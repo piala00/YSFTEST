@@ -104,6 +104,7 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
                 "06_mouvements_comptes_2_28.csv",
                 "10_mouvements_comptes_68_69_79.csv",
             }:
+                # Sur une ligne de report, EC_NoLink référence l'écriture d'origine (N-1).
                 par_numero = {
                     str(source.get("EC_No", "") or "").strip(): source
                     for source in self.tables[nom]
