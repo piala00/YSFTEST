@@ -44,7 +44,7 @@ FICHIERS_REQUIS = {
         "DO_MajCpta", "DO_ValDeb", "DO_Dotation", "CE_No", "DO_DateDeb", "DO_DateFin",
     ),
     "27_cessions.csv": (
-        "IM_Code", "CE_Date", "CE_No", "CE_NatCess", "CE_ValCess",
+        "IM_Code", "CE_Date", "CE_Quantite", "CE_No", "CE_NatCess", "CE_ValCess",
         "CE_Vnc", "CE_AmoEco", "CE_ValueCT", "CE_ValueLT", "CE_TVA",
         "CE_TVAReversee", "CE_Regime", "CE_Reprise", "CE_Cloture", "CE_MajCpta",
     ),
@@ -681,8 +681,8 @@ def _analyser_cessions(tables, erreurs):
         ("tva_reversee_fcfa", "CE_TVAReversee"),
     )
     agregats_etat = {
-        True: {"nombre": 0, **{sortie: Decimal("0") for sortie, _ in champs_montants}},
-        False: {"nombre": 0, **{sortie: Decimal("0") for sortie, _ in champs_montants}},
+        True: {"nombre": 0, "quantite_cedee": Decimal("0"), **{sortie: Decimal("0") for sortie, _ in champs_montants}},
+        False: {"nombre": 0, "quantite_cedee": Decimal("0"), **{sortie: Decimal("0") for sortie, _ in champs_montants}},
     }
     agregats_nature = {}
 
@@ -698,6 +698,7 @@ def _analyser_cessions(tables, erreurs):
             else:
                 numeros_vus[numero_cession] = immobilisation
         date_cession = _date_sage(ligne.get("CE_Date"), "CE_Date", erreurs, numero, obligatoire=True)
+        quantite = _decimal_sage_ligne(ligne, "CE_Quantite", nom, numero, erreurs)
         nature_brute = str(ligne.get("CE_NatCess") or "").strip()
         nature = _entier_sage(
             nature_brute, "CE_NatCess", erreurs, numero, set(range(10)), obligatoire=False
@@ -717,7 +718,7 @@ def _analyser_cessions(tables, erreurs):
             for sortie, champ in champs_montants
         }
         if (
-            not immobilisation or numero_cession is None or date_cession is None
+            not immobilisation or numero_cession is None or date_cession is None or quantite is None
             or cloture is None or maj_cpta is None
             or (nature_brute and nature is None)
             or (regime_brut and regime is None)
@@ -732,15 +733,18 @@ def _analyser_cessions(tables, erreurs):
             "nombre_comptabilisees": 0,
             "nombre_non_comptabilisees": 0,
             "nombre_cloturees": 0,
+            "quantite_cedee": Decimal("0"),
             "evenements": [],
         })
         groupe["nombre_cessions"] += 1
         groupe["nombre_comptabilisees"] += int(maj_cpta == 1)
         groupe["nombre_non_comptabilisees"] += int(maj_cpta == 0)
         groupe["nombre_cloturees"] += int(cloture == 1)
+        groupe["quantite_cedee"] += quantite
         groupe["evenements"].append({
             "numero": numero_cession,
             "date": date_cession.isoformat(),
+            "quantite_cedee": str(quantite),
             "nature_cession_code": nature,
             **{sortie: str(valeur) for sortie, valeur in montants.items()},
             "regime_plus_values": bool(regime) if regime is not None else None,
@@ -751,20 +755,23 @@ def _analyser_cessions(tables, erreurs):
 
         etat = agregats_etat[bool(maj_cpta)]
         etat["nombre"] += 1
+        etat["quantite_cedee"] += quantite
         for sortie, valeur in montants.items():
             etat[sortie] += valeur
 
         cle_nature = str(nature) if nature is not None else "NON_RENSEIGNEE"
         nature_stats = agregats_nature.setdefault(
             cle_nature,
-            {"nombre": 0, "montant_cession_fcfa": Decimal("0"), "vnc_fcfa": Decimal("0")},
+            {"nombre": 0, "quantite_cedee": Decimal("0"), "montant_cession_fcfa": Decimal("0"), "vnc_fcfa": Decimal("0")},
         )
         nature_stats["nombre"] += 1
+        nature_stats["quantite_cedee"] += quantite
         nature_stats["montant_cession_fcfa"] += montants["montant_cession_fcfa"]
         nature_stats["vnc_fcfa"] += montants["vnc_fcfa"]
 
     resultat = sorted(groupes.values(), key=lambda g: g["immobilisation"])
     for groupe in resultat:
+        groupe["quantite_cedee"] = str(groupe["quantite_cedee"])
         groupe["evenements"].sort(key=lambda e: (e["date"], e["numero"]))
 
     def serialiser_montants(stats):
