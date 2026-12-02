@@ -14,7 +14,8 @@ from apps.garage.models_magasin import (
     comptabiliser_sortie, enregistrer_cession,
 )
 from apps.garage.models_reprise_sage import RepriseSageImmobilisation
-from apps.garage.reprise_sage_csv import FICHIERS_REQUIS, auditer_dossier
+from apps.garage.reprise_sage_csv import FICHIERS_REQUIS, auditer_dossier, empreinte_export_csv
+from apps.garage.reprise_sage_mae import FICHIERS_MAE_REQUIS
 from apps.garage.reprise_sage_import import (
     _empreinte_erp_fiche, importer_immobilisations_sage,
 )
@@ -49,6 +50,8 @@ class RepriseSageImmobilisationsTests(TestCase):
     def setUp(self):
         self.temporaire = tempfile.TemporaryDirectory()
         self.dossier = Path(self.temporaire.name)
+        self.dossier_mae = self.dossier / "mae"
+        self.dossier_mae.mkdir()
         self.tables = {nom: [] for nom in FICHIERS_REQUIS}
         self.tables["13_familles.csv"] = [{
             "FA_CodeFamille": "MATERIEL",
@@ -121,13 +124,18 @@ class RepriseSageImmobilisationsTests(TestCase):
     def _rapports(self):
         rapport_imo = auditer_dossier(self.dossier)
         self.assertTrue(rapport_imo["controle_source_ok"], rapport_imo["erreurs"])
+        for nom, colonnes in FICHIERS_MAE_REQUIS.items():
+            with (self.dossier_mae / nom).open("w", encoding="utf-8-sig", newline="") as flux:
+                ecrivain = csv.DictWriter(flux, fieldnames=colonnes, delimiter=";")
+                ecrivain.writeheader()
         comptes = {
             code: {"type": 0, "intitule": f"Compte Sage {code}"}
             for code in rapport_imo["comptes_sources"]
         }
         rapport_mae = {
             "controle_source_ok": True,
-            "empreinte_export": "b" * 64,
+            "dossier": str(self.dossier_mae),
+            "empreinte_export": empreinte_export_csv(self.dossier_mae, tuple(FICHIERS_MAE_REQUIS)),
             "comptes": {"par_code": comptes},
             "rapprochement_immobilisations": {
                 "effectue": True,
@@ -202,6 +210,21 @@ class RepriseSageImmobilisationsTests(TestCase):
         self.assertFalse(resultat["import_fiches_erp_autorise"])
         self.assertTrue(any("autre export .IMO" in e for e in resultat["erreurs"]))
         self.assertEqual(Immobilisation.objects.count(), 0)
+
+    def test_rapport_mae_perime_est_refuse_si_un_csv_change_apres_le_controle(self):
+        rapport_imo, rapport_mae = self._rapports()
+        with (self.dossier_mae / "02_comptes_generaux.csv").open("a", encoding="utf-8") as flux:
+            flux.write("9999999;0;Compte ajouté après contrôle;0\\n")
+
+        resultat = importer_immobilisations_sage(
+            self.dossier, rapport_imo, rapport_mae, self.mapping,
+            "GTC-IMO-TEST", appliquer=True,
+        )
+
+        self.assertFalse(resultat["import_fiches_erp_autorise"])
+        self.assertTrue(any("rapport .MAE ne correspond plus exactement" in e for e in resultat["erreurs"]))
+        self.assertEqual(Immobilisation.objects.count(), 0)
+        self.assertEqual(RepriseSageImmobilisation.objects.count(), 0)
 
     def test_import_cree_fiche_lien_et_historique_sans_ecriture(self):
         ecritures_avant = Ecriture.objects.count()
