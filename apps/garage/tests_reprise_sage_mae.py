@@ -161,6 +161,19 @@ class PrevisualisationRepriseSageComptabiliteTests(unittest.TestCase):
             "total_quantite": "2",
         }])
 
+    def test_fichier_analytique_ne_peut_pas_melanger_les_classes_comptables(self):
+        mouvement_classe_2 = self.tables["09_mouvements_analytiques.csv"][0].copy()
+        self.tables["12_mouvements_analytiques_68_69_79.csv"].append(mouvement_classe_2)
+        self._ecrire_tous()
+
+        rapport = auditer_dossier_mae(self.dossier)
+
+        self.assertFalse(rapport["controle_source_ok"])
+        self.assertTrue(any(
+            "12_mouvements_analytiques_68_69_79.csv" in erreur
+            and "hors périmètre comptable attendu" in erreur
+            for erreur in rapport["erreurs"]
+        ))
     def test_imputation_analytique_orpheline_est_refusee(self):
         self.tables["09_mouvements_analytiques.csv"][0]["EC_No"] = "999"
         self._ecrire_tous()

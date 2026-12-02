@@ -205,17 +205,18 @@ def auditer_dossier_mae(
 ) -> dict:
     """Contrôle les exports .MAE et, facultativement, les références du rapport .IMO.
 
-    Les comptes de classe 2 sont rapprochés séparément par EC_CType afin de ne
-    jamais fusionner implicitement les écritures normales et centralisées.
-    Les écarts brut .IMO / solde net .MAE sont indicatifs, jamais assimilés à
-    une égalité attendue.
+    Les comptes de classe 2 sont rapprochés séparément par EC_CType. Les
+    mouvements 68/69/79 sont contrôlés dans un périmètre distinct, avec leurs
+    soldes et imputations analytiques. Les écarts brut .IMO / solde net .MAE
+    restent indicatifs, jamais assimilés à une égalité attendue.
     """
     racine = Path(dossier).expanduser()
     erreurs: list[str] = []
     avertissements = [
         "Pré-contrôle strictement en lecture seule : aucune base Sage ou ERP n'est modifiée.",
-        "Les mouvements sont limités aux comptes commençant par 2 (immobilisations et amortissements).",
+        "Les mouvements patrimoniaux de classe 2 et les mouvements de résultat 68/69/79 sont exportés séparément.",
         "Les écritures normales (EC_CType=0) et centralisées (EC_CType=1) restent séparées.",
+        "Les mouvements 68/69/79 seuls ne permettent pas de vérifier l'équilibre global des pièces.",
         "EC_NoLink et EC_ANType sont conservés pour contrôler les reports à nouveau.",
         "Le solde net du grand livre ne doit pas être assimilé à la valeur brute d'acquisition .IMO.",
         "Aucune correspondance SYSCOHADA n'est devinée ; le modèle de mapping doit être validé.",
@@ -572,6 +573,14 @@ def auditer_dossier_mae(
         journal = _cle(ligne.get("JO_Num", ""))
         periode = _date(ligne.get("JM_Date", ""))
         if mouvement is not None:
+            prefixes_attendus = (
+                ("2",) if nom_fichier_analytique == "09_mouvements_analytiques.csv"
+                else ("68", "69", "79")
+            )
+            if not mouvement["compte"].startswith(prefixes_attendus):
+                erreurs.append(
+                    f"{nom_fichier_analytique} ligne {index} : EC_No {ec_no} hors périmètre comptable attendu."
+                )
             if compte != mouvement["compte"]:
                 erreurs.append(f"{nom_fichier_analytique} ligne {index} : CG_Num ne correspond pas à EC_No {ec_no}.")
             if journal != mouvement["journal"]:
