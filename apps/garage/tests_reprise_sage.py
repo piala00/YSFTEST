@@ -94,10 +94,32 @@ class ExportSageImmobilisationsTests(SimpleTestCase):
             "DO_MajCpta", "DO_ValDeb", "DO_Dotation", "DO_DateDeb", "DO_DateFin",
             "IM_CumulMajCptaEco", "IM_CumulMajCptaDerog",
             "VP_ImmoAnc", "VP_ImmoNouv", "VP_AmoAnc", "VP_AmoNouv",
-            "RE_Cloture", "CE_Vnc", "CE_MajCpta", "CE_Cloture", "CE_AmoEco",
+            "RE_Cloture", "CE_Quantite", "CE_NatCess", "CE_ValCess", "CE_ValueCT", "CE_ValueLT",
+            "CE_TVA", "CE_TVAReversee", "CE_Regime", "CE_Reprise",
+            "CE_Vnc", "CE_MajCpta", "CE_Cloture", "CE_AmoEco",
         ):
             with self.subTest(field=field):
                 self.assertIn(field, self.sql)
+        self.assertIn("COL_LENGTH('dbo.F_CESSION', 'CE_Quantite')", self.sql)
+
+    def test_toutes_les_colonnes_cession_lues_sont_verifiees_dans_le_schema(self):
+        instruction = next(
+            item for item in self.instructions if "FROM dbo.F_CESSION" in item
+        )
+        selection = re.search(
+            r"\\bSELECT\\b(.*?)\\bFROM\\s+dbo\\.F_CESSION\\b",
+            instruction,
+            flags=re.I | re.S,
+        )
+        self.assertIsNotNone(selection)
+        champs = sorted(set(re.findall(r"\\bCE_[A-Za-z0-9_]+\\b", selection.group(1))))
+        self.assertGreaterEqual(len(champs), 15)
+        for champ in champs:
+            with self.subTest(champ=champ):
+                self.assertIn(
+                    f"COL_LENGTH('dbo.F_CESSION', '{champ}')",
+                    self.sql,
+                )
 
     def test_ventilation_analytique_conserve_le_nom_exact_du_champ(self):
         instruction = next(

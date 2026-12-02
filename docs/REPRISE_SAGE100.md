@@ -207,3 +207,29 @@ la date d'ouverture, les soldes complets, les contreparties et l'équilibre glob
 
 Références de contrôle : Guide d'application du SYSCOHADA révisé (dotations aux amortissements et provisions) ;
 Journal officiel de l'OHADA, contenu et fonctionnement du compte 79 (subdivisions 791, 797, 798 et 799).
+
+## Cessions Sage — montants, natures et statut comptable
+
+Le fichier `27_cessions.csv` conserve maintenant les champs documentés de la table Sage `F_CESSION` :
+`CE_Quantite` (quantité cédée, numérique réel double), `CE_NatCess`, `CE_ValCess`, `CE_Vnc`, `CE_AmoEco`, `CE_ValueCT`, `CE_ValueLT`, `CE_TVA`,
+`CE_TVAReversee`, `CE_Regime`, `CE_Reprise`, `CE_Cloture` et `CE_MajCpta`.
+Le rapport détaille chaque cession par immobilisation et produit une synthèse par nature et par état
+de mise en comptabilité, sans fusionner les valeurs des plans d'amortissement. La quantité cédée est
+conservée par événement et cumulée séparément par immobilisation, nature et statut comptable ; elle
+n'est jamais ajoutée aux montants en FCFA. Les quantités fractionnaires restent décimales.
+Le manuel de structure Sage documente le domaine numérique 0 à 9 de `CE_NatCess`, mais pas le libellé de chaque code ; le rapport conserve donc le code brut sans lui attribuer une signification non vérifiée.
+
+**Limite volontaire :** `CE_No` est le compteur de la table `F_CESSION`, pas `EC_No` de
+`F_ECRITUREC`. `CE_MajCpta` indique l'état de mise à jour comptable mais ne fournit pas la clé
+de l'écriture générée. Le rapport ne prétend donc pas rapprocher une cession individuellement avec
+une écriture du grand livre et ne compare pas le total historique des cessions à un solde GL.
+
+Pour le SYSCOHADA révisé, les cessions non courantes relèvent des comptes 81/82 ; les cessions
+courantes, fréquentes et récurrentes — notamment chez les transporteurs — relèvent des comptes
+654/754. Le code conserve la nature Sage et les montants sans choisir automatiquement entre ces
+comptes : la qualification dépend de la réalité de l'activité et doit être approuvée par le responsable
+comptable. Les comptes 81/82 et 654/754 ne sont pas interchangeables.
+
+Références :
+- [Sage 100 — Structure de F_CESSION, champ CE_Quantite (quantité cédée, réel double) et champs de cession (V12.10, actualisation 2026, pages 349–351)](https://fr-kb.sage.com/portal/app/portlets/results/viewdocument.jsp?solutionid=230113095648937#page=349).
+- [Guide d'application SYSCOHADA révisé — cessions non courantes 81/82 et cessions courantes 654/754, page 70](https://axexpertise.com/wp-content/uploads/2020/02/Guide-d-application-du-SYSCOHADA-1.pdf#page=70).

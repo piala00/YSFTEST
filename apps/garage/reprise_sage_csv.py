@@ -44,7 +44,9 @@ FICHIERS_REQUIS = {
         "DO_MajCpta", "DO_ValDeb", "DO_Dotation", "CE_No", "DO_DateDeb", "DO_DateFin",
     ),
     "27_cessions.csv": (
-        "IM_Code", "CE_Date", "CE_No", "CE_Vnc", "CE_AmoEco", "CE_Cloture", "CE_MajCpta",
+        "IM_Code", "CE_Date", "CE_Quantite", "CE_No", "CE_NatCess", "CE_ValCess",
+        "CE_Vnc", "CE_AmoEco", "CE_ValueCT", "CE_ValueLT", "CE_TVA",
+        "CE_TVAReversee", "CE_Regime", "CE_Reprise", "CE_Cloture", "CE_MajCpta",
     ),
     "28_historiques.csv": (
         "IM_Code", "IH_Date", "IH_DateDeb", "IH_No", "IH_Type", "IH_ValPrec", "IH_ValNouv",
@@ -659,10 +661,31 @@ def _analyser_historiques(tables, erreurs):
 
 
 def _analyser_cessions(tables, erreurs):
+    """Préserve les valeurs de cession sans inventer de lien avec le grand livre.
+
+    CE_No est le compteur de F_CESSION, pas EC_No. CE_MajCpta indique un
+    état de mise à jour comptable, mais ne fournit pas l'identifiant d'une
+    écriture. Les totaux restent donc une synthèse historique .IMO.
+    """
     nom = "27_cessions.csv"
     lignes = tables.get(nom, [])
     groupes = {}
     numeros_vus = {}
+    champs_montants = (
+        ("montant_cession_fcfa", "CE_ValCess"),
+        ("vnc_fcfa", "CE_Vnc"),
+        ("amortissements_economiques_fcfa", "CE_AmoEco"),
+        ("plus_value_court_terme_fcfa", "CE_ValueCT"),
+        ("plus_value_long_terme_fcfa", "CE_ValueLT"),
+        ("tva_fcfa", "CE_TVA"),
+        ("tva_reversee_fcfa", "CE_TVAReversee"),
+    )
+    agregats_etat = {
+        True: {"nombre": 0, "quantite_cedee": Decimal("0"), **{sortie: Decimal("0") for sortie, _ in champs_montants}},
+        False: {"nombre": 0, "quantite_cedee": Decimal("0"), **{sortie: Decimal("0") for sortie, _ in champs_montants}},
+    }
+    agregats_nature = {}
+
     for numero, ligne in enumerate(lignes, start=2):
         immobilisation = (ligne.get("IM_Code") or "").strip()
         numero_cession = _entier_sage(ligne.get("CE_No"), "CE_No", erreurs, numero)
@@ -675,40 +698,115 @@ def _analyser_cessions(tables, erreurs):
             else:
                 numeros_vus[numero_cession] = immobilisation
         date_cession = _date_sage(ligne.get("CE_Date"), "CE_Date", erreurs, numero, obligatoire=True)
+        quantite = _decimal_sage_ligne(ligne, "CE_Quantite", nom, numero, erreurs)
+        nature_brute = str(ligne.get("CE_NatCess") or "").strip()
+        nature = _entier_sage(
+            nature_brute, "CE_NatCess", erreurs, numero, set(range(10)), obligatoire=False
+        )
         cloture = _entier_sage(ligne.get("CE_Cloture"), "CE_Cloture", erreurs, numero, {0, 1})
         maj_cpta = _entier_sage(ligne.get("CE_MajCpta"), "CE_MajCpta", erreurs, numero, {0, 1})
-        vnc = _decimal_sage_ligne(ligne, "CE_Vnc", nom, numero, erreurs)
-        amortissements = _decimal_sage_ligne(ligne, "CE_AmoEco", nom, numero, erreurs)
+        regime_brut = str(ligne.get("CE_Regime") or "").strip()
+        regime = _entier_sage(
+            regime_brut, "CE_Regime", erreurs, numero, {0, 1}, obligatoire=False
+        )
+        reprise_brute = str(ligne.get("CE_Reprise") or "").strip()
+        reprise = _entier_sage(
+            reprise_brute, "CE_Reprise", erreurs, numero, {0, 1}, obligatoire=False
+        )
+        montants = {
+            sortie: _decimal_sage_ligne(ligne, champ, nom, numero, erreurs)
+            for sortie, champ in champs_montants
+        }
         if (
-            not immobilisation or numero_cession is None or date_cession is None
-            or cloture is None or maj_cpta is None or vnc is None or amortissements is None
+            not immobilisation or numero_cession is None or date_cession is None or quantite is None
+            or cloture is None or maj_cpta is None
+            or (nature_brute and nature is None)
+            or (regime_brut and regime is None)
+            or (reprise_brute and reprise is None)
+            or any(valeur is None for valeur in montants.values())
         ):
             continue
+
         groupe = groupes.setdefault(immobilisation, {
             "immobilisation": immobilisation,
             "nombre_cessions": 0,
             "nombre_comptabilisees": 0,
             "nombre_non_comptabilisees": 0,
             "nombre_cloturees": 0,
+            "quantite_cedee": Decimal("0"),
             "evenements": [],
         })
         groupe["nombre_cessions"] += 1
         groupe["nombre_comptabilisees"] += int(maj_cpta == 1)
         groupe["nombre_non_comptabilisees"] += int(maj_cpta == 0)
         groupe["nombre_cloturees"] += int(cloture == 1)
+        groupe["quantite_cedee"] += quantite
         groupe["evenements"].append({
             "numero": numero_cession,
             "date": date_cession.isoformat(),
-            "vnc_fcfa": str(vnc),
-            "amortissements_economiques_fcfa": str(amortissements),
+            "quantite_cedee": str(quantite),
+            "nature_cession_code": nature,
+            **{sortie: str(valeur) for sortie, valeur in montants.items()},
+            "regime_plus_values": bool(regime) if regime is not None else None,
+            "reprise_amortissement_exceptionnel": bool(reprise) if reprise is not None else None,
             "cloturee": bool(cloture),
             "mise_en_comptabilite": bool(maj_cpta),
         })
+
+        etat = agregats_etat[bool(maj_cpta)]
+        etat["nombre"] += 1
+        etat["quantite_cedee"] += quantite
+        for sortie, valeur in montants.items():
+            etat[sortie] += valeur
+
+        cle_nature = str(nature) if nature is not None else "NON_RENSEIGNEE"
+        nature_stats = agregats_nature.setdefault(
+            cle_nature,
+            {"nombre": 0, "quantite_cedee": Decimal("0"), "montant_cession_fcfa": Decimal("0"), "vnc_fcfa": Decimal("0")},
+        )
+        nature_stats["nombre"] += 1
+        nature_stats["quantite_cedee"] += quantite
+        nature_stats["montant_cession_fcfa"] += montants["montant_cession_fcfa"]
+        nature_stats["vnc_fcfa"] += montants["vnc_fcfa"]
+
     resultat = sorted(groupes.values(), key=lambda g: g["immobilisation"])
     for groupe in resultat:
+        groupe["quantite_cedee"] = str(groupe["quantite_cedee"])
         groupe["evenements"].sort(key=lambda e: (e["date"], e["numero"]))
-    return {"lignes": len(lignes), "par_bien": resultat}
 
+    def serialiser_montants(stats):
+        return {
+            "nombre": stats["nombre"],
+            **{
+                cle: str(valeur)
+                for cle, valeur in stats.items()
+                if cle != "nombre"
+            },
+        }
+
+    par_nature = []
+    for code, stats in sorted(
+        agregats_nature.items(),
+        key=lambda item: (item[0] == "NON_RENSEIGNEE", int(item[0]) if item[0] != "NON_RENSEIGNEE" else 99),
+    ):
+        par_nature.append({
+            "nature_cession_code": int(code) if code != "NON_RENSEIGNEE" else None,
+            **serialiser_montants(stats),
+        })
+
+    return {
+        "lignes": len(lignes),
+        "par_bien": resultat,
+        "synthese": {
+            "nombre": sum(stats["nombre"] for stats in agregats_etat.values()),
+            "non_comparable_au_solde_gl": True,
+            "par_mise_en_comptabilite": [
+                {"mise_en_comptabilite": True, **serialiser_montants(agregats_etat[True])},
+                {"mise_en_comptabilite": False, **serialiser_montants(agregats_etat[False])},
+            ],
+            "par_nature": par_nature,
+        },
+    }
 
 def _analyser_virements_poste(tables, erreurs):
     nom = "29_virements_poste.csv"
@@ -757,6 +855,8 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
         "Le solde des comptes 2/28 doit être contrôlé séparément avec le grand livre .MAE.",
         "Les dotations sont ventilées par bien, plan, exercice, état et drapeau DO_MajCpta ; les états et plans ne doivent pas être additionnés entre eux.",
         "DO_MajCpta indique l'état de mise en comptabilité mais ne fournit pas une clé EC_No ; CE_No est un numéro de cession, pas un identifiant d'écriture comptable.",
+        "Les montants et natures de cession .IMO sont synthétisés par statut de mise en comptabilité ; CE_No n'étant pas EC_No, aucune égalité automatique avec le grand livre n'est conclue.",
+        "SYSCOHADA distingue les cessions non courantes (81/82) des cessions courantes (654/754, notamment chez les transporteurs) ; le pré-contrôle ne choisit aucun compte de cession.",
     ]
     rapport = {
         "source": "Sage 100 Immobilisations (.IMO)",
@@ -775,7 +875,16 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
             "montant_total_tous_plans_non_comparable": "0",
         },
         "historiques": {"lignes": 0, "par_bien_type_et_norme": []},
-        "cessions": {"lignes": 0, "par_bien": []},
+        "cessions": {
+            "lignes": 0,
+            "par_bien": [],
+            "synthese": {
+                "nombre": 0,
+                "non_comparable_au_solde_gl": True,
+                "par_mise_en_comptabilite": [],
+                "par_nature": [],
+            },
+        },
         "virements_poste": {"lignes": 0, "par_bien": []},
         "mouvements": {"cessions": 0, "historiques": 0, "virements_poste": 0},
         "relations_orphelines": {},
