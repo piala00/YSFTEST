@@ -683,8 +683,8 @@ def _analyser_cessions(tables, erreurs):
         ("tva_reversee_fcfa", "CE_TVAReversee"),
     )
     agregats_etat = {
-        True: {"nombre": 0, "quantite_cedee": Decimal("0"), **{sortie: Decimal("0") for sortie, _ in champs_montants}},
-        False: {"nombre": 0, "quantite_cedee": Decimal("0"), **{sortie: Decimal("0") for sortie, _ in champs_montants}},
+        True: {"nombre": 0, **{sortie: Decimal("0") for sortie, _ in champs_montants}},
+        False: {"nombre": 0, **{sortie: Decimal("0") for sortie, _ in champs_montants}},
     }
     agregats_nature = {}
 
@@ -768,7 +768,6 @@ def _analyser_cessions(tables, erreurs):
 
         etat = agregats_etat[bool(maj_cpta)]
         etat["nombre"] += 1
-        etat["quantite_cedee"] += quantite
         for sortie, valeur in montants.items():
             etat[sortie] += valeur
 
@@ -777,12 +776,10 @@ def _analyser_cessions(tables, erreurs):
             cle_nature,
             {
                 "nombre": 0,
-                "quantite_cedee": Decimal("0"),
                 **{sortie: Decimal("0") for sortie, _ in champs_montants},
             },
         )
         nature_stats["nombre"] += 1
-        nature_stats["quantite_cedee"] += quantite
         for sortie, valeur in montants.items():
             nature_stats[sortie] += valeur
 
@@ -817,6 +814,11 @@ def _analyser_cessions(tables, erreurs):
         "synthese": {
             "nombre": sum(stats["nombre"] for stats in agregats_etat.values()),
             "non_comparable_au_solde_gl": True,
+            "quantite_cedee_non_totalisee": True,
+            "motif_quantite_non_totalisee": (
+                "Le champ CE_Quantite ne fournit pas d’unité commune entre immobilisations ; "
+                "consulter les quantités par bien et par événement."
+            ),
             "par_mise_en_comptabilite": [
                 {"mise_en_comptabilite": True, **serialiser_montants(agregats_etat[True])},
                 {"mise_en_comptabilite": False, **serialiser_montants(agregats_etat[False])},
@@ -898,6 +900,11 @@ def auditer_dossier(dossier, separateur: str = "auto") -> dict:
             "synthese": {
                 "nombre": 0,
                 "non_comparable_au_solde_gl": True,
+                "quantite_cedee_non_totalisee": True,
+                "motif_quantite_non_totalisee": (
+                    "Le champ CE_Quantite ne fournit pas d’unité commune entre immobilisations ; "
+                    "consulter les quantités par bien et par événement."
+                ),
                 "par_mise_en_comptabilite": [],
                 "par_nature": [],
             },
