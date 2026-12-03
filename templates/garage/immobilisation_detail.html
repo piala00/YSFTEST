@@ -1,0 +1,258 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}{{ fiche.numero }} — Immobilisation{% endblock %}
+{% block content %}
+<div class="page-title"><h1>{{ fiche.numero }} — {{ fiche.designation }}</h1><div class="d-flex gap-2"><a class="btn btn-sm btn-light" href="{% url 'garage:immobilisations' %}">Retour au fichier</a>{% if not sortie and not fiche.reprise_sage_a_rapprocher %}<a class="btn btn-sm btn-outline-primary" href="{% url 'garage:immobilisation_echange' fiche.pk %}">Échanger ce bien</a>{% endif %}</div></div>
+{% if fiche.reprise_sage_a_rapprocher %}
+<div class="alert alert-warning small">
+  Cette fiche provient d'une reprise Sage. Les soldes d'ouverture des comptes 2/28/29 et les dotations historiques restent à rapprocher. La VNC n'est pas présentée comme définitive ; les calculs de dotation, dépréciation et sortie sont bloqués jusqu'à la validation comptable.
+</div>
+{% endif %}
+<div class="row g-3">
+<div class="col-lg-6"><div class="card card-body">
+<h2 class="h6">Identification et valeur</h2>
+<dl class="row small mb-0">
+<dt class="col-6">Acquisition</dt><dd class="col-6">{{ fiche.date_acquisition|date:"d/m/Y" }}</dd>
+<dt class="col-6">Mise en service</dt><dd class="col-6">{{ fiche.date_mise_en_service|date:"d/m/Y"|default:"Non renseignée" }}</dd>
+<dt class="col-6">Valeur d'origine</dt><dd class="col-6">{{ fiche.valeur_origine|montant }}</dd>
+<dt class="col-6">Valeur résiduelle</dt><dd class="col-6">{{ fiche.valeur_residuelle|montant }}</dd>
+<dt class="col-6">Amortissements cumulés</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}À reprendre{% else %}{{ fiche.amortissements_cumules|montant }}{% endif %}</dd>
+<dt class="col-6">Dépréciations cumulées</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}À rapprocher{% else %}{{ fiche.depreciations_cumulees|montant }}{% endif %}</dd>
+<dt class="col-6">Valeur nette comptable</dt><dd class="col-6 fw-semibold">{% if fiche.reprise_sage_a_rapprocher %}Non disponible avant rapprochement{% else %}{{ fiche.valeur_nette_comptable|montant }}{% endif %}</dd>
+<dt class="col-6">Durée</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}En attente de rapprochement{% else %}{{ fiche.duree_mois|default:"Non renseignée" }}{% if fiche.duree_mois %} mois{% endif %}{% endif %}</dd>
+<dt class="col-6">Mode d'amortissement</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}Plan Sage conservé — activation en attente{% else %}{{ fiche.get_mode_amortissement_display }}{% endif %}</dd>
+{% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<dt class="col-6">Unité d'œuvre</dt><dd class="col-6">{{ fiche.unite_oeuvre_libelle }}</dd><dt class="col-6">Unités prévues</dt><dd class="col-6">{{ fiche.unites_oeuvre_prevues }}</dd><dt class="col-6">Unités consommées</dt><dd class="col-6">{{ fiche.unites_oeuvre_cumulees }}</dd><dt class="col-6">Unités restantes</dt><dd class="col-6">{{ fiche.unites_oeuvre_restantes }}</dd>{% endif %}
+<dt class="col-6">Fin théorique (exclusive)</dt><dd class="col-6">{% if fiche.reprise_sage_a_rapprocher %}À calculer après rapprochement{% else %}{{ fin_exclusive|date:"d/m/Y"|default:"—" }}{% endif %}</dd>
+<dt class="col-6">Véhicule</dt><dd class="col-6">{{ fiche.vehicule|default:"—" }}</dd>
+<dt class="col-6">Emplacement</dt><dd class="col-6">{{ fiche.emplacement|default:"—" }}</dd>
+<dt class="col-6">Compte immobilisation</dt><dd class="col-6">{{ fiche.compte_immobilisation }}</dd>
+{% if fiche.ecriture_acquisition %}<dt class="col-6">Écriture d'acquisition</dt><dd class="col-6"><a href="{% url 'comptabilite:ecriture_detail' fiche.ecriture_acquisition.pk %}">{{ fiche.ecriture_acquisition.numero }}</a></dd>{% endif %}
+</dl>
+{% if echange_entree %}<div class="alert alert-info small mb-0">Ce bien a été acquis par échange de l’immobilisation <a href="{% url 'garage:immobilisation_detail' echange_entree.ancienne_sortie.immobilisation.pk %}">{{ echange_entree.ancienne_sortie.immobilisation.numero }}</a>. Compensation : <a href="{% url 'comptabilite:ecriture_detail' echange_entree.ecriture_reglement.pk %}">{{ echange_entree.ecriture_reglement.numero }}</a>.</div>{% elif echange_sortie %}<div class="alert alert-info small mb-0">Ce bien a été remis en échange du nouveau bien <a href="{% url 'garage:immobilisation_detail' echange_sortie.immobilisation_nouvelle.pk %}">{{ echange_sortie.immobilisation_nouvelle.numero }}</a>. Compensation : <a href="{% url 'comptabilite:ecriture_detail' echange_sortie.ecriture_reglement.pk %}">{{ echange_sortie.ecriture_reglement.numero }}</a>.</div>{% endif %}
+{% if affectation_remploi %}<div class="alert alert-info small mt-2 mb-0">Ce bien incorpore un réemploi de plus-value provenant de l’immobilisation <a href="{% url 'garage:immobilisation_detail' affectation_remploi.engagement.sortie.immobilisation.pk %}">{{ affectation_remploi.engagement.sortie.immobilisation.numero }}</a> : {{ affectation_remploi.montant_remploye|montant }} FCFA. Reprise 152/861 déjà comptabilisée : {{ affectation_remploi.montant_repris|montant }} FCFA ; solde à reprendre au rythme des amortissements : {{ affectation_remploi.solde|montant }} FCFA.</div>{% endif %}
+{% if not sortie or sortie_en_attente %}
+<div class="border-top pt-3 mt-3">
+<h2 class="h6">Évaluer la dépréciation de l'immobilisation</h2>
+<form method="post" action="{% url 'garage:immobilisation_depreciation' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Date d'évaluation</label><input class="form-control form-control-sm" type="date" name="date_evaluation" value="{{ date_evaluation_defaut|date:'Y-m-d' }}" {% if date_limite_depreciation %}max="{{ date_limite_depreciation|date:'Y-m-d' }}"{% endif %} required><div class="form-text">{% if date_limite_depreciation %}Pour une sortie différée, les dotations s'arrêtent à la veille ; l'évaluation et la reprise éventuelle peuvent être datées du jour de sortie.{% else %}Les amortissements doivent être comptabilisés jusqu'à la date d'évaluation.{% endif %}</div></div>
+<div class="mb-2"><label class="form-label small">Valeur actuelle estimée (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="valeur_actuelle" required></div>
+<div class="mb-2"><label class="form-label small">Nature de l'événement</label><select class="form-select form-select-sm" name="mode_comptable" required><option value="EXPLOITATION">Exploitation — 6914 / 7914</option><option value="HAO">Événement HAO — 853 / 863</option></select></div>
+<div class="mb-2"><label class="form-label small">Compte de dépréciation (29)</label><select class="form-select form-select-sm" name="compte_depreciation" required><option value="">—</option>{% for c in comptes_29 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Compte de résultat</label><select class="form-select form-select-sm" name="compte_resultat" required><option value="">— Choisir selon dotation ou reprise —</option><optgroup label="Dotation exploitation — 6914">{% for c in comptes_6914 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Dotation HAO — 853">{% for c in comptes_853 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Reprise exploitation — 7914">{% for c in comptes_7914 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Reprise HAO — 863">{% for c in comptes_863 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Motif / référence du dossier d'évaluation</label><input class="form-control form-control-sm" name="motif" maxlength="200" required></div>
+<button class="btn btn-sm btn-outline-primary">Calculer et comptabiliser l'ajustement</button>
+</form>
+<p class="form-text mt-2 mb-0">Le logiciel compare la valeur actuelle à la valeur comptable après amortissements. Une hausse débite 6914 (ou 853 HAO) et crédite 29 ; une baisse débite 29 et crédite 7914 (ou 863 HAO). La valeur nette ne peut pas devenir négative. Une dépréciation encore présente doit être reprise avant la sortie du patrimoine.</p>
+</div>
+{% endif %}
+</div></div>
+<div class="col-lg-6">
+{% if sortie %}
+{% if sortie.ecriture_sortie %}
+<div class="card card-body border-success">
+<h2 class="h6">Sortie du patrimoine comptabilisée</h2>
+<p class="mb-1"><strong>{{ sortie.get_type_sortie_display }}</strong> le {{ sortie.date_sortie|date:"d/m/Y" }}</p>
+{% if sortie.reference_document %}<p class="small mb-1">Document : {{ sortie.reference_document }}</p>{% endif %}
+{% if sortie.motif %}<p class="small mb-1">Motif : {{ sortie.motif }}</p>{% endif %}
+<p class="small mb-1">Amortissements arrêtés : {{ sortie.amortissements_cumules|montant }} FCFA</p>
+<p class="small mb-1">Valeur nette à la sortie : {{ sortie.valeur_nette_comptable|montant }} FCFA</p>
+{% if sortie.type_sortie == "CESSION" %}
+<p class="small mb-1">Facture du {{ sortie.date_facture|date:"d/m/Y" }} · Prix HT : {{ sortie.prix_cession|montant }} FCFA · TVA : {{ sortie.montant_tva|montant }} FCFA</p>
+{% endif %}
+{% if sortie.ecriture_vente %}<p class="small mb-1">Facture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_vente.pk %}">{{ sortie.ecriture_vente.numero }}</a></p>{% endif %}
+<p class="small mb-0">Sortie comptable : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_sortie.pk %}">{{ sortie.ecriture_sortie.numero }}</a></p>
+{% if sortie.type_sortie == "REBUT_ASSURE" %}
+<div class="border-top pt-3 mt-3">
+{% if sortie.ecriture_indemnite %}
+<h3 class="h6">Indemnité d'assurance comptabilisée</h3>
+<p class="small mb-1">Accord {{ sortie.reference_indemnisation }} du {{ sortie.date_indemnisation|date:"d/m/Y" }} : {{ sortie.montant_indemnite|montant }} FCFA</p>
+<p class="small mb-0">Écriture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_indemnite.pk %}">{{ sortie.ecriture_indemnite.numero }}</a></p>
+{% else %}
+<h3 class="h6">Indemnité d'assurance à comptabiliser</h3>
+<form method="post" action="{% url 'garage:immobilisation_indemnite_assurance' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Date de reconnaissance de l'indemnité</label><input class="form-control form-control-sm" type="date" name="date_indemnisation" min="{{ sortie.date_sortie|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Montant accordé par l'assureur (FCFA)</label><input class="form-control form-control-sm" type="number" name="montant_indemnite" min="1" step="1" required></div>
+<div class="mb-2"><label class="form-label small">Référence de l'accord / dossier assureur</label><input class="form-control form-control-sm" name="reference_indemnisation" maxlength="50" required></div>
+<div class="mb-2"><label class="form-label small">Compte de produit d'indemnité (82 ou 754)</label><select class="form-select form-select-sm" name="compte_produit_indemnite" required><option value="">—</option><optgroup label="HAO — 82">{% for c in comptes_82 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Courant — 754">{% for c in comptes_754 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Compte de contrepartie (485 / 414 ou trésorerie classe 5)</label><select class="form-select form-select-sm" name="compte_contrepartie_indemnite" required><option value="">—</option><optgroup label="Créances HAO — 485">{% for c in comptes_485 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Créances courantes — 414">{% for c in comptes_414 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Trésorerie — classe 5">{% for c in comptes_5 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Assureur (obligatoire avec une créance 485/414)</label><select class="form-select form-select-sm" name="tiers_assureur"><option value="">— Encaissement direct ou choisir l'assureur —</option>{% for t in tiers_assureurs %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.nom }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal_indemnite" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<button class="btn btn-sm btn-primary">Comptabiliser l'indemnité</button>
+</form>
+<p class="form-text mt-2 mb-0">Destruction totale : débit 485 ou trésorerie, crédit 82 en HAO (414/754 pour une sortie courante). Aucune TVA n'est présumée. Pour un sinistre partiel réparé avec maintien du bien en service, utilisez le traitement distinct des indemnités 7582.</p>
+{% endif %}
+</div>
+{% endif %}
+</div>
+{% else %}
+<div class="card card-body border-warning">
+<h2 class="h6">Cession facturée — sortie en attente</h2>
+<p class="small mb-1">Facture comptabilisée le {{ sortie.date_facture|date:"d/m/Y" }}. Le bien reste au bilan jusqu'à la sortie OD prévue le {{ sortie.date_sortie|date:"d/m/Y" }}.</p>
+{% if sortie.reference_document %}<p class="small mb-1">Document : {{ sortie.reference_document }}</p>{% endif %}
+{% if sortie.ecriture_vente %}<p class="small mb-1">Facture : <a href="{% url 'comptabilite:ecriture_detail' sortie.ecriture_vente.pk %}">{{ sortie.ecriture_vente.numero }}</a></p>{% endif %}
+<p class="small mb-1">Amortissements déjà comptabilisés : {{ fiche.amortissements_cumules|montant }} FCFA</p>
+{% if prochaine_date %}
+<div class="border-top pt-3 mt-2">
+<h3 class="h6">Dotations jusqu'à la veille de la sortie</h3>
+<form method="post" action="{% url 'garage:immobilisation_dotation' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" max="{{ date_limite_sortie|date:'Y-m-d' }}" required></div>
+{% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<div class="mb-2"><label class="form-label small">Unités d'œuvre consommées ({{ fiche.unite_oeuvre_libelle }})</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_consommees" required><div class="form-text">La date ne prorate pas la dotation : seuls les kilomètres, heures ou unités réellement consommés déterminent le montant.</div></div>{% endif %}
+<button class="btn btn-sm btn-outline-primary">Comptabiliser la dotation</button>
+</form>
+</div>
+{% else %}
+<p class="small text-muted">Toutes les dotations exigibles avant la date de sortie sont enregistrées.</p>
+{% endif %}
+<form class="border-top pt-3 mt-3" method="post" action="{% url 'garage:immobilisation_decomptabiliser' fiche.pk %}">
+{% csrf_token %}
+<p class="small">Après contrôle des dotations jusqu'au {{ sortie.date_sortie|date:"d/m/Y" }}, passez la pièce OD de décomptabilisation.</p>
+<button class="btn btn-sm btn-primary">Comptabiliser la sortie OD</button>
+</form>
+</div>
+{% endif %}
+{% else %}
+<div class="card card-body">
+<h2 class="h6">Paramètres d'amortissement</h2>
+<form method="post" action="{% url 'garage:immobilisation_configurer' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Référence / série</label><input class="form-control form-control-sm" name="reference_serie" value="{{ fiche.reference_serie }}"></div>
+<div class="mb-2"><label class="form-label small">Emplacement</label><input class="form-control form-control-sm" name="emplacement" value="{{ fiche.emplacement }}"></div>
+<div class="mb-2"><label class="form-label small">Mise en service</label><input class="form-control form-control-sm" type="date" name="date_mise_en_service" value="{{ fiche.date_mise_en_service|date:'Y-m-d' }}"></div>
+<div class="mb-2"><label class="form-label small">Valeur résiduelle (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" name="valeur_residuelle" value="{{ fiche.valeur_residuelle }}"></div>
+<div class="mb-2"><label class="form-label small">Durée (mois)</label><input class="form-control form-control-sm" type="number" min="1" name="duree_mois" value="{{ fiche.duree_mois|default:'' }}"></div>
+<div class="mb-2"><label class="form-label small">Méthode d'amortissement</label><select class="form-select form-select-sm" name="mode_amortissement">{% for code, libelle in modes_amortissement %}<option value="{{ code }}" {% if code == fiche.mode_amortissement %}selected{% endif %}>{{ libelle }}</option>{% endfor %}</select><div class="form-text">Le mode est figé après la première dotation. SOFTY utilise les poids décroissants ; les unités d'œuvre suivent la consommation réelle sans prorata.</div></div>
+<div class="mb-2"><label class="form-label small">Libellé de l'unité d'œuvre</label><input class="form-control form-control-sm" name="unite_oeuvre_libelle" maxlength="30" value="{{ fiche.unite_oeuvre_libelle }}"></div>
+<div class="mb-2"><label class="form-label small">Total d'unités d'œuvre prévues</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_prevues" value="{{ fiche.unites_oeuvre_prevues|default:'' }}"></div>
+<div class="mb-2"><label class="form-label small">Compte d'amortissement (28)</label><select class="form-select form-select-sm" name="compte_amortissement"><option value="">—</option>{% for c in comptes_28 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_amortissement_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Compte de dotation (68)</label><select class="form-select form-select-sm" name="compte_dotation"><option value="">—</option>{% for c in comptes_68 %}<option value="{{ c.pk }}" {% if c.pk == fiche.compte_dotation_id %}selected{% endif %}>{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal"><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}" {% if j.pk == fiche.journal_id %}selected{% endif %}>{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Véhicule</label><select class="form-select form-select-sm" name="vehicule"><option value="">—</option>{% for v in vehicules %}<option value="{{ v.pk }}" {% if v.pk == fiche.vehicule_id %}selected{% endif %}>{{ v.immatriculation }}</option>{% endfor %}</select></div>
+<button class="btn btn-sm btn-primary">Enregistrer les paramètres</button>
+</form>
+{% if fiche.mode_amortissement == "SOFTY" %}<p class="form-text mt-2 mb-0">SOFTY : base initiale constante et poids annuels décroissants de n à 1 ; après dépréciation ou reprise, les poids restants sont renormalisés.</p>{% elif fiche.mode_amortissement == "UNITE_OEUVRE" %}<p class="form-text mt-2 mb-0">Unités d'œuvre : base amortissable × unités consommées / total prévu. Aucun prorata temporis. Après dépréciation ou reprise, la base restante est répartie sur les unités non encore consommées.</p>{% else %}<p class="form-text mt-2 mb-0">Linéaire : répartition au prorata des jours calendaires. Paramètres figés après la première dotation.</p>{% endif %}
+</div>
+<div class="card card-body mt-3">
+<h2 class="h6">Comptabiliser une dotation</h2>
+{% if prochaine_date %}
+<form method="post" action="{% url 'garage:immobilisation_dotation' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Début de période</label><input class="form-control form-control-sm" type="date" name="date_debut" value="{{ prochaine_date|date:'Y-m-d' }}" required></div>
+<div class="mb-2"><label class="form-label small">Fin de période incluse</label><input class="form-control form-control-sm" type="date" name="date_fin" required></div>
+{% if fiche.mode_amortissement == "UNITE_OEUVRE" %}<div class="mb-2"><label class="form-label small">Unités d'œuvre consommées ({{ fiche.unite_oeuvre_libelle }})</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_consommees" required><div class="form-text">Aucun prorata temporis : la dotation dépend des unités consommées.</div></div>{% endif %}
+<button class="btn btn-sm btn-primary">Calculer et comptabiliser</button>
+</form>
+{% else %}<p class="text-muted small mb-0">Configurez le bien ou toutes les périodes d'amortissement sont déjà comptabilisées.</p>{% endif %}
+</div>
+<div class="card card-body mt-3">
+<h2 class="h6">Cession ou mise au rebut</h2>
+<form method="post" action="{% url 'garage:immobilisation_sortie' fiche.pk %}">
+{% csrf_token %}
+<div class="mb-2"><label class="form-label small">Type de sortie</label><select class="form-select form-select-sm" name="type_sortie" required><option value="CESSION">Cession / vente</option><option value="REBUT">Mise au rebut / destruction sans indemnité</option><option value="REBUT_ASSURE">Destruction assurée — indemnité distincte</option></select></div>
+<div class="mb-2"><label class="form-label small">Date de facture (cession uniquement)</label><input class="form-control form-control-sm" type="date" name="date_facture"><div class="form-text">Laissez vide pour une facture à la date de sortie. Une date antérieure enregistre la facture maintenant et diffère la pièce OD de sortie.</div></div>
+<div class="mb-2"><label class="form-label small">Date prévue de sortie du patrimoine</label><input class="form-control form-control-sm" type="date" name="date_sortie" required></div>
+<div class="mb-2"><label class="form-label small">Régime comptable de la sortie</label><select class="form-select form-select-sm" name="mode_comptable" required><option value="" selected disabled>— Choisir le régime —</option><option value="HAO">Non courante / HAO : comptes 81 / 82</option><option value="COURANTE">Courante et récurrente : comptes 654 / 754</option></select><div class="form-text">Pour un transporteur, les sorties fréquentes et récurrentes peuvent relever des comptes 654/754. Le choix doit être validé par la comptabilité ; il détermine aussi le compte de créance 414 ou 485.</div></div>
+<div class="mb-2"><label class="form-label small">Référence facture / acte / procès-verbal de destruction</label><input class="form-control form-control-sm" name="reference_document" maxlength="50"></div>
+<div class="row g-2">
+<div class="col-md-6"><label class="form-label small">Prix de cession HT (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="prix_cession" value="0"></div>
+<div class="col-md-6"><label class="form-label small">TVA facturée (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="montant_tva" value="0"></div>
+</div>
+<div class="mb-2 mt-2"><label class="form-label small">Compte de valeur sortie (81 ou 654)</label><select class="form-select form-select-sm" name="compte_valeur_sortie" required><option value="">—</option><optgroup label="HAO / mise au rebut — 81">{% for c in comptes_81 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Cessions courantes — 654">{% for c in comptes_654 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Compte de produit de cession (82 ou 754)</label><select class="form-select form-select-sm" name="compte_produit_cession"><option value="">—</option><optgroup label="HAO — 82">{% for c in comptes_82 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Cessions courantes — 754">{% for c in comptes_754 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Compte de contrepartie (485 HAO / 414 courant ou trésorerie classe 5)</label><select class="form-select form-select-sm" name="compte_contrepartie"><option value="">—</option><optgroup label="Créances HAO — 485">{% for c in comptes_485 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Créances courantes — 414">{% for c in comptes_414 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Trésorerie — classe 5">{% for c in comptes_5 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+<div class="mb-2"><label class="form-label small">Acquéreur (obligatoire avec le compte 485)</label><select class="form-select form-select-sm" name="tiers"><option value="">—</option>{% for t in tiers_clients %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.nom }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Compte de TVA collectée (443), si applicable</label><select class="form-select form-select-sm" name="compte_tva"><option value="">—</option>{% for c in comptes_443 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal de vente</label><select class="form-select form-select-sm" name="journal_vente"><option value="">—</option>{% for j in journaux_vente %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Journal de sortie (OD)</label><select class="form-select form-select-sm" name="journal_sortie" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="mb-2"><label class="form-label small">Motif / procès-verbal (obligatoire pour un rebut)</label><textarea class="form-control form-control-sm" name="motif" rows="2"></textarea></div>
+<button class="btn btn-sm btn-primary">Valider la sortie comptable</button>
+</form>
+<p class="form-text mt-2 mb-0">La vente crée une pièce dans le journal de ventes puis une pièce OD de sortie du bien, dans une seule transaction. Une créance à crédit utilise 485 en HAO ou 414 en cession courante ; au comptant, utilisez la trésorerie classe 5. La mise au rebut ne crée que la pièce OD et suppose aucune contrepartie : si l'épave est vendue, même pour une somme minime, choisissez Cession. La TVA est saisie manuellement ; aucun taux n'est présumé. Avant la sortie, les dotations doivent être comptabilisées jusqu'à la veille de la date de sortie (dans la limite de la durée prévue).</p>
+</div>
+{% endif %}
+</div></div>
+{% if sortie and sortie.type_sortie == "CESSION" and sortie.ecriture_sortie and sortie.resultat_cession > 0 %}
+<div class="card card-body mt-3 border-info">
+<h2 class="h6">Plus-value de cession à réinvestir — compte 152</h2>
+<p class="small mb-2">Plus-value comptable constatée : <strong>{{ sortie.resultat_cession|montant }} FCFA</strong>. Le dispositif 851/152 puis 152/861 n'est applicable que si la législation fiscale de l'entreprise l'autorise. L'ERP ne détermine ni l'éligibilité ni le délai légal : faites valider le texte applicable et la date limite par votre conseil fiscal.</p>
+{% if engagement_plus_value %}
+<div class="row g-2 small mb-3">
+<div class="col-md-3"><span class="text-muted">Engagement 851/152</span><br><strong>{{ engagement_plus_value.montant_engage|montant }} FCFA</strong></div>
+<div class="col-md-3"><span class="text-muted">Affecté à des actifs</span><br><strong>{{ engagement_plus_value.montant_affecte|montant }} FCFA</strong></div>
+<div class="col-md-3"><span class="text-muted">Non affecté</span><br><strong>{{ engagement_plus_value.montant_non_remploye|montant }} FCFA</strong></div>
+<div class="col-md-3"><span class="text-muted">Solde du compte 152</span><br><strong>{{ engagement_plus_value.solde|montant }} FCFA</strong></div>
+</div>
+<p class="small mb-1">Constitution le {{ engagement_plus_value.date_constitution|date:"d/m/Y" }} · Date limite saisie : {{ engagement_plus_value.date_limite_remploi|date:"d/m/Y" }}</p>
+<p class="small mb-3">Référence fiscale : {{ engagement_plus_value.reference_fiscale }} · Écriture : <a href="{% url 'comptabilite:ecriture_detail' engagement_plus_value.ecriture_constitution.pk %}">{{ engagement_plus_value.ecriture_constitution.numero }}</a></p>
+{% if engagement_plus_value.affectations.all %}
+<div class="table-responsive mb-3"><table class="table table-sm mb-0"><thead><tr><th>Nouvel actif</th><th>Date d'acquisition</th><th class="num">Montant affecté</th><th class="num">Repris 152/861</th><th class="num">Solde affecté</th></tr></thead><tbody>
+{% for a in engagement_plus_value.affectations.all %}
+<tr><td><a href="{% url 'garage:immobilisation_detail' a.immobilisation_nouvelle.pk %}">{{ a.immobilisation_nouvelle.numero }} — {{ a.immobilisation_nouvelle.designation }}</a></td><td>{{ a.date_remploi|date:"d/m/Y" }}</td><td class="num">{{ a.montant_remploye|montant }}</td><td class="num">{{ a.montant_repris|montant }}</td><td class="num">{{ a.solde|montant }}</td></tr>
+{% for reprise in a.reprises.all %}<tr class="text-muted"><td colspan="2">Reprise au {{ reprise.dotation.date_fin|date:"d/m/Y" }}</td><td colspan="2"><a href="{% url 'comptabilite:ecriture_detail' reprise.ecriture.pk %}">{{ reprise.ecriture.numero }}</a></td><td class="num">{{ reprise.montant|montant }}</td></tr>{% endfor %}
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% if engagement_plus_value.montant_non_remploye > 0 and not engagement_plus_value.reprises_non_remploi.all %}
+{% if immobilisations_reemploi %}
+<h3 class="h6 mt-3">Affecter à un nouvel actif acquis dans le délai</h3>
+<form method="post" action="{% url 'garage:immobilisation_plus_value_affecter' fiche.pk %}" class="row g-2 align-items-end">
+{% csrf_token %}
+<div class="col-lg-5"><label class="form-label small">Nouvelle immobilisation non encore amortie</label><select class="form-select form-select-sm" name="immobilisation_nouvelle" required><option value="">— Choisir le bien acquis —</option>{% for n in immobilisations_reemploi %}<option value="{{ n.pk }}">{{ n.numero }} — {{ n.designation }} ({{ n.date_acquisition|date:"d/m/Y" }})</option>{% endfor %}</select></div>
+<div class="col-lg-3"><label class="form-label small">Montant affecté (FCFA)</label><input class="form-control form-control-sm" type="number" name="montant_remploye" min="1" max="{{ engagement_plus_value.montant_non_remploye }}" step="1" required></div>
+<div class="col-lg-3"><label class="form-label small">Facture / pièce d'acquisition</label><input class="form-control form-control-sm" name="reference_remploi" maxlength="50" required></div>
+<div class="col-lg-1"><button class="btn btn-sm btn-primary">Affecter</button></div>
+</form>
+<p class="form-text mb-0">Le nouvel actif doit être amortissable, acquis entre la cession et la date limite, lié à une écriture d'achat et ne pas avoir encore reçu de dotation. La base comptable brute reste inchangée ; seule la reprise 152/861 suit l'écart entre les plans d'amortissement normal et réduit.</p>
+{% else %}
+<p class="small text-muted mb-0">Aucun actif acquis dans le délai et encore disponible avant sa première dotation n'est actuellement éligible à l'affectation automatique.</p>
+{% endif %}
+{% endif %}
+{% if aujourdhui >= engagement_plus_value.date_limite_remploi and engagement_plus_value.montant_non_remploye > 0 and not engagement_plus_value.reprises_non_remploi.all %}
+<form method="post" action="{% url 'garage:immobilisation_plus_value_non_remploi' fiche.pk %}" class="border-top mt-3 pt-3 row g-2 align-items-end">
+{% csrf_token %}
+<div class="col-md-4"><label class="form-label small">Date de reprise après échéance</label><input class="form-control form-control-sm" type="date" name="date_reprise" min="{{ engagement_plus_value.date_limite_remploi|date:'Y-m-d' }}" value="{{ aujourdhui|date:'Y-m-d' }}" required></div>
+<div class="col-md-5"><label class="form-label small">Référence de la décision de reprise</label><input class="form-control form-control-sm" name="reference" maxlength="50" required></div>
+<div class="col-md-3"><button class="btn btn-sm btn-outline-primary">Reprendre la fraction non affectée</button></div>
+</form>
+{% endif %}
+{% if engagement_plus_value.reprises_non_remploi.all %}
+{% for r in engagement_plus_value.reprises_non_remploi.all %}<p class="small text-success mb-0">Fraction non réinvestie reprise le {{ r.date_reprise|date:"d/m/Y" }} : {{ r.montant|montant }} FCFA · <a href="{% url 'comptabilite:ecriture_detail' r.ecriture.pk %}">{{ r.ecriture.numero }}</a></p>{% endfor %}
+{% endif %}
+{% else %}
+{% if date_constitution_defaut %}
+<h3 class="h6">Constituer l'engagement à la clôture de l'exercice de cession</h3>
+<form method="post" action="{% url 'garage:immobilisation_plus_value_constituer' fiche.pk %}">
+{% csrf_token %}
+<div class="row g-2">
+<div class="col-md-3"><label class="form-label small">Date de constitution (fin d'exercice)</label><input class="form-control form-control-sm" type="date" name="date_constitution" value="{{ date_constitution_defaut|date:'Y-m-d' }}" required></div>
+<div class="col-md-3"><label class="form-label small">Date limite de réemploi validée</label><input class="form-control form-control-sm" type="date" name="date_limite_remploi" min="{{ date_constitution_defaut|date:'Y-m-d' }}" required></div>
+<div class="col-md-3"><label class="form-label small">Montant engagé (FCFA)</label><input class="form-control form-control-sm" type="number" name="montant_engage" min="1" max="{{ sortie.resultat_cession }}" step="1" required></div>
+<div class="col-md-3"><label class="form-label small">Journal OD</label><select class="form-select form-select-sm" name="journal" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label small">Compte 851 — dotation</label><select class="form-select form-select-sm" name="compte_851" required><option value="">—</option>{% for c in comptes_851 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label small">Compte 152 — provision</label><select class="form-select form-select-sm" name="compte_152" required><option value="">—</option>{% for c in comptes_152 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="col-md-4"><label class="form-label small">Compte 861 — reprise</label><select class="form-select form-select-sm" name="compte_861" required><option value="">—</option>{% for c in comptes_861 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+<div class="col-12"><label class="form-label small">Référence fiscale / avis de validation</label><input class="form-control form-control-sm" name="reference_fiscale" maxlength="200" required></div>
+<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" name="eligibilite_fiscale_confirmee" id="eligibilite-fiscale-confirmee" required><label class="form-check-label small" for="eligibilite-fiscale-confirmee">Je confirme que le régime fiscal applicable autorise ce réemploi et que la date limite saisie est validée.</label></div></div>
+<div class="col-12"><button class="btn btn-sm btn-primary">Comptabiliser la provision 851/152</button></div>
+</div>
+</form>
+{% endif %}
+{% endif %}
+</div>
+{% endif %}
+<div class="card mt-3">
+<h2 class="h6 card-header">Historique des dotations</h2>
+<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Période</th><th>Écriture</th><th class="num">Unités consommées</th><th class="num">Montant</th></tr></thead><tbody>
+{% for d in dotations %}<tr><td>Du {{ d.date_debut|date:"d/m/Y" }} au {{ d.date_fin|date:"d/m/Y" }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.unites_oeuvre_consommees|default:"—" }}</td><td class="num">{{ d.montant|montant }}</td></tr>
+{% empty %}<tr><td colspan="4" class="text-center text-muted p-3">Aucune dotation comptabilisée.</td></tr>{% endfor %}
+</tbody></table></div></div>
+<div class="card mt-3">
+<h2 class="h6 card-header">Historique des dépréciations</h2>
+<div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Date</th><th>Mouvement</th><th>Comptes</th><th>Écriture</th><th class="num">Montant</th><th class="num">Solde 29</th></tr></thead><tbody>
+{% for d in ajustements_depreciation %}<tr><td>{{ d.date_evaluation|date:"d/m/Y" }}</td><td>{{ d.get_mouvement_display }} · {{ d.get_mode_comptable_display }}</td><td>{{ d.compte_depreciation.numero }} / {{ d.compte_resultat.numero }}</td><td><a href="{% url 'comptabilite:ecriture_detail' d.ecriture.pk %}">{{ d.ecriture.numero }}</a></td><td class="num">{{ d.montant|montant }}</td><td class="num">{{ d.solde_apres|montant }}</td></tr>
+{% empty %}<tr><td colspan="6" class="text-center text-muted p-3">Aucun ajustement de dépréciation.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

@@ -1,0 +1,92 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Échange d'immobilisations{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Échange d'immobilisations</h1>
+  <a class="btn btn-sm btn-light" href="{% url 'garage:immobilisation_detail' fiche.pk %}">Retour à l'ancien bien</a>
+</div>
+<div class="alert alert-info small">
+  <strong>Ancien bien :</strong> {{ fiche.numero }} — {{ fiche.designation }} · VNC actuelle : {{ fiche.valeur_nette_comptable|montant }} FCFA.
+  L'opération crée la facture de reprise, la sortie OD immédiate ou différée, l'acquisition du nouveau bien et la compensation dans une seule transaction.
+  Aucun taux de TVA n'est présumé : saisissez les montants facturés.
+</div>
+<form method="post">
+{% csrf_token %}
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card card-body h-100">
+      <h2 class="h6">1. Reprise de l'ancien bien</h2>
+      <div class="mb-2"><label class="form-label small">Date de facture de reprise</label><input class="form-control form-control-sm" type="date" name="date_facture" value="{{ donnees.date_facture|default:aujourdhui }}" required></div>
+      <div class="mb-2"><label class="form-label small">Date de sortie du patrimoine</label><input class="form-control form-control-sm" type="date" name="date_sortie" value="{{ donnees.date_sortie|default:aujourdhui }}" required><div class="form-text">Si elle est postérieure à la facture, la sortie OD sera différée ; les dotations restent possibles jusqu'à la veille.</div></div>
+      <div class="mb-2"><label class="form-label small">Régime comptable</label><select class="form-select form-select-sm" name="mode_comptable" required><option value="HAO" {% if donnees.mode_comptable == "HAO" %}selected{% endif %}>HAO — comptes 81 / 82 et créance 485</option><option value="COURANTE" {% if donnees.mode_comptable == "COURANTE" %}selected{% endif %}>Courant — comptes 654 / 754 et créance 414</option></select></div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Prix de reprise HT (FCFA)</label><input class="form-control form-control-sm" type="number" min="1" step="1" name="prix_reprise_ht" value="{{ donnees.prix_reprise_ht|default:'' }}" required></div>
+        <div class="col-md-6"><label class="form-label small">TVA de reprise (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="montant_tva_reprise" value="{{ donnees.montant_tva_reprise|default:'0' }}"></div>
+      </div>
+      <div class="mb-2"><label class="form-label small">Référence de l'acte / facture de reprise</label><input class="form-control form-control-sm" name="reference_reprise" maxlength="50" value="{{ donnees.reference_reprise|default:'' }}" required></div>
+      <div class="mb-2"><label class="form-label small">Compte de sortie (81 ou 654)</label><select class="form-select form-select-sm" name="compte_valeur_sortie" required><option value="">—</option><optgroup label="HAO — 81">{% for c in comptes_81 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Courant — 654">{% for c in comptes_654 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+      <div class="mb-2"><label class="form-label small">Compte de produit (82 ou 754)</label><select class="form-select form-select-sm" name="compte_produit_cession" required><option value="">—</option><optgroup label="HAO — 82">{% for c in comptes_82 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Courant — 754">{% for c in comptes_754 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+      <div class="mb-2"><label class="form-label small">Compte de créance (485 ou 414)</label><select class="form-select form-select-sm" name="compte_contrepartie" required><option value="">—</option><optgroup label="HAO — 485">{% for c in comptes_485 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup><optgroup label="Courant — 414">{% for c in comptes_414 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</optgroup></select></div>
+      <div class="mb-2"><label class="form-label small">Client qui reprend l'ancien bien</label><select class="form-select form-select-sm" name="tiers_acquereur" required><option value="">—</option>{% for t in clients %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.nom }}</option>{% endfor %}</select></div>
+      <div class="mb-2"><label class="form-label small">Compte TVA collectée (443), si applicable</label><select class="form-select form-select-sm" name="compte_tva_cession"><option value="">—</option>{% for c in comptes_443 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Journal de ventes</label><select class="form-select form-select-sm" name="journal_vente" required><option value="">—</option>{% for j in journaux_vente %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label small">Journal OD de sortie</label><select class="form-select form-select-sm" name="journal_sortie" required><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card card-body h-100">
+      <h2 class="h6">2. Acquisition du nouveau bien</h2>
+      <div class="mb-2"><label class="form-label small">Désignation du nouveau bien</label><input class="form-control form-control-sm" name="designation_nouvelle" maxlength="150" value="{{ donnees.designation_nouvelle|default:'' }}" required></div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Valeur d'origine HT (FCFA)</label><input class="form-control form-control-sm" type="number" min="1" step="1" name="valeur_nouvelle" value="{{ donnees.valeur_nouvelle|default:'' }}" required></div>
+        <div class="col-md-6"><label class="form-label small">TVA récupérable (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" step="1" name="montant_tva_achat" value="{{ donnees.montant_tva_achat|default:'0' }}"></div>
+      </div>
+      <div class="mb-2"><label class="form-label small">Compte d'immobilisation (classe 2)</label><select class="form-select form-select-sm" name="compte_immobilisation_nouvelle" required><option value="">—</option>{% for c in comptes_2 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+      <div class="mb-2"><label class="form-label small">Fournisseur du nouveau bien</label><select class="form-select form-select-sm" name="fournisseur" required><option value="">—</option>{% for t in fournisseurs %}<option value="{{ t.pk }}">{{ t.code }} — {{ t.nom }}</option>{% endfor %}</select></div>
+      <div class="mb-2"><label class="form-label small">Compte fournisseur d'investissements (481)</label><select class="form-select form-select-sm" name="compte_481" required><option value="">—</option>{% for c in comptes_481 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+      <div class="mb-2"><label class="form-label small">Compte TVA récupérable (445), si applicable</label><select class="form-select form-select-sm" name="compte_tva_achat"><option value="">—</option>{% for c in comptes_445 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Journal d'achats</label><select class="form-select form-select-sm" name="journal_achat" required><option value="">—</option>{% for j in journaux_achat %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label small">Référence facture nouvelle</label><input class="form-control form-control-sm" name="reference_facture_nouvelle" maxlength="50" value="{{ donnees.reference_facture_nouvelle|default:'' }}" required></div>
+      </div>
+      <div class="row g-2 mt-1">
+        <div class="col-md-6"><label class="form-label small">Date de mise en service</label><input class="form-control form-control-sm" type="date" name="date_mise_en_service" value="{{ donnees.date_mise_en_service|default:aujourdhui }}"></div>
+        <div class="col-md-6"><label class="form-label small">Durée d'amortissement (mois)</label><input class="form-control form-control-sm" type="number" min="1" name="duree_mois" value="{{ donnees.duree_mois|default:'60' }}"></div>
+      </div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Valeur résiduelle (FCFA)</label><input class="form-control form-control-sm" type="number" min="0" name="valeur_residuelle" value="{{ donnees.valeur_residuelle|default:'0' }}"></div>
+        <div class="col-md-6"><label class="form-label small">Méthode d'amortissement</label><select class="form-select form-select-sm" name="mode_amortissement">{% for code, libelle in modes_amortissement %}<option value="{{ code }}">{{ libelle }}</option>{% endfor %}</select></div>
+      </div>
+      <div class="mb-2"><label class="form-label small">Compte d'amortissement (28)</label><select class="form-select form-select-sm" name="compte_amortissement"><option value="">—</option>{% for c in comptes_28 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+      <div class="mb-2"><label class="form-label small">Compte de dotation (68)</label><select class="form-select form-select-sm" name="compte_dotation"><option value="">—</option>{% for c in comptes_68 %}<option value="{{ c.pk }}">{{ c.numero }} — {{ c.intitule }}</option>{% endfor %}</select></div>
+      <div class="mb-2"><label class="form-label small">Journal OD d'amortissement</label><select class="form-select form-select-sm" name="journal_amortissement"><option value="">—</option>{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</select></div>
+      <div class="form-text">Pour un bien amortissable, renseignez ensemble la mise en service, la durée, les comptes 28 et 68 et le journal OD. Laissez ces paramètres vides uniquement pour un actif non amortissable. Les dotations de l'ancien bien doivent être comptabilisées jusqu'à la veille de sa sortie.</div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Unité d'œuvre (si applicable)</label><input class="form-control form-control-sm" name="unite_oeuvre_libelle" maxlength="30" value="{{ donnees.unite_oeuvre_libelle|default:'' }}" placeholder="km, heure, unité produite"></div>
+        <div class="col-md-6"><label class="form-label small">Unités prévues</label><input class="form-control form-control-sm" type="number" min="0.001" step="0.001" name="unites_oeuvre_prevues" value="{{ donnees.unites_oeuvre_prevues|default:'' }}"></div>
+      </div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label small">Véhicule (facultatif)</label><select class="form-select form-select-sm" name="vehicule"><option value="">—</option>{% for v in vehicules %}<option value="{{ v.pk }}">{{ v.immatriculation }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label small">N° de série</label><input class="form-control form-control-sm" name="reference_serie" maxlength="100" value="{{ donnees.reference_serie|default:'' }}"></div>
+      </div>
+      <div class="mb-2"><label class="form-label small">Emplacement</label><input class="form-control form-control-sm" name="emplacement" maxlength="100" value="{{ donnees.emplacement|default:'' }}"></div>
+    </div>
+  </div>
+  <div class="col-12">
+    <div class="card card-body">
+      <h2 class="h6">3. Compensation et règlement</h2>
+      <div class="row g-2">
+        <div class="col-md-4"><label class="form-label small">Date de règlement / compensation</label><input class="form-control form-control-sm" type="date" name="date_reglement" value="{{ donnees.date_reglement|default:aujourdhui }}" required></div>
+        <div class="col-md-4"><label class="form-label small">Journal</label><select class="form-select form-select-sm" name="journal_reglement" required><option value="">—</option><optgroup label="Trésorerie (si soulte non nulle)">{% for j in journaux_tresorerie %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</optgroup><optgroup label="OD (si soulte nulle)">{% for j in journaux_od %}<option value="{{ j.pk }}">{{ j.code }} — {{ j.intitule }}</option>{% endfor %}</optgroup></select></div>
+        <div class="col-md-4"><label class="form-label small">Référence règlement / compensation</label><input class="form-control form-control-sm" name="reference_reglement" maxlength="50" value="{{ donnees.reference_reglement|default:'' }}" required></div>
+      </div>
+      <div class="form-text mt-2">Soulte calculée automatiquement : (nouveau bien HT + TVA achat) − (reprise HT + TVA reprise). Positive : crédit de trésorerie ; négative : débit de trésorerie ; nulle : compensation 481 contre 485/414 dans un journal OD.</div>
+      <div class="mb-2 mt-2"><label class="form-label small">Motif / dossier de renouvellement</label><input class="form-control form-control-sm" name="motif" maxlength="200" value="{{ donnees.motif|default:'Renouvellement du parc' }}"></div>
+      <div class="d-flex gap-2"><button class="btn btn-primary">Comptabiliser l'échange complet</button><a class="btn btn-light" href="{% url 'garage:immobilisation_detail' fiche.pk %}">Annuler</a></div>
+    </div>
+  </div>
+</div>
+</form>
+{% endblock %}

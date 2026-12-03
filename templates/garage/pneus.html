@@ -1,0 +1,38 @@
+{% extends "base.html" %}{% load erp %}
+{% block title %}Parc des pneus{% endblock %}
+{% block content %}
+<div class="page-title"><h1>Parc des pneus</h1><a class="btn btn-sm btn-outline-secondary" href="{% url 'garage:magasin_stock' %}">Retour au magasin</a></div>
+<div class="d-flex flex-wrap gap-2 mb-3"><span class="badge text-bg-warning">Alertes de remplacement : {{ alertes_remplacement }}</span><a class="btn btn-sm btn-outline-danger" href="?alerte=1{% if statut %}&statut={{ statut }}{% endif %}">Afficher les pneus à remplacer</a><a class="btn btn-sm btn-outline-secondary" href="{% url 'garage:pneus' %}">Tous les pneus</a></div>
+<form method="post" class="card card-body mb-3">
+  {% csrf_token %}
+  <h2 class="h6">Individualiser un pneu neuf du stock</h2>
+  <div class="row g-2 align-items-end">
+    {% for f in form %}
+    <div class="col-md-{% if f.name == 'article' %}4{% elif f.name == 'numero_serie' %}3{% else %}2{% endif %}">
+      <label class="form-label small mb-0" for="{{ f.id_for_label }}">{{ f.label }}</label>{{ f }}
+      {% for error in f.errors %}<div class="text-danger small">{{ error }}</div>{% endfor %}
+    </div>
+    {% endfor %}
+    <div class="col-md-1"><button class="btn btn-sm btn-primary w-100" name="action" value="creer">Créer</button></div>
+  </div>
+  <div class="form-text">Le pneu réserve une unité de l'article magasin. La sortie comptable intervient au premier montage, pas à la création de sa fiche.</div>
+</form>
+<form class="d-flex gap-2 align-items-end mb-3">
+  <div><label class="form-label small mb-0" for="p-statut">État</label>
+    <select id="p-statut" name="statut" class="form-select form-select-sm" onchange="this.form.submit()">
+      <option value="">Tous</option>{% for code, lib in statuts %}<option value="{{ code }}" {% if code == statut %}selected{% endif %}>{{ lib }}</option>{% endfor %}
+    </select>
+  </div>
+</form>
+<div class="card"><table class="table table-sm table-hover mb-0 small">
+  <thead><tr><th>N°</th><th>Série</th><th>Dimension</th><th>Article</th><th>Véhicule</th><th>Position</th><th>État</th><th class="num">Km cumulés</th><th class="num">Usure (mm)</th><th class="num">Seuil (mm)</th><th>Alerte</th></tr></thead>
+  <tbody>{% for p in pneus %}<tr>
+    <td><a href="{% url 'garage:pneu_detail' p.pk %}">{{ p.numero }}</a></td><td>{{ p.numero_serie }}</td><td>{{ p.dimension }}</td>
+    <td>{{ p.article.designation }}</td><td>{{ p.vehicule.immatriculation|default:"—" }}</td>
+    <td>{{ p.get_position_display|default:"—" }}</td><td>{{ p.get_statut_display }}</td><td class="num">{{ p.kilometrage_cumule }}</td>
+    <td class="num">{% if p.dernier_controle_usure %}{{ p.dernier_controle_usure.profondeur_mm }}{% else %}—{% endif %}</td>
+    <td class="num">{{ p.seuil_remplacement_mm }}</td>
+    <td>{% if p.alerte_remplacement %}<span class="badge text-bg-danger">Remplacement à prévoir</span>{% elif p.dernier_controle_usure %}<span class="badge text-bg-success">Aucune alerte</span>{% else %}<span class="badge text-bg-secondary">À contrôler</span>{% endif %}</td>
+  </tr>{% empty %}<tr><td colspan="11" class="text-muted text-center p-4">Aucun pneu individualisé.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endblock %}
